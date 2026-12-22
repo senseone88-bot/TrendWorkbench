@@ -1,0 +1,22 @@
+多空之戰 · 現場錄音署名 / Battle audio credits
+
+rifle.mp3（原 rifle.wav）
+“308_rifle_03_50yds_dwnrng02.wav” by gezortenplotz
+https://freesound.org/people/gezortenplotz/sounds/43753/
+Creative Commons Attribution 3.0 Unported (CC BY 3.0)
+https://creativecommons.org/licenses/by/3.0/
+
+cannon.mp3（原 cannon.wav）
+“canon.aif” by man
+https://freesound.org/people/man/sounds/14615/
+Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+impact.mp3（原 impact.wav）
+“merrimack-st-demolition.aif” by alienistcog
+https://freesound.org/people/alienistcog/sounds/125937/
+CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
+
+本工具從上述錄音節選槍聲、炮聲和建築拆除爆破聲，混為單聲道、濾除低頻雜音、調整音量並做了短淡入淡出，並重新編碼為 MP3（160 kbps 單聲道）以縮減安裝包體積。
+Adaptations by Trend Trading Analysis Tool: excerpted from Freesound previews, mixed to mono, high-pass filtered, peak-normalized and faded at the cut points, re-encoded to MP3 (160 kbps mono) to reduce installer size.

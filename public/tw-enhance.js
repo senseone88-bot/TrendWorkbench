@@ -1,0 +1,703 @@
+/* tw-enhance.js: 趨勢交易分析工具 擴充前端（技術指標 / 警示 / 模擬交易 / 台股紅漲綠跌）
+   以獨立 DOM 疊加在既有 React 介面之上，透過攔截 /api/candles 回應追蹤目前圖表代碼與週期。 */
+(function () {
+  'use strict';
+  if (window.__twEnhanceLoaded) return;
+  window.__twEnhanceLoaded = true;
+  var nativeFetch = window.fetch.bind(window);
+  // 舊自選清單若含已移除的 A 股（cn）項目，在 App 讀取前先清掉，其餘市場保留。
+  try {
+    var rawWatch = localStorage.getItem('chan-watchlist-v1');
+    if (rawWatch) {
+      var parsedWatch = JSON.parse(rawWatch);
+      if (Array.isArray(parsedWatch)) {
+        var keptWatch = parsedWatch.filter(function (w) { return w && w.market !== 'cn'; });
+        if (keptWatch.length !== parsedWatch.length) localStorage.setItem('chan-watchlist-v1', JSON.stringify(keptWatch));
+      }
+    }
+  } catch (e) {}
+  var LS = { redUp: 'tw-enhance:red-up', ind: 'tw-enhance:ind-toggles' };
+  var state = {
+    context: null, panel: null, indicator: null, indToken: 0,
+    alerts: null, lastSeq: null, paper: null,
+    alertTimer: null, paperTimer: null, alertBusy: false, alertPollError: null,
+    paperEpoch: 0, paperPointer: false, paperPendingRefresh: false, paperError: null, paperEdit: null,
+    indToggles: readJson(LS.ind, { ema20: true, ema60: true, boll: true, rsi: true, kdj: true, atr: true })
+  };
+  function readJson(key, fallback) { try { var v = JSON.parse(localStorage.getItem(key) || 'null'); return v == null ? fallback : v; } catch (e) { return fallback; } }
+  function saveJson(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {} }
+  function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function num(v, d) { var n = Number(v); return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: d == null ? 2 : d }) : '—'; }
+  function signed(v, d, suffix) { var n = Number(v); if (!Number.isFinite(n)) return '—'; return (n > 0 ? '+' : '') + n.toLocaleString('en-US', { maximumFractionDigits: d == null ? 2 : d }) + (suffix || ''); }
+  function api(path, opts) {
+    opts = opts || {};
+    var headers = Object.assign({ Accept: 'application/json' }, opts.body ? { 'Content-Type': 'application/json' } : {});
+    var o = { method: opts.method || 'GET', headers: headers };
+    if (opts.body !== undefined) o.body = JSON.stringify(opts.body);
+    return nativeFetch(path, o).then(function (r) {
+      return r.text().then(function (text) {
+        var data = {};
+        if (text) { try { data = JSON.parse(text); } catch (e) { if (r.ok) throw new Error('伺服器回應格式無效'); } }
+        if (!r.ok) throw new Error((data && data.error) || ('HTTP ' + r.status));
+        if (!data || typeof data !== 'object') throw new Error('伺服器回應格式無效');
+        return data;
+      });
+    });
+  }
+  function toast(text, kind) {
+    var box = document.getElementById('tw-enhance-toasts');
+    if (!box) { box = document.createElement('div'); box.id = 'tw-enhance-toasts'; document.body.appendChild(box); }
+    var item = document.createElement('div'); item.className = 'twe-toast'; item.textContent = text;
+    box.appendChild(item);
+    setTimeout(function () { if (item.parentNode) item.parentNode.removeChild(item); }, kind === 'sticky' ? 12000 : 5200);
+  }
+  function redUpEnabled() { try { return localStorage.getItem(LS.redUp) !== '0'; } catch (e) { return true; } }
+  function marketColors() { var tw = state.context && state.context.market === 'tw' && redUpEnabled(); return tw ? { up: '#d63b4a', down: '#0d946b' } : { up: '#15b17b', down: '#ef5563' }; }
+  function applyRedUp() { var on = !!(state.context && state.context.market === 'tw' && redUpEnabled()); document.documentElement.classList.toggle('tw-red-up', on); }
+  function ctxLabel() {
+    var c = state.context; if (!c) return '尚未取得目前圖表（請先選擇行情標的）';
+    return c.symbol + (c.name && c.name !== c.symbol ? ' ' + c.name : '') + ' · ' + c.interval + (c.currency ? ' · ' + c.currency : '');
+  }
+
+  // ---------- 攔截 /api/candles 追蹤目前圖表 ----------
+  var NEXT_HIGHER = { '1m': '5m', '5m': '15m', '15m': '1h', '30m': '4h', '1h': '4h', '4h': '1d', '1d': '1w', '1w': '1M', '1M': null };
+  function sameKey(a, b) { return !!a && !!b && a.market === b.market && a.symbol === b.symbol && a.interval === b.interval; }
+  function keyFromUrl(parsed) {
+    return { market: parsed.searchParams.get('market') || '', symbol: (parsed.searchParams.get('symbol') || '').toUpperCase(), interval: parsed.searchParams.get('interval') || '' };
+  }
+  function acceptCandlePayload(d, fromCache) {
+    if (!d || !d.instrument || !Array.isArray(d.candles)) return;
+    var got = { market: d.instrument.market, symbol: String(d.instrument.symbol || '').toUpperCase(), interval: d.interval };
+    if (state.mainKey && !sameKey(got, state.mainKey)) {
+      var higher = NEXT_HIGHER[state.mainKey.interval];
+      if (got.market === state.mainKey.market && got.symbol === state.mainKey.symbol && got.interval === higher) return;
+      if (!fromCache && got.market === state.mainKey.market && got.symbol === state.mainKey.symbol && got.interval === state.mainKey.interval) return;
+      if (!fromCache) state.mainKey = got;
+      else return;
+    } else if (!state.mainKey) state.mainKey = got;
+    setContext({ market: d.instrument.market, symbol: d.instrument.symbol, name: d.instrument.name || d.instrument.symbol, exchange: d.instrument.exchange || '', currency: d.instrument.currency || '', interval: d.interval, source: d.source || '', adjustment: d.adjustment || '', asOf: d.asOf || '', candles: d.candles });
+  }
+  function readClonePayload(res, fromCache) {
+    if (!res || !res.ok || typeof res.clone !== 'function') return;
+    var copy; try { copy = res.clone(); } catch (e) { return; }
+    copy.json().then(function (d) { acceptCandlePayload(d, fromCache); }).catch(function () {});
+  }
+  window.fetch = function (input, init) {
+    var url = typeof input === 'string' ? input : (input && input.url) || '';
+    var parsed = null; try { parsed = new URL(url, location.href); } catch (e) {}
+    if (parsed && parsed.pathname === '/api/cached-candles') {
+      var mk = keyFromUrl(parsed);
+      if (mk.market && mk.symbol && mk.interval) state.mainKey = mk;
+    } else if (parsed && parsed.pathname === '/api/candles') {
+      var rk = keyFromUrl(parsed);
+      if (!state.mainKey && rk.market && rk.symbol && rk.interval) state.mainKey = rk;
+    }
+    var p = nativeFetch(input, init);
+    if (parsed && parsed.pathname === '/api/cached-candles') p.then(function (res) { readClonePayload(res, true); }).catch(function () {});
+    else if (parsed && parsed.pathname === '/api/candles') p.then(function (res) { readClonePayload(res, false); }).catch(function () {});
+    return p;
+  };
+  function setContext(ctx) {
+    var prev = state.context;
+    var keyChanged = !prev || prev.market !== ctx.market || prev.symbol !== ctx.symbol || prev.interval !== ctx.interval;
+    state.context = ctx;
+    applyRedUp();
+    updateDock();
+    if (state.panel === 'indicators') { if (keyChanged) loadIndicators(); else updateIndCtx(); }
+    else if (state.panel === 'alerts') { var c = document.getElementById('twe-alert-ctx'); if (c) c.innerHTML = '目前圖表：<b>' + esc(ctxLabel()) + '</b>'; }
+    else if (state.panel === 'paper') { if (keyChanged) renderPaperPanel(); else updatePaperCtx(); }
+  }
+
+  // ---------- 指標計算 ----------
+  function sma(values, p) { var out = new Array(values.length).fill(null), sum = 0; for (var i = 0; i < values.length; i++) { sum += values[i]; if (i >= p) sum -= values[i - p]; if (i >= p - 1) out[i] = sum / p; } return out; }
+  function ema(values, p) { var out = new Array(values.length).fill(null); if (values.length < p) return out; var k = 2 / (p + 1), sum = 0; for (var i = 0; i < p; i++) sum += values[i]; out[p - 1] = sum / p; for (var j = p; j < values.length; j++) out[j] = out[j - 1] + (values[j] - out[j - 1]) * k; return out; }
+  function rsi(values, p) {
+    var out = new Array(values.length).fill(null); if (values.length <= p) return out;
+    var g = 0, l = 0;
+    for (var i = 1; i <= p; i++) { var d = values[i] - values[i - 1]; if (d >= 0) g += d; else l -= d; }
+    var ag = g / p, al = l / p;
+    out[p] = al === 0 ? (ag === 0 ? 50 : 100) : 100 - 100 / (1 + ag / al);
+    for (var j = p + 1; j < values.length; j++) { var dd = values[j] - values[j - 1]; ag = (ag * (p - 1) + (dd > 0 ? dd : 0)) / p; al = (al * (p - 1) + (dd < 0 ? -dd : 0)) / p; out[j] = al === 0 ? (ag === 0 ? 50 : 100) : 100 - 100 / (1 + ag / al); }
+    return out;
+  }
+  function kdj(candles, p) {
+    var n = candles.length, K = new Array(n).fill(null), D = new Array(n).fill(null), J = new Array(n).fill(null), k = 50, d = 50;
+    for (var i = 0; i < n; i++) {
+      if (i < p - 1) continue;
+      var hi = -Infinity, lo = Infinity;
+      for (var j = i - p + 1; j <= i; j++) { if (candles[j].high > hi) hi = candles[j].high; if (candles[j].low < lo) lo = candles[j].low; }
+      var rsv = hi > lo ? (candles[i].close - lo) / (hi - lo) * 100 : 50;
+      k = (2 / 3) * k + (1 / 3) * rsv; d = (2 / 3) * d + (1 / 3) * k;
+      K[i] = k; D[i] = d; J[i] = 3 * k - 2 * d;
+    }
+    return { K: K, D: D, J: J };
+  }
+  function boll(closes, p, mult) {
+    var mid = sma(closes, p), upper = new Array(closes.length).fill(null), lower = new Array(closes.length).fill(null);
+    for (var i = p - 1; i < closes.length; i++) {
+      var m = mid[i], s = 0; for (var j = i - p + 1; j <= i; j++) { var d = closes[j] - m; s += d * d; }
+      var sd = Math.sqrt(s / p); upper[i] = m + mult * sd; lower[i] = m - mult * sd;
+    }
+    return { mid: mid, upper: upper, lower: lower };
+  }
+  function atr(candles, p) {
+    var n = candles.length, out = new Array(n).fill(null); if (n <= p) return out;
+    var trs = []; for (var i = 1; i < n; i++) { var h = candles[i].high, l = candles[i].low, pc = candles[i - 1].close; trs.push(Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc))); }
+    var sum = 0; for (var j = 0; j < p; j++) sum += trs[j]; var a = sum / p; out[p] = a;
+    for (var k = p; k < trs.length; k++) { a = (a * (p - 1) + trs[k]) / p; out[k + 1] = a; }
+    return out;
+  }
+  function computeIndicators(candles) {
+    var closes = candles.map(function (c) { return Number(c.close); });
+    var highs = candles.map(function (c) { return Number(c.high); });
+    var lows = candles.map(function (c) { return Number(c.low); });
+    return { closes: closes, ema20: ema(closes, 20), ema60: ema(closes, 60), sma60: sma(closes, 60), boll: boll(closes, 20, 2), rsi: rsi(closes, 14), kdj: kdj(candles, 9), atr: atr(candles, 14), highs: highs, lows: lows };
+  }
+
+  // ---------- 外掛 DOM 骨架 ----------
+  function ensureUI() {
+    if (document.getElementById('tw-enhance-dock')) return;
+    var dock = document.createElement('div'); dock.id = 'tw-enhance-dock';
+    dock.innerHTML = '<button type="button" class="twe-dock-btn" data-panel="indicators">技術指標</button><button type="button" class="twe-dock-btn" data-panel="alerts">警示</button><button type="button" class="twe-dock-btn" data-panel="paper">模擬交易</button><a class="twe-dock-btn twe-dock-link" href="/lw-lab.html" target="_blank" rel="noopener" aria-label="獨立圖表（另開新視窗）" title="獨立圖表：lightweight-charts 簡潔看盤模式（另開新視窗）">獨立圖表</a>';
+    document.body.appendChild(dock);
+    var panel = document.createElement('div'); panel.id = 'tw-enhance-panel'; panel.hidden = true; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'false'); panel.setAttribute('aria-label', '擴充功能面板'); document.body.appendChild(panel);
+    var toasts = document.createElement('div'); toasts.id = 'tw-enhance-toasts'; toasts.setAttribute('aria-live', 'polite'); document.body.appendChild(toasts);
+    panel.addEventListener('pointerdown', function () { state.paperPointer = true; });
+    document.addEventListener('pointerup', function () { if (!state.paperPointer) return; state.paperPointer = false; if (state.paperPendingRefresh) { state.paperPendingRefresh = false; if (state.panel === 'paper') refreshPaper(true); } });
+    dock.addEventListener('click', function (e) {
+      var btn = e.target.closest ? e.target.closest('[data-panel]') : null; if (!btn) return;
+      var name = btn.getAttribute('data-panel'); openPanel(state.panel === name ? null : name);
+    });
+    updateDock();
+  }
+  function updateDock() {
+    var dock = document.getElementById('tw-enhance-dock'); if (!dock) return;
+    Array.prototype.forEach.call(dock.querySelectorAll('button.twe-dock-btn[data-panel]'), function (b) { var active = b.getAttribute('data-panel') === state.panel; b.classList.toggle('twe-active', active); b.setAttribute('aria-pressed', active ? 'true' : 'false'); });
+  }
+  function openPanel(name) {
+    state.panel = name; updateDock();
+    var panel = document.getElementById('tw-enhance-panel'); if (!panel) return;
+    if (!name) { panel.hidden = true; panel.innerHTML = ''; stopPaperTimer(); return; }
+    panel.hidden = false; panel.scrollTop = 0;
+    panel.setAttribute('aria-label', name === 'indicators' ? '技術指標' : name === 'alerts' ? '價格與指標警示' : '模擬交易');
+    if (name === 'indicators') renderIndicatorsFrame();
+    else if (name === 'alerts') { renderAlertsFrame(); refreshAlerts(true); }
+    else if (name === 'paper') renderPaperFrame();
+  }
+  function panelHead(title) { return '<div class="twe-head"><div class="twe-title">' + esc(title) + '</div><button type="button" class="twe-close" id="twe-close" aria-label="關閉">×</button></div>'; }
+  function bindClose() { var b = document.getElementById('twe-close'); if (b) b.onclick = function () { openPanel(null); }; }
+  function msg(id, text, kind) { var m = document.getElementById(id); if (!m) return; m.textContent = text || ''; m.className = 'twe-msg' + (kind ? ' twe-' + kind : ''); }
+
+  // ================= 技術指標 =================
+  function renderIndicatorsFrame() {
+    var panel = document.getElementById('tw-enhance-panel'); if (!panel) return;
+    var t = state.indToggles;
+    function chip(id, label) { return '<label class="twe-chip"><input type="checkbox" data-ind="' + id + '"' + (t[id] ? ' checked' : '') + '>' + label + '</label>'; }
+    panel.innerHTML = panelHead('技術指標') +
+      '<div class="twe-ctx" id="twe-ind-ctx">' + esc(ctxLabel()) + '</div>' +
+      '<div class="twe-row"><label class="twe-chip"><input type="checkbox" id="twe-red-up"' + (redUpEnabled() ? ' checked' : '') + '>台股紅漲綠跌（僅台股）</label><button type="button" class="twe-btn twe-small" id="twe-ind-refresh">重新計算</button></div>' +
+      '<div class="twe-chips">' + chip('ema20', 'EMA 20') + chip('ema60', 'EMA 60') + chip('boll', 'BOLL(20,2)') + chip('rsi', 'RSI(14)') + chip('kdj', 'KDJ(9,3,3)') + chip('atr', 'ATR(14)') + '</div>' +
+      '<canvas class="twe-canvas" id="twe-ind-main" height="190"></canvas>' +
+      '<canvas class="twe-canvas" id="twe-ind-sub" height="118"></canvas>' +
+      '<div id="twe-ind-stats"></div>' +
+      '<div class="twe-msg" id="twe-ind-msg"></div>' +
+      '<div class="twe-muted">指標以目前圖表週期的最近 300 根 K 線即時計算，僅供參考，不構成投資建議。</div>';
+    bindClose();
+    document.getElementById('twe-ind-refresh').onclick = function () { loadIndicators(); };
+    document.getElementById('twe-red-up').onchange = function (e) { try { localStorage.setItem(LS.redUp, e.target.checked ? '1' : '0'); } catch (err) {} applyRedUp(); drawIndicators(); };
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-ind]'), function (cb) {
+      cb.onchange = function () { state.indToggles[cb.getAttribute('data-ind')] = cb.checked; saveJson(LS.ind, state.indToggles); drawIndicators(); };
+    });
+    if (state.indicator && state.indicator.ctx && state.context && state.indicator.ctx.symbol === state.context.symbol && state.indicator.ctx.interval === state.context.interval) { renderIndicatorStats(); drawIndicators(); }
+    else loadIndicators();
+  }
+  function updateIndCtx() { var e = document.getElementById('twe-ind-ctx'); if (e) e.textContent = ctxLabel(); }
+  function loadIndicators() {
+    if (!state.context) { msg('twe-ind-msg', '請先在上方選擇行情標的。', 'err'); renderIndicatorStats(); return; }
+    var ctx = state.context, token = ++state.indToken;
+    msg('twe-ind-msg', '計算中…', '');
+    var q = '/api/candles?market=' + encodeURIComponent(ctx.market) + '&symbol=' + encodeURIComponent(ctx.symbol) + '&interval=' + encodeURIComponent(ctx.interval) + '&limit=300';
+    api(q).then(function (data) {
+      if (token !== state.indToken) return;
+      var candles = (data.candles || []).filter(function (c) { return [c.open, c.high, c.low, c.close].every(Number.isFinite); });
+      state.indicator = { ctx: { symbol: ctx.symbol, interval: ctx.interval, market: ctx.market }, candles: candles, computed: computeIndicators(candles), error: null };
+      msg('twe-ind-msg', candles.length ? ('已載入 ' + candles.length + ' 根 K 線') : '此標的目前沒有可計算的 K 線。', candles.length ? 'ok' : 'err');
+      renderIndicatorStats(); drawIndicators();
+    }).catch(function (e) { if (token !== state.indToken) return; state.indicator = { ctx: ctx, error: e.message }; msg('twe-ind-msg', '載入失敗：' + e.message, 'err'); renderIndicatorStats(); });
+  }
+  function lastValid(arr) { for (var i = arr.length - 1; i >= 0; i--) if (arr[i] != null && Number.isFinite(arr[i])) return { v: arr[i], i: i }; return null; }
+  function renderIndicatorStats() {
+    var box = document.getElementById('twe-ind-stats'); if (!box) return;
+    var ind = state.indicator;
+    if (!ind || !ind.computed || !ind.candles.length) { box.innerHTML = '<div class="twe-muted">尚無指標數值。</div>'; return; }
+    var c = ind.computed, n = c.closes.length - 1, close = c.closes[n];
+    var e20 = lastValid(c.ema20), e60 = lastValid(c.ema60), s60 = lastValid(c.sma60);
+    var r = lastValid(c.rsi), kk = lastValid(c.kdj.K), dd = lastValid(c.kdj.D), jj = lastValid(c.kdj.J);
+    var a = lastValid(c.atr);
+    var bu = lastValid(c.boll.upper), bl = lastValid(c.boll.lower), bm = lastValid(c.boll.mid);
+    var prevK = c.kdj.K[n - 1], prevD = c.kdj.D[n - 1];
+    var trend = (e20 && e60) ? (e20.v > e60.v ? '多頭排列' : '空頭排列') : '—';
+    var rsiTag = r ? (r.v >= 70 ? '過熱' : r.v <= 30 ? '超賣' : '中性') : '—';
+    var kdjTag = '—';
+    if (kk && dd && prevK != null && prevD != null) kdjTag = (kk.v > dd.v && prevK <= prevD) ? '黃金交叉' : (kk.v < dd.v && prevK >= prevD) ? '死亡交叉' : (kk.v > dd.v ? 'K 在 D 上' : 'K 在 D 下');
+    var bollTag = '—';
+    if (bu && bl) bollTag = close > bu.v ? '突破上軌' : close < bl.v ? '跌破下軌' : (close > (bm ? bm.v : close) ? '上半軌' : '下半軌');
+    box.innerHTML =
+      '<div class="twe-stats">' +
+      '<div class="twe-stat"><small>EMA 20</small><b>' + (e20 ? num(e20.v, 3) : '—') + '</b></div>' +
+      '<div class="twe-stat"><small>EMA 60</small><b>' + (e60 ? num(e60.v, 3) : '—') + '</b></div>' +
+      '<div class="twe-stat"><small>SMA 60</small><b>' + (s60 ? num(s60.v, 3) : '—') + '</b></div>' +
+      '<div class="twe-stat"><small>均線排列</small><b>' + trend + '</b></div>' +
+      '<div class="twe-stat"><small>RSI(14)</small><b>' + (r ? num(r.v, 1) : '—') + ' · ' + rsiTag + '</b></div>' +
+      '<div class="twe-stat"><small>KDJ</small><b>' + (kk ? (num(kk.v, 1) + ' / ' + num(dd.v, 1) + ' / ' + num(jj.v, 1)) : '—') + '</b></div>' +
+      '<div class="twe-stat"><small>KDJ 訊號</small><b>' + kdjTag + '</b></div>' +
+      '<div class="twe-stat"><small>BOLL 上／下軌</small><b>' + (bu ? (num(bu.v, 2) + ' / ' + num(bl.v, 2)) : '—') + '</b></div>' +
+      '<div class="twe-stat"><small>BOLL 位置</small><b>' + bollTag + '</b></div>' +
+      '<div class="twe-stat"><small>ATR(14)</small><b>' + (a ? (num(a.v, 3) + ' (' + num(a.v / close * 100, 2) + '%)') : '—') + '</b></div>' +
+      '</div>';
+  }
+  function setupCanvas(cv, h) {
+    var w = Math.max(240, cv.clientWidth || 380), dpr = window.devicePixelRatio || 1;
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.height = h + 'px';
+    var g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    return { g: g, w: w, h: h };
+  }
+  function drawLine(g, arr, x0, x1, y, color, width, dash, xMap) {
+    g.save(); g.strokeStyle = color; g.lineWidth = width || 1.2; if (dash) g.setLineDash(dash); g.beginPath(); var started = false;
+    for (var i = x0; i <= x1; i++) { var v = arr[i]; if (v == null || !Number.isFinite(v)) { started = false; continue; } var px = xMap ? xMap(i) : 0, py = y(v); if (!started) { g.moveTo(px, py); started = true; } else g.lineTo(px, py); }
+    g.stroke(); g.restore();
+  }
+  function drawIndicators() {
+    var ind = state.indicator; if (!ind || !ind.candles || !ind.candles.length) return;
+    var mainCv = document.getElementById('twe-ind-main'), subCv = document.getElementById('twe-ind-sub'); if (!mainCv || !subCv) return;
+    var candles = ind.candles, c = ind.computed, n = candles.length;
+    var N = Math.min(n, 90), start = n - N, t = state.indToggles, cols = marketColors();
+    var m = setupCanvas(mainCv, 190), g = m.g, W = m.w, H = m.h;
+    var padL = 6, padR = 52, padT = 8, padB = 8, plotW = W - padL - padR, plotH = H - padT - padB;
+    var lo = Infinity, hi = -Infinity;
+    for (var i = start; i < n; i++) { lo = Math.min(lo, candles[i].low); hi = Math.max(hi, candles[i].high); if (t.boll) { if (c.boll.upper[i] != null) hi = Math.max(hi, c.boll.upper[i]); if (c.boll.lower[i] != null) lo = Math.min(lo, c.boll.lower[i]); } }
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) return; var span = hi - lo || 1; lo -= span * 0.05; hi += span * 0.05;
+    var yP = function (v) { return padT + (hi - v) / (hi - lo) * plotH; };
+    var step = plotW / N, xAt = function (i) { return padL + (i - start) * step + step / 2; };
+    g.strokeStyle = 'rgba(140,160,190,.2)'; g.lineWidth = 1;
+    for (var h = 0; h <= 4; h++) { var yy = padT + plotH * h / 4; g.beginPath(); g.moveTo(padL, yy); g.lineTo(W - padR, yy); g.stroke(); }
+    g.fillStyle = 'rgba(170,185,205,.85)'; g.font = '10px system-ui, sans-serif'; g.textAlign = 'left';
+    g.fillText(num(hi, 2), W - padR + 4, padT + 8); g.fillText(num((hi + lo) / 2, 2), W - padR + 4, padT + plotH / 2); g.fillText(num(lo, 2), W - padR + 4, H - 4);
+    var bw = Math.max(1.5, step * 0.62);
+    for (var k = start; k < n; k++) {
+      var cd = candles[k], up = cd.close >= cd.open, col = up ? cols.up : cols.down, x = xAt(k);
+      g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(x, yP(cd.high)); g.lineTo(x, yP(cd.low)); g.stroke();
+      var yo = yP(cd.open), ycl = yP(cd.close), top = Math.min(yo, ycl), bh = Math.max(1, Math.abs(ycl - yo));
+      g.fillRect(x - bw / 2, top, bw, bh);
+    }
+    if (t.boll) {
+      drawLine(g, c.boll.upper, start, n - 1, yP, 'rgba(167,139,250,.85)', 1.1, [4, 3], xAt);
+      drawLine(g, c.boll.mid, start, n - 1, yP, 'rgba(167,139,250,.55)', 1, null, xAt);
+      drawLine(g, c.boll.lower, start, n - 1, yP, 'rgba(167,139,250,.85)', 1.1, [4, 3], xAt);
+    }
+    if (t.ema20) drawLine(g, c.ema20, start, n - 1, yP, '#f0a63a', 1.4, null, xAt);
+    if (t.ema60) drawLine(g, c.ema60, start, n - 1, yP, '#4f8cff', 1.4, null, xAt);
+    var s = setupCanvas(subCv, 118), sg = s.g, SW = s.w, SH = s.h;
+    sg.strokeStyle = 'rgba(140,160,190,.2)'; sg.lineWidth = 1;
+    for (var g2 = 0; g2 <= 2; g2++) { var gy = 8 + (SH - 16) * g2 / 2; sg.beginPath(); sg.moveTo(padL, gy); sg.lineTo(SW - padR, gy); sg.stroke(); }
+    var yO = function (v) { return 8 + (100 - Math.max(0, Math.min(100, v))) / 100 * (SH - 16); };
+    sg.fillStyle = 'rgba(170,185,205,.85)'; sg.font = '10px system-ui, sans-serif'; sg.textAlign = 'left';
+    if (t.rsi) { sg.fillText('RSI 70/30', padL + 2, 14); drawLine(sg, c.rsi, start, n - 1, yO, '#35c3d6', 1.4, null, xAt); sg.save(); sg.setLineDash([3, 3]); sg.strokeStyle = 'rgba(140,160,190,.45)'; sg.beginPath(); sg.moveTo(padL, yO(70)); sg.lineTo(SW - padR, yO(70)); sg.moveTo(padL, yO(30)); sg.lineTo(SW - padR, yO(30)); sg.stroke(); sg.restore(); }
+    if (t.kdj) { drawLine(sg, c.kdj.K, start, n - 1, yO, '#ffb454', 1.3, null, xAt); drawLine(sg, c.kdj.D, start, n - 1, yO, '#4f8cff', 1.3, null, xAt); drawLine(sg, c.kdj.J, start, n - 1, yO, '#c07bff', 1.1, null, xAt); sg.fillText('KDJ', SW - padR + 4, 14); }
+    sg.fillStyle = 'rgba(170,185,205,.85)'; sg.textAlign = 'left';
+    sg.fillText('100', SW - padR + 4, 14); sg.fillText('50', SW - padR + 4, SH / 2 + 3); sg.fillText('0', SW - padR + 4, SH - 4);
+  }
+
+  // ================= 警示 =================
+  function reportAlertPollError(e) {
+    var text = e && e.message ? e.message : '無法連線本機服務';
+    if (state.alertPollError === text) return;
+    state.alertPollError = text;
+    if (state.panel === 'alerts') msg('twe-a-msg', '警示輪詢失敗：' + text, 'err');
+    else toast('警示輪詢失敗：' + text);
+  }
+  function initAlertPolling() {
+    if (state.alertTimer) return;
+    api('/api/alerts').then(function (data) {
+      state.alerts = data;
+      if (state.lastSeq == null) state.lastSeq = data.lastSeq || 0;
+      state.alertPollError = null;
+      if (state.panel === 'alerts') renderAlertsBody();
+    }).catch(reportAlertPollError);
+    state.alertTimer = setInterval(pollAlertEvents, 6000);
+  }
+  function pollAlertEvents() {
+    if (state.alertBusy) return; state.alertBusy = true;
+    api('/api/alerts/events?after=' + encodeURIComponent(state.lastSeq == null ? 0 : state.lastSeq)).then(function (data) {
+      if (state.lastSeq == null) { state.lastSeq = data.lastSeq || 0; state.alertBusy = false; return; }
+      if (data.lastSeq != null && data.lastSeq < state.lastSeq) { state.lastSeq = data.lastSeq; state.alertBusy = false; return; }
+      state.alertPollError = null;
+      (data.events || []).forEach(notifyAlertEvent);
+      if (data.lastSeq != null) state.lastSeq = Math.max(state.lastSeq || 0, data.lastSeq);
+      if (data.events && data.events.length && state.panel === 'alerts') refreshAlerts(false);
+    }).catch(reportAlertPollError).then(function () { state.alertBusy = false; });
+  }
+  function notifyAlertEvent(ev) {
+    toast(ev.message || ('警示觸發：' + ev.alertName));
+    try {
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        var n = new Notification('趨勢交易分析工具 · 警示', { body: ev.message || ev.alertName, tag: 'twe-alert-' + ev.id });
+        n.onclick = function () { try { window.focus(); } catch (e) {} if (state.panel !== 'alerts') openPanel('alerts'); };
+      }
+    } catch (e) {}
+  }
+  function renderAlertsFrame() {
+    var panel = document.getElementById('tw-enhance-panel'); if (!panel) return;
+    panel.innerHTML = panelHead('價格／指標警示') +
+      '<div class="twe-ctx" id="twe-alert-ctx">目前圖表：<b>' + esc(ctxLabel()) + '</b></div>' +
+      '<div class="twe-section-title">新增警示</div>' +
+      '<div class="twe-row">' +
+      '<label class="twe-field"><span>左側運算元</span><select class="twe-select" id="twe-a-ltype"><option value="price">價格</option><option value="rsi">RSI</option><option value="ema">EMA</option><option value="sma">SMA</option></select></label>' +
+      '<label class="twe-field" id="twe-a-lperiod-wrap" style="display:none"><span>左側週期</span><input class="twe-input" id="twe-a-lperiod" type="number" min="2" max="200" value="20"></label>' +
+      '<label class="twe-field"><span>條件</span><select class="twe-select" id="twe-a-op"><option value="cross_above">上穿</option><option value="cross_below">下穿</option><option value="greater">大於（由下轉上）</option><option value="less">小於（由上轉下）</option></select></label>' +
+      '<label class="twe-field"><span>右側運算元</span><select class="twe-select" id="twe-a-rtype"><option value="value">數值</option><option value="rsi">RSI</option><option value="ema">EMA</option><option value="sma">SMA</option></select></label>' +
+      '<label class="twe-field" id="twe-a-rvalue-wrap"><span>數值</span><input class="twe-input" id="twe-a-rvalue" type="number" step="any" placeholder="例如 100"></label>' +
+      '<label class="twe-field" id="twe-a-rperiod-wrap" style="display:none"><span>右側週期</span><input class="twe-input" id="twe-a-rperiod" type="number" min="2" max="200" value="20"></label>' +
+      '</div>' +
+      '<div class="twe-row"><label class="twe-field"><span>K 線週期</span><select class="twe-select" id="twe-a-interval"><option>1m</option><option>5m</option><option>15m</option><option>30m</option><option>1h</option><option>4h</option><option>1d</option><option>1w</option><option>1M</option></select></label>' +
+      '<label class="twe-field" style="flex:2 1 140px"><span>名稱（選填）</span><input class="twe-input" id="twe-a-name" type="text" maxlength="60" placeholder="例如 突破前高"></label>' +
+      '<button type="button" class="twe-btn twe-primary" id="twe-a-create" style="align-self:flex-end">建立警示</button></div>' +
+      '<div class="twe-msg" id="twe-a-msg"></div>' +
+      '<div class="twe-section-title">通知設定 <button type="button" class="twe-btn twe-small" id="twe-notify-perm">啟用桌面通知</button></div>' +
+      '<div class="twe-muted" id="twe-notify-state"></div>' +
+      '<details class="twe-section" style="border:0;padding-top:4px"><summary style="cursor:pointer;font-weight:600">Telegram 推播設定（選填）</summary>' +
+      '<div class="twe-row" style="margin-top:8px"><label class="twe-field" style="flex:2 1 180px"><span>Bot Token</span><input class="twe-input" id="twe-tg-token" type="password" autocomplete="off" placeholder="123456:ABC…"></label>' +
+      '<label class="twe-field"><span>Chat ID</span><input class="twe-input" id="twe-tg-chat" type="text" placeholder="-100…"></label></div>' +
+      '<div class="twe-row"><button type="button" class="twe-btn twe-small" id="twe-tg-save">儲存</button><button type="button" class="twe-btn twe-small" id="twe-tg-test">傳送測試</button><button type="button" class="twe-btn twe-small twe-danger" id="twe-tg-clear">清除 Token</button></div>' +
+      '<div class="twe-msg" id="twe-tg-msg"></div></details>' +
+      '<div class="twe-section"><div class="twe-section-title">我的警示 <span class="twe-muted" id="twe-a-count"></span></div><div class="twe-list" id="twe-a-list"></div></div>' +
+      '<div class="twe-section"><div class="twe-section-title">最近觸發</div><div class="twe-list" id="twe-a-events"></div></div>';
+    bindClose();
+    var ltype = document.getElementById('twe-a-ltype'), rtype = document.getElementById('twe-a-rtype');
+    function syncForm() {
+      document.getElementById('twe-a-lperiod-wrap').style.display = ltype.value === 'price' ? 'none' : '';
+      document.getElementById('twe-a-rvalue-wrap').style.display = rtype.value === 'value' ? '' : 'none';
+      document.getElementById('twe-a-rperiod-wrap').style.display = rtype.value === 'value' ? 'none' : '';
+    }
+    ltype.onchange = syncForm; rtype.onchange = syncForm; syncForm();
+    if (state.context) { var iv = document.getElementById('twe-a-interval'); if (iv) iv.value = state.context.interval; }
+    document.getElementById('twe-a-create').onclick = createAlertFromForm;
+    document.getElementById('twe-notify-perm').onclick = requestNotifyPermission;
+    document.getElementById('twe-tg-save').onclick = saveTelegram;
+    document.getElementById('twe-tg-test').onclick = testTelegram;
+    document.getElementById('twe-tg-clear').onclick = clearTelegram;
+    updateNotifyState();
+    if (state.alerts) renderAlertsBody();
+  }
+  function updateNotifyState() {
+    var e = document.getElementById('twe-notify-state'); if (!e) return;
+    if (typeof Notification === 'undefined') { e.textContent = '此瀏覽器不支援桌面通知。'; return; }
+    var p = Notification.permission;
+    e.textContent = '桌面通知權限：' + (p === 'granted' ? '已允許（網頁保持開啟時觸發）' : p === 'denied' ? '已封鎖（請在瀏覽器網站設定允許）' : '尚未允許');
+  }
+  function requestNotifyPermission() {
+    if (typeof Notification === 'undefined') return;
+    Notification.requestPermission().then(function () { updateNotifyState(); }).catch(function () {});
+  }
+  function refreshAlerts(render) {
+    api('/api/alerts').then(function (data) {
+      state.alerts = data;
+      if (state.lastSeq == null) state.lastSeq = data.lastSeq || 0;
+      if (render || state.panel === 'alerts') renderAlertsBody();
+    }).catch(function (e) { msg('twe-a-msg', '載入警示失敗：' + e.message, 'err'); });
+  }
+  function renderAlertsBody() {
+    if (state.panel !== 'alerts' || !state.alerts) return;
+    var data = state.alerts, box = document.getElementById('twe-a-list'); if (!box) return;
+    document.getElementById('twe-a-count').textContent = (data.alerts || []).length + ' 筆';
+    if (!data.alerts || !data.alerts.length) box.innerHTML = '<div class="twe-muted">尚未建立警示。可設定例如「價格 上穿 EMA(20)」或「RSI 上穿 70」。</div>';
+    else box.innerHTML = data.alerts.map(function (a) {
+      function side(s) { if (s.type === 'value') return num(s.value, 4); if (s.type === 'price') return '價格'; return String(s.type).toUpperCase() + '(' + s.period + ')'; }
+      var opLabel = { cross_above: '上穿', cross_below: '下穿', greater: '大於（轉折）', less: '小於（轉折）' }[a.op] || a.op;
+      return '<div class="twe-card" data-alert="' + esc(a.id) + '">' +
+        '<div class="twe-card-head"><span class="twe-card-title">' + esc(a.name) + '</span>' +
+        '<span class="twe-inputs-inline"><label class="twe-muted"><input type="checkbox" data-alert-toggle="' + esc(a.id) + '"' + (a.enabled ? ' checked' : '') + '> 啟用</label><button type="button" class="twe-btn twe-small twe-danger" data-alert-del="' + esc(a.id) + '">刪除</button></span></div>' +
+        '<div class="twe-card-sub">' + esc(a.symbol) + ' · ' + esc(a.interval) + ' · ' + esc(side(a.left) + ' ' + opLabel + ' ' + side(a.right)) + '</div>' +
+        (a.lastTriggeredAt ? '<div class="twe-card-sub">上次觸發：' + esc(new Date(a.lastTriggeredAt).toLocaleString('zh-TW', { hour12: false })) + '</div>' : '') +
+        (a.lastError ? '<div class="twe-card-sub" style="color:#ffb454">檢查錯誤：' + esc(a.lastError) + '</div>' : '') +
+        '</div>';
+    }).join('');
+    box.onclick = function (e) {
+      var delBtn = e.target.closest ? e.target.closest('[data-alert-del]') : null;
+      if (delBtn) {
+        if (delBtn.getAttribute('data-armed') !== '1') { delBtn.setAttribute('data-armed', '1'); delBtn.textContent = '確認刪除'; setTimeout(function () { if (delBtn.parentNode) { delBtn.removeAttribute('data-armed'); delBtn.textContent = '刪除'; } }, 3500); return; }
+        var id = delBtn.getAttribute('data-alert-del');
+        api('/api/alerts?id=' + encodeURIComponent(id), { method: 'DELETE' }).then(function () { toast('已刪除警示'); refreshAlerts(false); }).catch(function (err) { msg('twe-a-msg', err.message, 'err'); });
+      }
+    };
+    box.onchange = function (e) {
+      var cb = e.target.closest ? e.target.closest('[data-alert-toggle]') : null; if (!cb) return;
+      api('/api/alerts', { method: 'PATCH', body: { id: cb.getAttribute('data-alert-toggle'), enabled: cb.checked } }).then(function () { refreshAlerts(false); }).catch(function (err) { msg('twe-a-msg', err.message, 'err'); });
+    };
+    var evBox = document.getElementById('twe-a-events');
+    if (evBox) {
+      var evs = data.events || [];
+      evBox.innerHTML = evs.length ? evs.slice(0, 20).map(function (ev) {
+        return '<div class="twe-card"><div class="twe-card-sub">' + esc(ev.symbol) + ' · ' + esc(ev.interval) + ' · ' + esc(new Date(ev.at).toLocaleString('zh-TW', { hour12: false })) + (ev.telegram ? ' · Telegram：' + esc(ev.telegram) : '') + '</div><div>' + esc(ev.message) + '</div></div>';
+      }).join('') : '<div class="twe-muted">尚無觸發紀錄。</div>';
+    }
+    var notify = data.notify || {};
+    var tokenInput = document.getElementById('twe-tg-token'), chatInput = document.getElementById('twe-tg-chat');
+    if (tokenInput) tokenInput.placeholder = notify.hasToken ? ('已儲存 ' + notify.tokenMasked + '（留空表示不變更）') : '123456:ABC…';
+    if (chatInput && document.activeElement !== chatInput && !chatInput.value) chatInput.placeholder = notify.telegramChatId || '-100…';
+  }
+  function createAlertFromForm() {
+    if (!state.context) { msg('twe-a-msg', '請先選擇行情標的。', 'err'); return; }
+    var lt = document.getElementById('twe-a-ltype').value, rt = document.getElementById('twe-a-rtype').value;
+    var left = { type: lt };
+    if (lt !== 'price') {
+      var lp = Number(document.getElementById('twe-a-lperiod').value);
+      if (!Number.isInteger(lp) || lp < 2 || lp > 200) { msg('twe-a-msg', '左側指標週期須為 2–200 的整數。', 'err'); return; }
+      left.period = lp;
+    }
+    var right;
+    if (rt === 'value') {
+      var rawVal = document.getElementById('twe-a-rvalue').value.trim();
+      if (rawVal === '' || !Number.isFinite(Number(rawVal))) { msg('twe-a-msg', '請輸入有效的比較數值。', 'err'); return; }
+      right = { type: 'value', value: Number(rawVal) };
+    } else {
+      var rp = Number(document.getElementById('twe-a-rperiod').value);
+      if (!Number.isInteger(rp) || rp < 2 || rp > 200) { msg('twe-a-msg', '右側指標週期須為 2–200 的整數。', 'err'); return; }
+      right = { type: rt, period: rp };
+    }
+    var btn = document.getElementById('twe-a-create'); if (btn && btn.disabled) return; if (btn) btn.disabled = true;
+    var body = { market: state.context.market, symbol: state.context.symbol, interval: document.getElementById('twe-a-interval').value, left: left, op: document.getElementById('twe-a-op').value, right: right, name: document.getElementById('twe-a-name').value.trim() };
+    msg('twe-a-msg', '建立中…', '');
+    api('/api/alerts', { method: 'POST', body: body }).then(function (res) {
+      if (!res || !res.alert) throw new Error('伺服器回應格式無效');
+      msg('twe-a-msg', '已建立警示：' + (res.alert.name || ''), 'ok');
+      toast('已建立警示：' + (res.alert.name || ''));
+      document.getElementById('twe-a-name').value = '';
+      refreshAlerts(false);
+    }).catch(function (e) { msg('twe-a-msg', '建立失敗：' + e.message, 'err'); }).then(function () { if (btn) btn.disabled = false; });
+  }
+  function saveTelegram() {
+    var token = document.getElementById('twe-tg-token').value.trim(), chat = document.getElementById('twe-tg-chat').value.trim();
+    var body = {}; if (token) body.telegramToken = token; if (chat) body.telegramChatId = chat;
+    msg('twe-tg-msg', '儲存中…', '');
+    api('/api/notify/settings', { method: 'POST', body: body }).then(function () {
+      document.getElementById('twe-tg-token').value = '';
+      msg('twe-tg-msg', '已儲存設定。', 'ok');
+      refreshAlerts(false);
+    }).catch(function (e) { msg('twe-tg-msg', '儲存失敗：' + e.message, 'err'); });
+  }
+  function testTelegram() {
+    msg('twe-tg-msg', '傳送測試訊息中…', '');
+    api('/api/notify/test', { method: 'POST', body: {} }).then(function (res) {
+      if (res.ok) msg('twe-tg-msg', '測試訊息已送出。', 'ok'); else msg('twe-tg-msg', '測試失敗：' + (res.error || '未知錯誤'), 'err');
+    }).catch(function (e) { msg('twe-tg-msg', '測試失敗：' + e.message, 'err'); });
+  }
+  function clearTelegram() {
+    api('/api/notify/settings', { method: 'POST', body: { clearToken: true } }).then(function () {
+      msg('twe-tg-msg', '已清除 Token。', 'ok'); refreshAlerts(false);
+    }).catch(function (e) { msg('twe-tg-msg', '清除失敗：' + e.message, 'err'); });
+  }
+
+  // ================= 模擬交易 =================
+  function setHtml(el, html) { if (el && el.__tweHtml !== html) { el.innerHTML = html; el.__tweHtml = html; } }
+  function renderPaperFrame() {
+    var panel = document.getElementById('tw-enhance-panel'); if (!panel) return;
+    panel.innerHTML = panelHead('模擬交易（Paper Trading）') +
+      '<div class="twe-ctx" id="twe-paper-ctx">' + esc(ctxLabel()) + '</div>' +
+      '<div class="twe-muted" style="margin-bottom:8px">全額現金、無槓桿，所有成交僅在本機模擬，不會送出任何真實委託。</div>' +
+      '<div id="twe-paper-summary"></div>' +
+      '<canvas class="twe-canvas" id="twe-paper-equity" height="72" style="display:none"></canvas>' +
+      '<div class="twe-section"><div class="twe-section-title">下單</div>' +
+      '<div class="twe-row">' +
+      '<label class="twe-field"><span>方向</span><select class="twe-select" id="twe-p-side"><option value="long">做多</option><option value="short">做空</option></select></label>' +
+      '<label class="twe-field"><span>類型</span><select class="twe-select" id="twe-p-type"><option value="market">市價</option><option value="limit">限價</option></select></label>' +
+      '<label class="twe-field"><span>數量</span><input class="twe-input" id="twe-p-qty" type="number" min="0" step="any" value="1"></label>' +
+      '<label class="twe-field" id="twe-p-limit-wrap" style="display:none"><span>限價</span><input class="twe-input" id="twe-p-limit" type="number" min="0" step="any" placeholder="限價"></label>' +
+      '</div><div class="twe-row">' +
+      '<label class="twe-field"><span>停損（選填）</span><input class="twe-input" id="twe-p-sl" type="number" min="0" step="any" placeholder="停損價"></label>' +
+      '<label class="twe-field"><span>停利（選填）</span><input class="twe-input" id="twe-p-tp" type="number" min="0" step="any" placeholder="停利價"></label>' +
+      '<button type="button" class="twe-btn twe-primary" id="twe-p-submit" style="align-self:flex-end">送出模擬單</button></div>' +
+      '<div class="twe-msg" id="twe-p-msg"></div></div>' +
+      '<div class="twe-section"><div class="twe-section-title">持倉 <span class="twe-muted" id="twe-p-pos-count"></span></div><div id="twe-p-edit"></div><div class="twe-list" id="twe-p-positions"></div></div>' +
+      '<div class="twe-section"><div class="twe-section-title">委託</div><div class="twe-list" id="twe-p-orders"></div></div>' +
+      '<div class="twe-section"><div class="twe-section-title">近期成交</div><div class="twe-list" id="twe-p-trades"></div></div>' +
+      '<div class="twe-section"><div class="twe-section-title">帳戶重置</div><div class="twe-row"><label class="twe-field"><span>初始本金</span><input class="twe-input" id="twe-p-initial" type="number" min="1000" step="1000" value="100000"></label><button type="button" class="twe-btn twe-danger" id="twe-p-reset" style="align-self:flex-end">重設模擬帳戶</button></div><div class="twe-msg" id="twe-p-reset-msg"></div></div>';
+    bindClose();
+    var typeSel = document.getElementById('twe-p-type');
+    typeSel.onchange = function () { document.getElementById('twe-p-limit-wrap').style.display = typeSel.value === 'limit' ? '' : 'none'; };
+    document.getElementById('twe-p-submit').onclick = submitPaperOrder;
+    var resetBtn = document.getElementById('twe-p-reset');
+    resetBtn.onclick = function () {
+      if (resetBtn.getAttribute('data-armed') !== '1') { resetBtn.setAttribute('data-armed', '1'); resetBtn.textContent = '確認重設（清除持倉與紀錄）'; setTimeout(function () { if (resetBtn.parentNode) { resetBtn.removeAttribute('data-armed'); resetBtn.textContent = '重設模擬帳戶'; } }, 4000); return; }
+      resetBtn.disabled = true;
+      api('/api/paper/reset', { method: 'POST', body: { initialCash: Number(document.getElementById('twe-p-initial').value) } }).then(function (res) {
+        if (!res || !res.snapshot) throw new Error('伺服器回應格式無效');
+        state.paperEdit = null; applyPaperSnapshot(res.snapshot); renderPaperEdit(); msg('twe-p-reset-msg', '已重設模擬帳戶。', 'ok'); toast('模擬帳戶已重設');
+      }).catch(function (e) { msg('twe-p-reset-msg', e.message, 'err'); }).then(function () { resetBtn.disabled = false; });
+    };
+    document.getElementById('twe-p-positions').onclick = onPaperPositionsClick;
+    document.getElementById('twe-p-orders').onclick = onPaperOrdersClick;
+    state.paperEdit = null; renderPaperEdit();
+    refreshPaper(true);
+    startPaperTimer();
+  }
+  function updatePaperCtx() { var e = document.getElementById('twe-paper-ctx'); if (e) e.textContent = ctxLabel(); }
+  function startPaperTimer() { if (state.paperTimer) return; state.paperTimer = setInterval(function () { if (state.panel === 'paper') refreshPaper(false); }, 8000); }
+  function stopPaperTimer() { if (state.paperTimer) clearInterval(state.paperTimer); state.paperTimer = null; }
+  function applyPaperSnapshot(snapshot) {
+    state.paperEpoch++;
+    state.paper = snapshot;
+    state.paperError = null;
+    if (state.paperEdit && !(snapshot.positions || []).some(function (p) { return p.id === state.paperEdit.id; })) { state.paperEdit = null; renderPaperEdit(); }
+    renderPaperBody();
+  }
+  function refreshPaper(silent) {
+    var ep = ++state.paperEpoch;
+    api('/api/paper').then(function (data) {
+      if (ep !== state.paperEpoch) return;
+      if (state.paperPointer && state.panel === 'paper') { state.paperPendingRefresh = true; return; }
+      state.paper = data; state.paperError = null; renderPaperBody();
+    }).catch(function (e) {
+      if (ep !== state.paperEpoch) return;
+      if (state.paperError === e.message) return;
+      state.paperError = e.message;
+      if (state.panel === 'paper') { msg('twe-p-msg', '更新模擬帳戶失敗：' + e.message, 'err'); renderPaperBody(); }
+      else if (!silent) toast('更新模擬帳戶失敗：' + e.message);
+    });
+  }
+  function renderPaperEdit() {
+    var box = document.getElementById('twe-p-edit'); if (!box) return;
+    var e = state.paperEdit;
+    if (!e) { setHtml(box, ''); return; }
+    setHtml(box, '<div class="twe-card"><div class="twe-card-head"><span class="twe-card-title">修改停損停利：' + esc(e.name || e.symbol) + '</span><button type="button" class="twe-btn twe-small" id="twe-edit-cancel">取消</button></div>' +
+      '<div class="twe-row"><label class="twe-field"><span>停損價（留空不設）</span><input class="twe-input" id="twe-edit-sl" type="number" min="0" step="any" value="' + (e.stopLoss != null ? esc(e.stopLoss) : '') + '"></label>' +
+      '<label class="twe-field"><span>停利價（留空不設）</span><input class="twe-input" id="twe-edit-tp" type="number" min="0" step="any" value="' + (e.takeProfit != null ? esc(e.takeProfit) : '') + '"></label>' +
+      '<button type="button" class="twe-btn twe-primary" id="twe-edit-save" style="align-self:flex-end">儲存</button></div><div class="twe-msg" id="twe-edit-msg"></div></div>');
+    var cancel = document.getElementById('twe-edit-cancel');
+    if (cancel) cancel.onclick = function () { state.paperEdit = null; renderPaperEdit(); };
+    var save = document.getElementById('twe-edit-save');
+    if (save) save.onclick = savePaperEdit;
+  }
+  function savePaperEdit() {
+    var e = state.paperEdit; if (!e) return;
+    var slRaw = document.getElementById('twe-edit-sl').value.trim(), tpRaw = document.getElementById('twe-edit-tp').value.trim();
+    var stopLoss = slRaw === '' ? null : Number(slRaw), takeProfit = tpRaw === '' ? null : Number(tpRaw);
+    if (slRaw !== '' && (!Number.isFinite(stopLoss) || stopLoss <= 0)) { msg('twe-edit-msg', '停損價須為大於 0 的數字。', 'err'); return; }
+    if (tpRaw !== '' && (!Number.isFinite(takeProfit) || takeProfit <= 0)) { msg('twe-edit-msg', '停利價須為大於 0 的數字。', 'err'); return; }
+    var btn = document.getElementById('twe-edit-save'); if (btn && btn.disabled) return; if (btn) btn.disabled = true;
+    api('/api/paper/position', { method: 'POST', body: { id: e.id, stopLoss: stopLoss, takeProfit: takeProfit } }).then(function (res) {
+      if (!res || !res.snapshot) throw new Error('伺服器回應格式無效');
+      state.paperEdit = null; renderPaperEdit(); applyPaperSnapshot(res.snapshot); msg('twe-p-msg', '已更新停損停利。', 'ok');
+    }).catch(function (err) { msg('twe-edit-msg', err.message, 'err'); }).then(function () { var b = document.getElementById('twe-edit-save'); if (b) b.disabled = false; });
+  }
+  function renderPaperBody() {
+    if (state.panel !== 'paper' || !state.paper) return;
+    var s = state.paper, cols = marketColors();
+    var sum = document.getElementById('twe-paper-summary'); if (!sum) return;
+    function clr(v) { return v > 0 ? cols.up : v < 0 ? cols.down : ''; }
+    var updated = s.updatedAt ? new Date(s.updatedAt).toLocaleString('zh-TW', { hour12: false }) : '—';
+    var warn = '';
+    if (s.staleMarks > 0) warn += '<div class="twe-msg twe-err">有 ' + s.staleMarks + ' 筆持倉報價暫時無法取得，權益以最後已知價格估算。</div>';
+    if (s.lastEngineError) warn += '<div class="twe-msg twe-err">背景更新錯誤：' + esc(s.lastEngineError) + '</div>';
+    if (state.paperError) warn += '<div class="twe-msg twe-err">帳戶更新失敗：' + esc(state.paperError) + '</div>';
+    setHtml(sum, '<div class="twe-stats">' +
+      '<div class="twe-stat"><small>總權益</small><b>' + num(s.equity, 2) + '</b></div>' +
+      '<div class="twe-stat"><small>現金</small><b>' + num(s.cash, 2) + '</b></div>' +
+      '<div class="twe-stat"><small>報酬率</small><b style="color:' + clr(s.returnPct) + '">' + signed(s.returnPct, 2, '%') + '</b></div>' +
+      '<div class="twe-stat"><small>已實現損益</small><b style="color:' + clr(s.realizedPnl) + '">' + signed(s.realizedPnl, 2) + '</b></div>' +
+      '<div class="twe-stat"><small>未實現損益</small><b style="color:' + clr(s.unrealizedPnl) + '">' + signed(s.unrealizedPnl, 2) + '</b></div>' +
+      '<div class="twe-stat"><small>初始本金</small><b>' + num(s.initialCash, 0) + '</b></div>' +
+      '</div><div class="twe-muted">更新時間：' + esc(updated) + '</div>' + warn);
+    var eqCv = document.getElementById('twe-paper-equity');
+    if (eqCv) {
+      var hist = s.equityHistory || [];
+      if (hist.length > 1) { eqCv.style.display = ''; var mm = setupCanvas(eqCv, 72), g = mm.g, W = mm.w, H = mm.h; var vals = hist.map(function (h) { return h.equity; }); var lo = Math.min.apply(null, vals.concat([s.initialCash])), hi = Math.max.apply(null, vals.concat([s.initialCash])); if (hi === lo) { hi += 1; lo -= 1; } var x = function (i) { return 4 + i * (W - 8) / (hist.length - 1); }, y = function (v) { return 6 + (hi - v) / (hi - lo) * (H - 12); }; g.strokeStyle = 'rgba(140,160,190,.35)'; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(4, y(s.initialCash)); g.lineTo(W - 4, y(s.initialCash)); g.stroke(); g.setLineDash([]); g.strokeStyle = s.equity >= s.initialCash ? cols.up : cols.down; g.lineWidth = 1.6; g.beginPath(); hist.forEach(function (pt, i) { if (i === 0) g.moveTo(x(i), y(pt.equity)); else g.lineTo(x(i), y(pt.equity)); }); g.stroke(); }
+      else eqCv.style.display = 'none';
+    }
+    var posBox = document.getElementById('twe-p-positions'); var count = document.getElementById('twe-p-pos-count'); if (count) count.textContent = (s.positions || []).length + ' 筆';
+    setHtml(posBox, (s.positions && s.positions.length) ? s.positions.map(function (p) {
+      var cl = p.unrealized > 0 ? cols.up : p.unrealized < 0 ? cols.down : '';
+      var sideCls = p.side === 'long' ? 'twe-badge-long' : 'twe-badge-short';
+      var markText = p.stale ? '—（報價暫不可用）' : num(p.mark, 4);
+      var pnlText = p.unrealized == null ? '—' : (signed(p.unrealized, 2) + '（' + signed(p.unrealizedPct, 2, '%') + '）');
+      return '<div class="twe-card" data-pos="' + esc(p.id) + '"><div class="twe-card-head"><span class="twe-card-title">' + esc(p.name || p.symbol) + ' <span class="twe-badge ' + sideCls + '">' + (p.side === 'long' ? '做多' : '做空') + '</span></span><span class="twe-inputs-inline"><button type="button" class="twe-btn twe-small" data-pos-edit="' + esc(p.id) + '">停損停利</button><button type="button" class="twe-btn twe-small twe-danger" data-pos-close="' + esc(p.id) + '">平倉</button></span></div>' +
+        '<div class="twe-card-sub">' + esc(p.symbol) + ' · 數量 ' + esc(p.qty) + ' · 均價 ' + num(p.entryPrice, 4) + ' · 現價 ' + markText + '</div>' +
+        '<div class="twe-line"><span>未實現 <b style="color:' + cl + '">' + pnlText + '</b></span><span class="twe-muted">停損 ' + (p.stopLoss != null ? num(p.stopLoss, 4) : '—') + ' ／ 停利 ' + (p.takeProfit != null ? num(p.takeProfit, 4) : '—') + '</span></div>' +
+        ((p.lastError || p.markError) ? '<div class="twe-card-sub" style="color:#ffb454">報價錯誤：' + esc(p.markError || p.lastError) + '</div>' : '') + '</div>';
+    }).join('') : '<div class="twe-muted">目前沒有持倉。</div>');
+    var ordBox = document.getElementById('twe-p-orders');
+    setHtml(ordBox, (s.orders && s.orders.length) ? s.orders.map(function (o) {
+      var sideCls = o.side === 'long' ? 'twe-badge-long' : 'twe-badge-short';
+      return '<div class="twe-card" data-order="' + esc(o.id) + '"><div class="twe-card-head"><span class="twe-card-title">' + esc(o.name || o.symbol) + ' <span class="twe-badge ' + sideCls + '">' + (o.side === 'long' ? '做多' : '做空') + '</span> 限價 ' + num(o.limitPrice, 4) + '</span><button type="button" class="twe-btn twe-small twe-danger" data-order-cancel="' + esc(o.id) + '">取消</button></div><div class="twe-card-sub">' + esc(o.symbol) + ' · 數量 ' + esc(o.qty) + ' · 建立 ' + esc(new Date(o.createdAt).toLocaleString('zh-TW', { hour12: false })) + (o.lastError ? ' · 錯誤：' + esc(o.lastError) : '') + '</div></div>';
+    }).join('') : '<div class="twe-muted">目前沒有未成交委託。</div>');
+    var trBox = document.getElementById('twe-p-trades');
+    var reasonLabel = { manual: '手動', 'stop-loss': '停損', 'take-profit': '停利', 'limit-open': '限價成交' };
+    setHtml(trBox, (s.trades && s.trades.length) ? s.trades.slice(0, 20).map(function (t) {
+      var sideCls = t.side === 'long' ? 'twe-badge-long' : 'twe-badge-short';
+      var pnl = t.realizedPnl == null ? '' : ' · 實現 <b style="color:' + (t.realizedPnl > 0 ? cols.up : t.realizedPnl < 0 ? cols.down : '') + '">' + signed(t.realizedPnl, 2) + '</b>';
+      return '<div class="twe-card"><div class="twe-card-head"><span class="twe-card-title">' + esc(t.symbol) + ' <span class="twe-badge ' + sideCls + '">' + (t.side === 'long' ? '做多' : '做空') + '</span> ' + (t.action === 'open' ? '開倉' : '平倉') + '</span><span class="twe-muted">' + esc(new Date(t.at).toLocaleString('zh-TW', { hour12: false })) + '</span></div><div class="twe-card-sub">' + esc(t.qty) + ' @ ' + num(t.price, 4) + ' · ' + esc(reasonLabel[t.reason] || t.reason) + pnl + '</div></div>';
+    }).join('') : '<div class="twe-muted">尚無成交紀錄。</div>');
+    if (state.paperEdit && !(s.positions || []).some(function (p) { return p.id === state.paperEdit.id; })) { state.paperEdit = null; renderPaperEdit(); }
+  }
+  function submitPaperOrder() {
+    if (!state.context) { msg('twe-p-msg', '請先選擇行情標的。', 'err'); return; }
+    var c = state.context;
+    var qty = Number(document.getElementById('twe-p-qty').value);
+    if (!Number.isFinite(qty) || qty <= 0) { msg('twe-p-msg', '數量必須大於 0。', 'err'); return; }
+    var type = document.getElementById('twe-p-type').value;
+    var body = { market: c.market, symbol: c.symbol, name: c.name, interval: c.interval, side: document.getElementById('twe-p-side').value, type: type, qty: qty };
+    if (type === 'limit') {
+      var limRaw = document.getElementById('twe-p-limit').value.trim(), lim = Number(limRaw);
+      if (limRaw === '' || !Number.isFinite(lim) || lim <= 0) { msg('twe-p-msg', '限價單請填寫大於 0 的限價。', 'err'); return; }
+      body.limitPrice = lim;
+    }
+    var slRaw = document.getElementById('twe-p-sl').value.trim(), tpRaw = document.getElementById('twe-p-tp').value.trim();
+    if (slRaw !== '' && (!Number.isFinite(Number(slRaw)) || Number(slRaw) <= 0)) { msg('twe-p-msg', '停損價須為大於 0 的數字。', 'err'); return; }
+    if (tpRaw !== '' && (!Number.isFinite(Number(tpRaw)) || Number(tpRaw) <= 0)) { msg('twe-p-msg', '停利價須為大於 0 的數字。', 'err'); return; }
+    if (slRaw !== '') body.stopLoss = Number(slRaw); if (tpRaw !== '') body.takeProfit = Number(tpRaw);
+    var btn = document.getElementById('twe-p-submit'); if (btn && btn.disabled) return; if (btn) btn.disabled = true;
+    msg('twe-p-msg', '送出中…', '');
+    api('/api/paper/order', { method: 'POST', body: body }).then(function (res) {
+      if (!res || !res.result || !res.snapshot) throw new Error('伺服器回應格式無效');
+      applyPaperSnapshot(res.snapshot);
+      var result = res.result;
+      if (result.kind === 'order') {
+        var stillPending = (res.snapshot.orders || []).some(function (o) { return o.id === result.order.id; });
+        msg('twe-p-msg', stillPending ? ('限價委託已建立（' + num(result.order.limitPrice, 4) + '）') : ('限價單已成交（' + num(result.order.limitPrice, 4) + '）'), 'ok');
+      } else msg('twe-p-msg', '市價單已成交（' + num(result.price, 4) + '）', 'ok');
+    }).catch(function (e) { msg('twe-p-msg', '下單失敗：' + e.message, 'err'); }).then(function () { if (btn) btn.disabled = false; });
+  }
+  function onPaperPositionsClick(e) {
+    var closeBtn = e.target.closest ? e.target.closest('[data-pos-close]') : null;
+    if (closeBtn) {
+      api('/api/paper/close', { method: 'POST', body: { positionId: closeBtn.getAttribute('data-pos-close') } }).then(function (res) {
+        if (!res || !res.snapshot) throw new Error('伺服器回應格式無效');
+        applyPaperSnapshot(res.snapshot); toast('已平倉，實現損益 ' + signed(res.result && res.result.realizedPnl, 2)); msg('twe-p-msg', '已平倉。', 'ok');
+      }).catch(function (err) { msg('twe-p-msg', err.message, 'err'); });
+      return;
+    }
+    var editBtn = e.target.closest ? e.target.closest('[data-pos-edit]') : null;
+    if (editBtn) {
+      var id = editBtn.getAttribute('data-pos-edit'); var p = (state.paper.positions || []).filter(function (x) { return x.id === id; })[0]; if (!p) return;
+      state.paperEdit = { id: p.id, name: p.name || p.symbol, stopLoss: p.stopLoss, takeProfit: p.takeProfit };
+      renderPaperEdit();
+    }
+  }
+  function onPaperOrdersClick(e) {
+    var btn = e.target.closest ? e.target.closest('[data-order-cancel]') : null; if (!btn) return;
+    api('/api/paper/cancel', { method: 'POST', body: { id: btn.getAttribute('data-order-cancel') } }).then(function (res) { if (!res || !res.snapshot) throw new Error('伺服器回應格式無效'); applyPaperSnapshot(res.snapshot); toast('已取消委託'); }).catch(function (err) { msg('twe-p-msg', err.message, 'err'); });
+  }
+
+  // ---------- 啟動 ----------
+  function boot() {
+    ensureUI();
+    applyRedUp();
+    initAlertPolling();
+    var resizeRaf = 0;
+    window.addEventListener('resize', function () { if (state.panel !== 'indicators' || resizeRaf) return; resizeRaf = requestAnimationFrame(function () { resizeRaf = 0; if (state.panel === 'indicators') drawIndicators(); }); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && state.panel) { var t = document.activeElement; if (t && /INPUT|SELECT|TEXTAREA/.test(t.tagName)) return; openPanel(null); } });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
