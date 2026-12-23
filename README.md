@@ -215,6 +215,8 @@ git push origin v3.11.5
 ```
 
 > Release 附件檔名為 `TrendWorkbench-<版本>-Setup-x64.exe`，同樣受 **35,000,000 bytes** 守門保護。
+>
+> 自動發佈的**硬性關卡是「安裝檔建置成功且通過大小守門」**。回歸測試在 GitHub runner 上常因外部行情來源（Yahoo／證交所／Nasdaq）可用性不足而失敗（與本機執行結果不同），因此測試結果只在 CI 頁面呈現、不阻擋發佈；本機回歸仍應跑過後再打標籤。
 
 ### 依賴自動更新（Dependabot）
 

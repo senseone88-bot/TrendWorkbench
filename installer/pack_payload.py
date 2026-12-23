@@ -12,7 +12,7 @@ def main():
     if out.exists():
         out.unlink()
     # .git 與使用者資料（data/logs/圖）、開發用檔（tests/installer）及打包產物不進安裝包
-    excluded = {'data', 'logs', '安裝檔', '圖', '.git', '.github', 'tests', 'installer', 'FEATURES.md', 'README.md'}
+    excluded = {'data', 'logs', '安裝檔', '圖', '.git', '.github', 'tests', 'installer', 'FEATURES.md', 'README.md', '.gitattributes'}
     count = 0
     replaced = 0
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
