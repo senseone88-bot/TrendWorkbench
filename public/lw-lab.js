@@ -1056,6 +1056,7 @@
       state.agent.config = res.config || res;
       applyAgentConfigUI();
       setAgentConfigMsg(clearKey ? '已清除金鑰。' : (state.agent.config.hasKey ? ('已儲存設定（金鑰 ' + state.agent.config.keyMasked + '）。') : '已儲存設定。'), false);
+      if (state.agent.settingsOpen) setAgentView(false);
     }).catch(function (e) { setAgentConfigMsg('儲存失敗：' + (e && e.message ? e.message : e), true); });
   }
   function buildAgentChips() {
