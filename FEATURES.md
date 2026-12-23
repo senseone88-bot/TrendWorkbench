@@ -1,0 +1,247 @@
+# 新增功能：技術指標／警示通知／模擬交易／台股紅漲綠跌
+
+## 檔案
+- 後端引擎：`alert-engine.mjs`、`paper-engine.mjs`（專案根目錄）
+- 後端路由：`server.mjs`（放行 alerts/notify/paper 的 POST/PATCH/DELETE）
+- 前端外掛：`public/tw-enhance.js`、`public/tw-enhance.css`；`public/index.html` 載入
+- 本機資料：預設寫到專案 `data/`（`alerts.json`、`notify.json`、`paper.json`），可用環境變數 `TREND_WORKBENCH_DATA` 覆寫（測試用）
+
+## 功能
+- **C 台股紅漲綠跌**：目前圖表為台股（`.TW`/`.TWO`）時自動切換 K 棒／成交量／漲跌色為紅漲綠跌；其他市場維持綠漲紅跌；可在技術指標面板勾選開關（localStorage `tw-enhance:red-up`）
+- **D 技術指標**：右下角「技術指標」面板；以目前圖表週期最近 300 根 K 線計算 EMA20、EMA60、SMA60、BOLL(20,2)、RSI(14)、KDJ(9,3,3)、ATR(14)；附主圖 mini K 線＋均線／布林通道與 RSI／KDJ 副圖
+- **A 警示與通知**：右下角「警示」面板；運算元支援 價格／RSI／EMA／SMA 與數值，條件 上穿／下穿／大於／小於；伺服器背景每 15 秒檢查一次；桌面通知（需按「啟用桌面通知」授權）＋選填 Telegram（Bot Token/Chat ID 只存本機、回傳遮罩）；事件保存最近 200 筆
+- **B 模擬交易**：右下角「模擬交易」面板；全額現金無槓桿、初始本金 100,000（可重設）；做多／做空、市價／限價、停損／停利；背景每 10 秒檢查限價成交與停損停利；顯示權益、現金、已實現／未實現損益、報酬率、持倉、委託、近期成交與權益曲線。不會送出任何真實訂單
+
+## 新增 API
+- `GET /api/alerts`、`POST /api/alerts`、`PATCH /api/alerts`、`DELETE /api/alerts?id=`
+- `GET /api/alerts/events?after=`、`GET/POST /api/notify/settings`、`POST /api/notify/test`
+- `GET /api/paper`、`POST /api/paper/order`、`POST /api/paper/close`、`POST /api/paper/cancel`、`POST /api/paper/position`、`POST /api/paper/reset`
+
+## 測試（可重跑，均使用暫存資料夾不污染 data/）
+- `test_features_backend.mjs`：指標數學＋警示引擎（17 項）
+- `test_paper_engine.mjs`：模擬交易引擎（12 項）
+- `test_features_api.mjs`：實際伺服器 API（20 項）
+- `browser_features.mjs`：無頭 Chrome 實測四功能（13 項）
+
+---
+
+# 附加模式：獨立圖表（lightweight-charts · lw-lab）
+
+## 檔案
+- 獨立圖表頁：`public/lw-lab.html`（頁面、主介面同款配色與指標面板樣式）、`public/lw-lab.js`（資料轉換、指標引擎、動態多窗格、即時更新）
+- 套件（vendored，離線可用、不走 CDN）：`public/vendor/lightweight-charts.standalone.production.js`（TradingView Lightweight Charts 5.4.0）、`lightweight-charts.LICENSE.txt`（Apache-2.0）、`lightweight-charts.NOTICE.txt`
+- 主頁入口：`public/tw-enhance.js` 的右下 dock「獨立圖表」按鈕（開新視窗，青色主色與主介面一致；修掉連結誤套用 active 樣式的問題）；樣式在 `public/tw-enhance.css`
+- 配色：沿用主介面 aurora 主題變數（背景 `#050a13`、卡片 `#0d1626`、主色 `#52e5ff`、啟用 `#153649`／`#76efff`、邊框 `#2c4360`）
+
+## 功能
+- **簡潔看盤模式**：主圖 K 線＋主圖疊加指標；市場支援台股／美股／港股／大宗商品／美股期貨／亞洲期貨／港股期貨／永續合約／外匯與美元指數／加密貨幣；標的清單取自 `/api/search`（常用標的，離線可用），可手動輸入代碼；週期沿用回應的 `availableIntervals`
+- **指標面板**（「指標」按鈕展開，可捲動、選擇存 localStorage，56 組全數匯入）：
+  - 主圖疊加（34 組）：EMA 20/60（預設開）、SMA 20/60、WMA(20)、HMA(20)、VWMA(20)、ALMA(20,0.85,6)、布林帶 BOLL(20,2)、布林通道（TV 20,2）、VWAP、Supertrend(10,3)、SuperTrend + 平均成本(7,0.5)、買賣轉折訊號（SuperTrend 7,0.5）、EMA Scalper(20)、Buy Sell Signal(5/13, ATR14, RR3)、MA+EMA+維加斯+布林+訊號、多均線組合(7/30/60/90/138+EMA20)、均線 7/21、即時平均成本、Keltner 通道(20,2)、Donchian 通道(20)、Parabolic SAR(0.02,0.2)、動態線性回歸通道、趨勢通道（線性回歸）、自動偵測交易動能區間（近似）、自動斐波回測、自動斐波擴展、自動箱型標定（亞洲時段 18–02）、智能資金突破通道（近似）、TW 底部擠壓策略、馬丁格爾平均成本（DCA）、錨定成交量分佈（120 根）、區間高低點（可見範圍）、交易計畫（近似）、Coil Reclaim（日線天花板／地板）
+  - 副圖窗格（22 組，可同時多選、動態增減窗格）：成交量（預設開）、RSI(14)（預設開）、MACD(12,26,9)（預設開）、MACD（TV 12,26,9）、KDJ(9,3,3)、KDJ（TV：RMA 9,3,3）、Stochastic(14,3)、DMI / ADX(14,14)、ATR(14)、OBV + EMA20、MFI(14)、CCI(20)、Williams %R(14)、ROC(14)、Momentum(10)、TSI(13,25)、均線偏離度(50, +20／−30)、時段成交量累計、24小時成交量、實際累積成交量 CVD、未平倉合約（成交量代理）、RSI 背離指標(14)
+  - 買賣／突破標記：EMA Scalper、Buy Sell Signal、均線 7/21 交叉、SuperTrend 買賣訊號、TW 底部擠壓 GO、突破通道 ▲／▼（集中於 K 線標記層，關閉指標即同步清除）
+  - 參考輔助線：RSI／KDJ／Stochastic／MFI 80／20、CCI ±100、Williams %R −20／−80、ROC／Momentum／TSI 0 軸、均線偏離度 ±門檻
+  - 另有「重設預設」按鈕；面板可點外面或 Esc 關閉
+- **指標邏輯（全數匯入）**：先前只做 21 組，缺口原因是智圖另有 29 項（16 項核心目錄未做＋TradingView 匯入腳本 22 項扣除重複），其中 4 類需要近似或替代資料：① 未平倉合約（無 OI 資料源 → 以成交量代理，標籤註明）② 交易計畫（未公開纏論完整原始碼 → 以 MACD／EMA20／ATR／擺動高低推估入場區、確認價、止損、兩檔目標）③ 自動動能區間／突破通道（缺成交量柱與儀表 → 以回歸通道＋POC、通道線＋突破標記近似）④ ZigZag 斐波回測／擴展（無 TradingView ZigZag 函式庫 → 以 ATR(10)×3 反轉門檻自製 ZigZag）。其餘（WMA、HMA、VWMA、ALMA、TSI、均線偏離度、SuperTrend+平均成本、買賣轉折訊號、EMA Scalper、Buy Sell Signal、維加斯通道、多均線組合、7/21 均線、TV MACD／KDJ／布林、24h 成交量、CVD、時段成交量累計、RSI 背離、TW 底部擠壓、馬丁格爾 DCA、成交量分佈、區間高低點、Coil 日線天花板/地板）皆依腳本邏輯或描述以純前端 OHLCV 重寫。
+  - 資料視窗限制：預設 400 根；Vegas 576/676 等長週期在資料不足時以首值起算；亞洲時段箱型（18:00–02:00 台北）在台股日盤資料不會出現屬正常
+- **資料格式**：直接映射 `/api/candles` 的 `time`（UTC 秒）、`open/high/low/close/volume`，不改後端；前端會過濾非有限數值、確保時間嚴格遞增與 OHLC 一致性
+- **即時更新**：輪詢 `/api/live-quote`（僅提供即時 bar 的市場），以 `quote.bar` 更新最後一根或接續新 bar，並同步更新所有已建立的疊加與副圖指標（含 Supertrend 斷線處理）
+- **台股紅漲綠跌**：沿用主工作台 `localStorage` 的 `tw-enhance:red-up` 設定
+- **不影響主圖**：主工作台的畫線、指標、警示、模擬交易與 MIS 即時 K 線均未改動
+
+## 安裝檔體積
+- 安裝檔必須小於 35,000,000 bytes（避免安全軟體清除）；vendor 套件約增加 67 KB 壓縮後體積
+- 為騰出空間，`public/battle-audio` 的 rifle／cannon／impact 由 44.1 kHz WAV 重新編碼為 160 kbps 單聲道 MP3（時長不變：0.4s／0.92s／1.2s），`app.js` 音效路徑與 `credits.txt` 同步更新；原 WAV 備份在 `backup_lw_lab/battle-audio`
+- 最新安裝檔：`installer/releases15/TrendWorkbench-3.3.3-gita212e91.exe`（34,931,200 bytes，SHA256 `783828BB2F03BB42D4C2BBE1B7973B4F796553EEC967D72DA1D55CAF97129E69`）；改名／配色改版前的備份在 `backup_independent_chart`
+
+## Git 版本控制與安裝檔版本標記
+- 專案根目錄（`C:\Users\user01\Downloads\趨勢交易分析工具`）已初始化 Git：分支 `main`、baseline commit `95c7107`、標籤 `v3.0.0`；`.gitignore` 排除 `data/`、`logs/`、`圖/`（使用者內容）、`runtime/`（大型執行檔）、`安裝檔/`
+- `pack_payload.py` 與 `build_installer.ps1` 改為：打包時排除 `.git` 與使用者資料；即時讀取 Git（commit／short／branch／tag／dirty）與建置時間，寫成暫存的 `build-info.json` 覆寫進安裝包（不弄髒專案工作區），並印出 `GIT 95c7107 (main @ v3.0.0)` 與 `BUILT_AT`
+- 安裝程式顯示與 metadata：視窗標題與主標題為「趨勢交易分析工具 3.0.0 · Git 95c7107」、下方小字顯示 Git 與建置時間；檔案資源 `FileVersion=3.0.0.0`、`ProductVersion=3.0.0+git.95c7107`；解除安裝登錄新增 `BuildGit`、`BuildTime`
+- 安裝後的 `build-info.json` 含 `version/buildId/port/gitCommit/gitShort/gitBranch/gitTag/gitDirty/builtAt`（`buildId` 保持不變，啟動器的健康檢查不受影響）
+- 之後出包流程：遞增版本（見下節）→ `git commit` → `git tag vX.Y.Z` → 執行 `build_installer.ps1`；未指定輸出路徑時檔名自動為 `趨勢交易分析工具-Setup-<version>-git<short>.exe`（工作區有未提交變更時 short 會帶 `-dirty`）
+
+## 版本號規則（邏輯遞增 3.0.0 → 3.1.0）
+- 採 `major.minor.patch`：新增功能／指標／介面改版 → **minor +1**（本次 3.0.0 → 3.1.0）；錯誤修正或小調整 → **patch +1**；不相容變更 → **major +1**（minor／patch 歸零）
+- 使用 `installer/bump_version.ps1 -Part minor|patch|major [-Commit] [-Tag] [-Message "..."]`：一次同步更新 `build-info.json` 與 `server.mjs` 的 `/health` version，並可自動提交與打 `vX.Y.Z` 標籤（本次已用它升到 3.1.0）
+- 版本顯示位置：安裝程式標題「趨勢交易分析工具 <version> · Git <short>」與下方建置時間、檔案 `ProductVersion <version>+git.<short>`／`FileVersion <version>.0`、安裝檔檔名 `<version>-git<short>`、登錄 `DisplayVersion`／`BuildGit`／`BuildTime`、`/health` 的 `version`、打包內 `build-info.json`
+- 目前狀態：版本 `3.3.3`、commit `a212e91`、標籤 `v3.3.3`（前一版：`3.3.2`／`cda7d8f`／`v3.3.2`；`3.3.1`／`d8ebc8c`；`3.3.0`／`187a125`；baseline：`3.0.0`／`95c7107`）
+
+## 測試（可重跑）
+- `browser_lw_lab.mjs`：無頭 Chrome 實測獨立圖表（28 項：vendor 版本、改名與主介面配色、4 預設窗格、資料 1:1 映射、指標面板 8＋13 項、切換與動態窗格重建、全部指標啟用後數值範圍與不變量、重設、指標面板開關、期切換、即時 bar 更新含疊加指標、外匯市場、無例外）
+- `test_lw_assets.mjs`：靜態資產與音效（13 項：獨立圖表頁面／JS、vendor 與授權檔、MP3／WAV、app.js 路徑、credits、dock 入口改名）
+- `browser_ai_link.mjs`：主頁 dock「獨立圖表」入口文字、連結、主介面青色配色與其他 dock 按鈕樣式檢查
+- `browser_lw_lab.mjs`：獨立圖表 56 組指標完整測試（31 項）
+- `test_lw_assets.mjs`：靜態資產（16 項，含 `lw-lab-ind.js`／`lw-lab-agent.js`／`lw-lab-agent-guide.html`）
+
+## 獨立圖表：新聞與圖表智能體（3.1.0 → 3.2.0）
+### 後端
+- `news.mjs`：`GET /api/news`（`symbol`／`name`／`market`／`q`／`limit` 1–50／`refresh=1`）；來源為 Google News RSS（zh-TW）→ Yahoo Finance RSS → Yahoo 搜尋新聞三段備援；記憶體快取 3 分鐘，來源失敗時回傳最後成功結果並標記 `stale`；回傳 `items[{title,link,source,publishedAt,summary?}],sources,fetchedAt,cached,stale`
+- `agent.mjs`：`GET/POST /api/agent/config`（供應商 openai／gemini／anthropic／custom，端點、模型、金鑰；金鑰只寫入本機 `data/agent.json`，回應僅回遮罩 `keyMasked`，支援 `clearKey`）；`POST /api/agent/chat`（OpenAI 相容 `/chat/completions` 或 Anthropic `/v1/messages`，帶入目前圖表摘要作 system context，逾時 45 秒，錯誤訊息不洩漏金鑰）
+- `server.mjs`：新增 `/api/news`（GET）與 `/api/agent/*`（寫入類端點套用同源 Origin 與 JSON Content-Type 檢查）
+### 前端（`public/lw-lab-agent.js`、`public/lw-lab.js`、`public/lw-lab.html`）
+- 標題列新增「新聞」「智能體」按鈕，右側抽屜（同時只開一個，Esc／× 可關閉，抽屜位置隨標題列高度調整）
+- **新聞**：顯示目前標的的新聞清單（標題可點開新視窗、摘要、來源、相對時間、↗），支援關鍵字搜尋／清除、重新整理（`refresh=1`）、開啟時每 120 秒自動更新、頁尾顯示來源與更新時間／快取狀態
+- **圖表智能體**：本機技術分析引擎（`LWLabAgent`）依目前 K 線與 56 組指標產生綜合評分（強多／偏多／中性／偏空／強空，-100〜+100、一致度與信心）與六大區塊報告（趨勢與均線、動能指標、量能、波動與區間、關鍵價位、風險提醒，含 ATR 停損參考與免責聲明）；提供 6 個快速提問（快速分析／目前趨勢／支撐壓力／指標訊號／風險提醒／量能）與規則式問答、新對話、聊天氣泡
+- **可選 AI 模型**：智能體面板「AI 模型設定」可選供應商、端點、模型、金鑰（只存後端本機、畫面只顯示遮罩）；有金鑰時對話改送 `/api/agent/chat` 並附帶本機摘要，失敗時顯示錯誤氣泡並自動以本機分析回覆；未設定時完全使用本機模式
+- 限制：本機分析為規則式技術面整理，不讀新聞內容做情緒評分；新聞與 AI 對話需網路（新聞來源不可用時可回 `stale` 快取或顯示失敗訊息）；「未平倉合約」等代理指標已於面板標註
+### 測試
+- `test_news_agent.mjs`（22 項，含 7 個供應商預設與 Groq／Ollama 端點模型自動帶入）：`/api/news` 三來源／快取／refresh／搜尋／驗證、`/api/agent/config` 同源與 Content-Type 檢查、金鑰遮罩與持久化、`clearKey`、無金鑰對話 400、405 等
+- `browser_lw_lab_drawers.mjs`（35 項）：新聞抽屜開關／版面位置／載入清單／搜尋／清除／重新整理；智能體問候／快速分析報告六區塊／四種問答／未知問題回退／新對話／AI 設定儲存與遮罩／失敗回退本機／清除金鑰／Esc 與關閉鈕／無例外
+
+
+## 獨立圖表：智能體設定引導與免費 API 站點（3.2.0 → 3.3.0）
+- 新增教學頁 `public/lw-lab-agent-guide.html`（獨立靜態頁、主介面配色）：快速開始 3 步驟、免費 API 站點卡片、本機 Ollama 安裝流程、欄位怎麼填、常見錯誤排除（401／403／404／429／逾時／空白回覆／回退本機）、隱私與安全、免責與資料整理日期（2026-12-23）；頁首與頁尾可返回 `/lw-lab.html`
+- 免費站點卡片（含 anchor id 供面板提示連結）：`#gemini` Google AI Studio（免綁卡免費額度；`aistudio.google.com/apikey`；端點 `https://generativelanguage.googleapis.com/v1beta/openai`）、`#groq` Groq（免綁卡限速免費；`console.groq.com/keys`；`https://api.groq.com/openai/v1`）、`#openrouter` OpenRouter（:free 模型；`openrouter.ai/keys`；`https://openrouter.ai/api/v1`）、`#ollama` 本機 Ollama（`ollama.com/download`；`http://127.0.0.1:11434/v1`）、`#cloudflare` Workers AI、`#pollinations` Pollinations、`#siliconflow` SiliconFlow（中國站）、`#cerebras` Cerebras（已改需綁付款方式）、`#directory` free-llm.com 第三方總覽
+- 供應商預設（`agent.mjs`）由 4 個擴為 7 個：`openai`、`gemini`（預設模型更新為 `gemini-2.5-flash-lite`）、`groq`（`llama-3.3-70b-versatile`）、`openrouter`（`meta-llama/llama-3.3-70b-instruct:free`）、`ollama`（`qwen3:8b`）、`anthropic`、`custom`；切換供應商自動帶入端點與模型
+- 智能體面板：「AI 模型設定」內新增「設定引導教學與免費 API 站點 ↗」（另開新視窗）連結與供應商提示文字（`#lab-agent-provider-hint`，切換供應商即更新）；歡迎訊息補上教學入口說明
+- 測試更新：`test_news_agent.mjs` 22/22、`test_lw_assets.mjs` 16/16、`browser_lw_lab_drawers.mjs` 28/28（含 7 供應商選單、教學連結、Groq 端點／模型自動帶入、教學頁 9 張卡片／6 個目錄錨點／2 張表格／外部連結新分頁安全屬性）；已安裝版 11/11
+- 提醒：免費額度、模型名稱、端點與地區限制依各站公告為準，站點資訊整理於 2026-12-23，最終以官方頁面為準
+
+## 智能體設定介面改版（3.3.0 → 3.3.1）
+- 智能體抽屜改為「聊天」與「AI 模型設定」兩個檢視：聊天檢視（`#lab-agent-chat`）包含訊息、快速提問、輸入框；設定檢視（`#lab-agent-settings-view`）有獨立標題列與明顯的「← 返回智能體」返回鍵（上方 `#lab-agent-settings-back` 與下方 `#lab-agent-settings-back2`，主色按鈕 30px 高）
+- 設定入口更顯眼：抽屜標題列新增「AI 設定」按鈕（`#lab-agent-settings-btn`，青色強調、開啟時 aria-pressed）；聊天檢視最上方新增醒目設定橫幅 `#lab-agent-banner`（未設金鑰：提示「目前使用本機技術分析模式」＋主按鈕「立即設定 AI 模型」＋「免費 API 站點與教學 ↗」；已設金鑰：綠色「AI 模型已啟用：站點 · 模型（金鑰遮罩）」＋「變更設定」）
+- 操作流程：Esc 在設定檢視時先返回聊天（不關閉抽屜），再按一次才關閉；「新對話」會自動回到聊天檢視；儲存／清除金鑰後橫幅與頁尾即時更新
+- 教學頁 `lw-lab-agent-guide.html` 右上新增「← 返回上一頁」按鈕（`#guide-back`，history.back、無上一頁時回 `/lw-lab.html`），與原有「← 返回獨立圖表」連結並列
+- 測試：`browser_lw_lab_drawers.mjs` 35/35、`test_lw_assets.mjs` 16/16、`browser_lw_lab.mjs` 31/31、已安裝版 8/8
+
+## 樣本加倍與 Groq 端對端驗證（3.3.1 → 3.3.2）
+- 獨立圖表預設載入由 400 根加倍為 **800 根 K 線**（實測台股／美股／港股／大宗商品／美股期貨／外匯／加密貨幣／永續／亞洲期貨在 limit=800 皆可取得 800 根；1M 月線受來源歷史限制可能較少）
+- 本機智能體摘要（summary）開頭與「波動與區間」首行明示「分析樣本：N 根 K 線（起訖時間）」；樣本少於 200 根時才加註代表性提醒
+- 送外部 AI 模型的 context 新增 `bars`、`rangeFrom/rangeTo`、`recentBars`（最近 40 根 K 線 O/H/L/C/V 表）與摘要；`agent.mjs` system prompt 要求依摘要實際樣本數回答、不得假設只取得少量 K 線或捏造樣本數
+- Groq 端對端驗證：已依使用者指示取消（驗證腳本 verify_groq_e2e.mjs 與結果檔已移除，未執行任何 Groq 金鑰驗證）
+- 測試更新：`browser_lw_lab.mjs` 31/31（800 根樣本、結構與映射、Vegas 長週期門檻調整）、`browser_lw_lab_drawers.mjs` 36/36（樣本標示、樣本範圍與最近 40 根 context）
+- 3.3.2 安裝檔已部署到 Downloads；其後已升級安裝 3.3.3（使用者端已先自行升級至 3.3.2，隨後更新為 3.3.3）；Groq 端對端驗證已取消
+
+## 儲存後自動返回（3.3.2 → 3.3.3）
+- 智能體設定檢視按「儲存設定」成功後（含清除金鑰）：自動關閉設定檢視並返回聊天；已設定金鑰時保留綠色「AI 模型已啟用：站點 · 模型（遮罩）」橫幅，未設定或清除後為藍色本機模式橫幅；設定失敗時留在設定檢視並顯示錯誤訊息
+- 測試：`browser_lw_lab_drawers.mjs` 37/37（新增「儲存後自動關閉設定、返回聊天、保留綠色啟用橫幅」檢查）
+- 安裝狀態：已安裝版已更新為 3.3.3（commit a212e91／v3.3.3）；3.3.3 安裝檔在 Downloads（Setup-3.3.3-gita212e91.exe 與 Setup.exe）
+## 已啟用提示收攏（3.3.3 → 3.3.4）
+- AI 模型已啟用時，聊天檢視的綠色提示由整條橫幅改為左側小膠囊（`.lab-agent-banner.ai.compact`、`#lab-agent-banner-toggle`，實測 23px 高、寬度只佔內容約 308px，不佔滿 400px 抽屜）；文字為「● AI 已啟用 · 站點 · 模型 ▾」，金鑰遮罩與完整說明放在 tooltip（title）
+- 點擊膠囊展開完整內容（「AI 模型已啟用：站點 · 模型」＋金鑰遮罩小字＋「變更設定」＋「免費 API 站點與教學 ↗」＋「收合 ▴」）；按「收合 ▴」、儲存設定成功或按 Esc 都會收回膠囊（Esc 在展開狀態先收合，再按一次才關閉抽屜）
+- 未設定金鑰或清除金鑰後維持原本藍色完整橫幅（「立即設定 AI 模型」＋教學連結）；關閉／重開抽屜與重開設定頁會保留展開狀態，儲存設定成功一律回到收攏狀態
+- 測試：`browser_lw_lab_drawers.mjs` 41/41（新增膠囊高度 ≤30px 且寬度不佔滿、點擊展開顯示遮罩／變更設定／教學／收合、按收合回到膠囊、Esc 先收合不關抽屜）、`browser_lw_lab.mjs` 31/31（800 根樣本斷言容忍交易時段自動接上的當日即時 K 棒 801）、`test_lw_assets.mjs` 16/16、`test_news_agent.mjs` 22/22、`test_remove_cn.mjs` 14/14
+- 安裝狀態：3.3.4 安裝檔已建置並部署到 Downloads，已靜默安裝更新已安裝版（顯示版本 3.3.4）
+## 上游 HTTP 錯誤訊息改進（3.3.4 → 3.3.5）
+- `agent.mjs`：上游非 2xx 改為 `await httpError(res)`，新增 `upstreamDetail(res)` 讀取上游回應（JSON `error.message`／`message`／純文字），清洗換行、截斷 180 字、若含金鑰則替換為 `***`；錯誤訊息附「（上游訊息：…）」
+- 新增 HTTP 402 對應：「AI 模型額度或餘額不足（HTTP 402）：此站點要求加值或付費方案，請改用免費模型（例如 OpenRouter 的 :free、Google Gemini、Groq 或本機 Ollama），或到該站點加值後再試。」；401／403、429、404 與其他狀態（含 5xx／400）也附上游訊息，其他狀態提示「請檢查模型名稱、端點與帳號方案」
+- 教學頁 `lw-lab-agent-guide.html` 錯誤排除表新增「額度或餘額不足（HTTP 402）」一列
+- 測試：新增 `test_agent_http_error.mjs` 9/9（fetch stub 模擬 402／401／429／404／500／400 純文字／金鑰回顯遮蔽／Anthropic 分支 402／200 正常回覆）；`test_news_agent.mjs` 22/22、`test_lw_assets.mjs` 16/16、`browser_lw_lab_drawers.mjs` 41/41
+- 安裝狀態：3.3.5 安裝檔已建置並部署到 Downloads，已靜默安裝更新已安裝版
+## 上游錯誤解析修正（3.3.5 → 3.3.6）
+- 修正 `upstreamDetail` 未處理 JSON 陣列包裝的上游錯誤（Google AI Studio 回傳 `[{ "error": { "code": 402, "message": "..." } }]`），導致上游訊息為空；現可正確顯示（例如 402 附上「Your prepayment credits are depleted…」）
+- 診斷紀錄：已安裝版使用者設定為 Gemini（`gemini-2.5-flash-lite`、金鑰 `AQ.A…YBIg`），實測上游回傳 HTTP 402「Your prepayment credits are depleted…」（Google 預付額度用盡，非網路或本機問題）；本機無 OpenRouter 金鑰
+- 新增 `openrouter_free_test.mjs`：由環境變數 `OPENROUTER_API_KEY` 讀取金鑰，將已安裝版設定切換為 OpenRouter `meta-llama/llama-3.3-70b-instruct:free` 並送出測試問題一次，僅輸出遮罩與回覆結果
+- 測試：`test_agent_http_error.mjs` 10/10（新增陣列包裝 402 案例）、`test_news_agent.mjs` 22/22
+- 安裝狀態：3.3.6 安裝檔已建置並部署到 Downloads，已靜默安裝更新已安裝版
+## 代碼審查修正（3.3.6 → 3.3.7）
+審查範圍 v3.1.0→HEAD（0 Critical / 5 High / 9 Medium / 10 Low），全部修正：
+- High：
+  1. Anthropic 首則訊息須為 user：`cleanMessages` 移除開頭非 user 訊息；前端歡迎詞加 `welcome:true` 不再進 history
+  2. 智能體送出中按「新對話」競態：`state.agent.reqSeq` 序號作廢舊回應、pending 改用物件參照、newAgentChat 遞增序號
+  3. 設定寫檔失敗仍生效：先組 `next`，`persist(next)` 成功後才 `config = next`；失敗清 `.tmp` 並附錯誤碼
+  4. 設定讀取失敗被當未設定金鑰：`configError` 狀態＋紅色錯誤橫幅（「重試讀取」）＋頁尾提示＋提問時錯誤氣泡
+  5. `agent.json` 損壞被吞：區分 ENOENT、`loadWarning`／`configWarning` 顯示於設定頁、儲存前備份 `agent.json.bak`
+- Medium：新聞來源部分失敗／0 筆回 `partial／empty／warnings` 且 0 筆不快取、`parseRss` 驗根標籤；上游非 JSON 改「回應格式無效」、網路錯誤附原因；新聞載入失敗清空舊清單與頁尾；stale 30 分鐘上限＋`staleReason`＋刷新失敗提示＋頁尾含日期；設定未載入時儲存／清除／切換供應商明確提示；本機分析例外訊息（「本機分析失敗：…」）；樣本 <200 提醒移入「風險提醒」章節；`maskKey` 少於 16 字元全遮罩
+- Low：`PROVIDERS` 改用 `hasOwnProperty`、無效供應商回 400；關閉新聞抽屜重置 loading／按鈕；RSS 實體改用 `String.fromCodePoint`；baseUrl 限非 loopback 必須 https 並拒 link-local／metadata；上游 fetch 關閉重導（`redirect:'error'`）；上游與新聞回應大小上限（AI 1MB／錯誤 8KB／RSS 1MB）＋`/api/news` 檢 `Sec-Fetch-Site`；`data/agent.json` 寫入用 `wx`＋非 Windows chmod 0700／0600＋設定頁與教學頁加分享前清除金鑰提醒；HTML 回應加 CSP（inline script 以 sha256 hash 放行）；前端 `getJson／postJson` 加逾時（預設 60s、新聞 90s、設定 15s）；本機引擎訊號 <5 或樣本 <60 標「資料不足」，樣本 <200 問答開頭加提醒
+- 測試：`test_agent_http_error.mjs` 20/20、`test_news_agent.mjs` 30/30、`browser_lw_lab_drawers.mjs` 47/47、`test_lw_assets.mjs` 16/16、`test_remove_cn.mjs` 14/14、`browser_features.mjs` 16/16、`test_tw_backend.mjs` 26/26、`smoke_tw.mjs` 15/15
+- 安裝狀態：3.3.7 安裝檔已建置並部署到 Downloads，已靜默安裝更新已安裝版
+## 獨立圖表：完整畫線工具列（3.3.7 → 3.4.0）
+- 新增畫線工具列（`#lab-draw-bar`）：畫線選單 `#lab-draw-picker`／`#lab-draw-menu`（分「線條／通道／矩形與測量」三組）＋「撤銷」`#lab-draw-undo`＋「退出」`#lab-draw-exit`＋「刪除選中」`#lab-draw-delete`＋「清除全部」`#lab-draw-clear`（兩段確認）＋提示 `#lab-draw-hint`
+- 15 種工具對齊主介面（`DRAW_TOOLS`）：趨勢線（Alt+T）、射線、資訊線、延長線、趨勢角度、水平線（Alt+H）、水平射線（Alt+J）、垂直線（Alt+V）、橫線（Alt+C）、平行通道、回歸趨勢、平頂/平底、不相交通道、矩形區間、區間測量；快捷鍵與主介面相同
+- 互動：選工具後點圖設定錨點（1／2／3 點），滑鼠移動顯示虛線預覽，右鍵取消當前錨點、Esc 先取消錨點再退出工具；完成自動存入 `localStorage`（`lw-lab:drawings-v1:<market>:<symbol>:<interval>`，上限 200 筆）；非畫線模式下點選畫線→顯示拖曳端點（調整時間與價格）、可拖曳本體平移、Delete／Backspace 或按鈕刪除、撤銷上一筆
+- 繪圖以 SVG 圖層覆蓋主圖窗格（`.lab-draw-layer`，pointer-events:none，事件由 `#lab-chart` 捕獲監聽），依 `chart.timeScale().width()` 與 `chart.panes()[0].getHeight()` 裁切、座標以 `timeToCoordinate`／`priceToCoordinate` 換算；視窗縮放、可見範圍變更、副圖重建、即時棒更新、載入新標的都會自動重繪
+- 各工具內容：水平線／水平射線／橫線顯示價格標籤；資訊線與區間測量顯示價差與漲跌百分比（測量另畫矩形）；趨勢角度顯示角度（度）；回歸趨勢以錨點間收盤價線性回歸畫中心線與上下 ±最大偏差通道線；平行通道畫兩條延伸線＋連接線；平頂/平底為水平線段；不相交通道為兩條等距線段；矩形區間為半透明矩形
+- 除錯 API：`__lwLab.draw`、`drawTool(id)`、`drawState()`、`drawUndo()`、`drawDeleteSelected()`、`drawClear()`、`renderDrawings()`
+- 測試：新增 `browser_lw_lab_draw.mjs` 19/19（工具列 3 組 15 工具與快捷鍵、選工具提示、虛線預覽、兩點完成＋localStorage、14 種工具建立與圖形檢查、Esc 退出、清除全部兩段確認、選取／端點拖曳／Delete／撤銷、右鍵取消錨點、Alt+H、重載後持久化、無執行期例外）；`browser_lw_lab.mjs` 31/31、`browser_lw_lab_drawers.mjs` 47/47、`test_lw_assets.mjs` 16/16、`test_remove_cn.mjs` 14/14
+- 安裝狀態：3.4.0 安裝檔已建置並部署到 Downloads，已靜默安裝更新已安裝版
+## 獨立圖表：圖表右鍵選單（3.4.0 → 3.5.0）
+- 圖表上按右鍵開啟選單 `#lab-ctx-menu`（`role=menu`，`z-index 70`）；結構對齊主介面截圖：「AI 智能體」群組 →「✦ 問 AI 智能體...」「✦ AI 快速分析 ›」「✦ 自訂提問 ›」＋分隔線＋「✎ 新增畫線 ›」「＋ 新增指標...」；子選單 `#lab-ctx-sub` 懸停／點擊展開、靠右或靠左自動翻轉並限制在視窗內
+- 「問 AI 智能體...」：開啟智能體抽屜（聊天檢視）並聚焦輸入框 `#lab-agent-input`
+- 「AI 快速分析 ›」：列出快速分析與 5 個快速提問（快速分析／目前趨勢／支撐壓力／指標訊號／風險提醒／量能）；點「快速分析」執行完整報告，其餘直接送出該問題
+- 「自訂提問 ›」：「輸入自訂問題…」開啟並聚焦輸入框；另附 4 個範本（用三句話總結目前走勢／風險與停損參考／多空情境與關鍵價位／量價與動能是否配合），點擊直接送出
+- 「新增畫線 ›」：分線條／通道／矩形與測量三組列出 15 種工具（含快捷鍵文字，例如「趨勢線（Alt+T）」），點擊直接進入該工具畫線模式
+- 「新增指標...」：開啟既有指標面板 `#lab-ind-panel`
+- 右鍵在畫線工具模式仍為取消當前錨點／退出工具；Esc 優先關閉右鍵選單（不影響已開啟的抽屜）；點擊選單外、視窗縮放／捲動、失焦都會關閉選單
+- 測試：`browser_lw_lab_draw.mjs` 29/29（新增 10 項：右鍵選單結構與 5 個項目／分隔線、AI 快速分析子選單、點擊快速分析開啟抽屜並產生報告、自訂提問子選單與送出、新增畫線 3 組 15 工具與啟用畫線模式、新增指標開啟面板、問 AI 智能體聚焦輸入框、Esc 優先關閉選單）；`browser_lw_lab.mjs` 31/31、`browser_lw_lab_drawers.mjs` 47/47、`test_lw_assets.mjs` 16/16、`test_remove_cn.mjs` 14/14
+- 安裝狀態：3.5.0 安裝檔已建置並部署到 Downloads，已靜默安裝更新已安裝版
+## 智能體視窗：橫向拉伸與一鍵放大（3.5.0 → 3.6.0）
+- 智能體抽屜（`#lab-agent-panel`）左緣新增拖曳把手 `#lab-agent-resize`（role=separator、cursor ew-resize、pointer capture 實作；hover／拖曳時顯示把手亮條），拖曳可橫向調整寬度（最小 320px、最大 視窗寬 − 28px）；拖曳中鎖定正文選取（body.lab-drawer-resizing）
+- 抽屜標題列新增「放大」按鈕 `#lab-agent-expand`（aria-pressed）：一鍵放大至 視窗寬 − 28px（右側維持 14px 邊距、放大時隱藏把手、按鈕改「還原」）；再按一下還原先前寬度；雙擊左緣把手也可切換放大／還原
+- 寬度與放大狀態存 `localStorage`（`lw-lab:agent-panel` = `{width, maximized}`），重新整理後保留；視窗縮放時自動重新夾限寬度（最大化同步跟隨）
+- 除錯 API：`__lwLab.agentPanel`、`applyAgentPanelWidth()`、`toggleAgentMaximize()`
+- 測試：`browser_lw_lab_drawers.mjs` 52/52（新增 5 項：把手 ew-resize 與放大按鈕初始狀態、一鍵放大至 vw−28 且按鈕變「還原」/把手隱藏、還原回 400px、拖曳把手 +90px 加寬並寫入 localStorage、重載後保留寬度）；`browser_lw_lab_draw.mjs` 29/29、`browser_lw_lab.mjs` 31/31、`test_lw_assets.mjs` 16/16、`test_remove_cn.mjs` 14/14
+- 安裝狀態：3.6.0 安裝檔已建置並部署到 Downloads，已靜默安裝更新已安裝版
+## 未來日期延伸與模擬交易推薦交易所（3.6.0 → 3.7.0）
+- 獨立圖表時間軸延伸未來日期：新增 `buildFutureTimes`／`futureSeriesData`，依週期在最後一根 K 線後延伸未來日期（1m/5m 60 根、15m/30m/1h 48 根、4h 40 根、1d 45 根、1w 26 根、1M 24 根；1M 以 UTC 月份遞增）；以隱藏、不影響自動縮放的輔助線系列 `S.future`（`lineVisible:false`、`autoscaleInfoProvider→null`）承載未來時間點，使時間軸出現未來日期刻度並預設可見（可見範圍 `n−120 ~ 總點數+1`）；即時棒新增時重算未來日期並保留原可見範圍；`snapshot()` 新增 `futureBars`、`mainBars` 只計實際 K 線
+- 畫線可錨定未來日期：`drawPanePoint` 改用合併索引（實際 K 線＋未來日期），新增 `drawTimeAt`／`drawIndexTime`；拖曳本體可跨實際／未來日期移動；回歸趨勢仍只以實際 K 線計算
+- 主介面模擬交易面板（`tw-enhance.js`）比照智圖新增「推薦交易所（真實交易開戶）」區塊 `#twe-paper-exchanges`：幣安 Binance（`ref=RA1H0KB2`）、Pionex 派網（`r=0y6ySFSJUJe`）、Mitrade（`inviteCode=VX3SU` 落地頁，註記「CFD 差價合約」），皆 `target="_blank" rel="noopener noreferrer"`、含 hover 樣式（`tw-enhance.css` `.twe-live-link` 等）；不影響本機模擬交易
+- 測試：`browser_lw_lab.mjs` 32/32（新增未來日期檢查：主序列 800 根、未來輔助點 45 點、順序遞增、`coordinateToTime(timeToCoordinate(最後未來日))===`最後未來日、右側可見範圍已延伸）；`browser_lw_lab_draw.mjs` 31/31（新增未來空白日期存在、可在未來區域畫線並錨定未來時間）；`browser_features.mjs` 17/17（新增推薦交易所區塊與三個連結／推薦碼／新分頁安全屬性）；`browser_lw_lab_drawers.mjs` 52/52、`test_lw_assets.mjs` 16/16、`test_remove_cn.mjs` 14/14、`test_paper_engine.mjs` 12/12
+- 安裝狀態：3.7.0 安裝檔已建置並部署到 Downloads，已靜默安裝更新已安裝版
+## Mitrade 推薦連結修正（3.7.0 → 3.7.1）
+- 修正 `tw-enhance.js` Mitrade 推薦連結追蹤參數為 `t=1797802004785`（與智圖原始連結完全一致）；`browser_features.mjs` 改為比對完整 Mitrade 網址（含全部推薦歸因參數）
+- 測試：`browser_features.mjs` 17/17；安裝狀態：3.7.1 安裝檔已建置並部署到 Downloads，已靜默安裝更新已安裝版
+## 右鍵選單新增清除選項（3.7.1 → 3.7.2）
+- 圖表右鍵選單（`#lab-ctx-menu`）在「新增指標...」後新增分隔線與三項：`#lab-ctx-clear-ind`「清除指標」、`#lab-ctx-clear-draw`「清除繪圖」、`#lab-ctx-clear-all`「全部清除」
+- 「清除指標」：關閉全部主圖疊加與副圖窗格指標（`state.show` 全部設 false、儲存偏好、`rebuildSubPanes()` 回到單一主窗格、隱藏主圖疊加序列、清除買賣標記、同步指標面板勾選與計數 `(0)`），保留 K 線與即時更新
+- 「清除繪圖」：呼叫 `drawClearAll()` 清除目前圖表全部畫線（含未完成錨點、選取狀態與 localStorage）
+- 「全部清除」：同時執行清除指標與清除繪圖
+- 三項在無可清除內容時自動停用（`disabled`／`aria-disabled`），停用樣式（opacity .45、not-allowed）；右鍵選單結構現為 8 個項目、2 條分隔線
+- 測試：`browser_lw_lab_draw.mjs` 36/36（新增 5 項：選單含三項清除且啟用、清除繪圖只刪畫線、清除指標關閉全部疊加與副圖並保留 K 線/即時、無內容時三項停用、全部清除同時移除指標與畫線）；`browser_lw_lab.mjs` 32/32、`browser_lw_lab_drawers.mjs` 52/52、`test_lw_assets.mjs` 16/16、`test_remove_cn.mjs` 14/14
+- 安裝狀態：3.7.2 安裝檔已建置並部署到 Downloads，已靜默安裝更新已安裝版
+## 市場／標的選擇後自動載入（3.7.2 → 3.8.0）
+- 標的輸入框（`#lab-symbol`）：輸入代碼後變更／失焦（change）或從清單選取（datalist 觸發 input，完全符合選項時自動轉 change）即自動正規化大寫並載入對應 K 線，不需再按「載入 K 線」；同一標的且已有資料時不重複載入；清空不動作；按 Enter 送出表單仍可載入
+- 市場切換（`#lab-market`）：改為立即以該市場記住的標的（或預設標的 `DEFAULT_SYMBOLS`）自動載入，同時在背景更新常用清單；若該市場沒有任何可用標的才在清單回來後補選並載入
+- 頁尾操作說明補上「選擇市場、標的（輸入代碼或清單選取）或週期後會自動載入對應 K 線」
+- 測試：新增 `browser_lw_lab_autoload.mjs` 9/9（初始 2330.TW；清單選取 2317.TW 自動載入；輸入 `2454.tw` 失焦自動載入並正規化為 2454.TW；切換市場到美股自動載入 AAPL；切回台股自動載入記住的 2454.TW；Enter 送出載入 2317.TW；清空不動作；無執行期例外）；`browser_lw_lab.mjs` 32/32、`browser_lw_lab_draw.mjs` 36/36、`browser_lw_lab_drawers.mjs` 52/52、`test_lw_assets.mjs` 16/16、`test_remove_cn.mjs` 14/14
+- 安裝狀態：3.8.0 安裝檔已建置並部署到 Downloads，已靜默安裝更新已安裝版
+## 市場導航加入各國主要指數（3.8.0 → 3.9.0）
+- 新增 `index`（各國指數）市場：後端 `market-data.mjs` 加入 `INDEX_ROWS` 22 個各國主要指數（Yahoo Finance 指數行情）：^TWII 台灣加權指數、^N225 日經225、^KS11 韓國 KOSPI、000001.SS 上證綜合、399001.SZ 深證成份、^HSI 香港恆生、^HSCE 國企指數、^DJI 道瓊工業、^GSPC 標普 500、^IXIC 納斯達克綜合、^NDX 納斯達克 100、^SOX 費城半導體、^RUT 羅素 2000、^GDAXI 德國 DAX、^FCHI 法國 CAC 40、^FTSE 英國 FTSE 100、^STOXX50E 歐洲 STOXX 50、^AXJO 澳洲 ASX 200、^BSESN 印度 SENSEX、^NSEI 印度 NIFTY 50、^STI 新加坡海峽時報、^BVSP 巴西 Bovespa；新增 `normalizeIndexSymbol`（支援代碼、無 ^ 代碼、中英文別名）、`searchIndex`、`indexCandles`（Yahoo chart v8，驗證 instrumentType=INDEX 與週期；1m–1M 全週期）、`popular/searchSingleMarket/SEARCH_MARKETS`、`normalizeSymbol`、`getWorkbenchLiveQuote`（回 unconfigured）、`getOlderHistory`（unsupported）、`getCandles` 分派
+- 主介面（`app.js`）：`yr` 與市場導航 `e0` 新增「◎ 各國指數 GLOBAL INDICES」按鈕；`er` 預設清單加入 22 個指數標的（點市場即自動選第一個 ^TWII 並以日線載入、側欄常用標的列出全部指數）；搜尋可用；`qe` 將 index 視為連續時間市場、時區表 xI 加入 index（UTC）、日曆函式 `at()` 對未知市場回傳 unknown；市場切換預設週期特判為 1d；v2 顯示 ◎ 圖示
+- 獨立圖表（`lw-lab.js`）：`MARKETS` 新增「各國指數」、`DEFAULT_SYMBOLS.index='^TWII'`；切換到該市場自動載入 ^TWII、清單列出全部 22 個指數、可輸入代碼或名稱自動載入
+- 測試：新增 `browser_index_market.mjs` 12/12（搜尋 API 22 筆與中文關鍵字、^TWII 800 根與中文名稱、主介面市場導航含「各國指數」、點擊自動載入 ^TWII 並列 22 檔常用清單、切換 ^GSPC、獨立圖表市場選單與自動載入 ^TWII／^GSPC、無執行期例外）；`test_more_markets.mjs` 36/36、`test_features_api.mjs` 24/24、`test_tw_backend.mjs` 26/26、`browser_fx_market.mjs` 9/9、`browser_features.mjs` 17/17、`browser_lw_lab_autoload.mjs` 9/9、`browser_lw_lab.mjs` 32/32、`browser_lw_lab_draw.mjs` 36/36、`test_remove_cn.mjs` 14/14
+- 安裝狀態：3.9.0 安裝檔已建置並部署到 Downloads，已靜默安裝更新已安裝版
+## Opus Quant 移植（誠實回測＋風控閘門＋復盤／晉升）（3.9.0 → 3.10.0）
+- 新增 `quant.mjs`（零依賴 JS，移植 maxdeg0/opus-5.6（MIT）核心公式）：`normPpf`（Acklam 逆常態）、`luckBar(trials)`（Bailey–Borwein–Lopez de Prado–Zhu 2014 多次嘗試門檻）、`backtest`（訊號 shift(1) 不偷看未來、換倉扣 feeBps）、`tstat`、`maxDrawdown`、`verdict`（t > max(3, luck bar) 且交易數達門檻才算 PASS）。
+- 策略庫 `RULES`：`trend50`（收盤 > 50 期均線）、`trend20`、`snapback24`（低於 24 期均線 1.5 個標準差）、`breakout20`（創前 20 期新高）。
+- 誠實回測流程：全段計算訊號、僅最後 10–50%（預設 30%）作為考試段計分；每次執行都寫入 `data/trials.csv`（append-only，欄位 trial／timestamp_utc／idea／area／by／verdict／notes），試驗次數會抬高下一次 luck bar。
+- 晉升檢查（champion vs challenger）三關：① t 值通過 luck bar 且交易數達門檻 ② 逐期打敗冠軍（差額 t > 2）③ 最大回撤不超過冠軍 1.2 倍。
+- 當日復盤（autopsy）：讀 `data/paper.json` 的平倉交易，輸出 markdown（成交預期／實際／滑價、最差與最佳 R、成本、資金費率百分位、進場波動、規則遵守與否、課題）。
+- API：`GET /api/quant/rules`、`GET /api/quant/trials`、`POST /api/quant/backtest`、`POST /api/quant/promote`、`GET /api/quant/autopsy?date=`；`featurePath` 已納入 `quant`（寫入端點仍需同源 Origin 與 application/json）。
+- 模擬交易風控閘門（移植 opus risk/gate.py）：每筆風險上限 0.5%（僅在有停損時計算，允許名目 = 權益 × 0.5% × 回撤煞車）、回撤煞車（5% → 1x／10% → 0.5x／15% → 0.25x／≥15% → 0 並熔斷）、單日虧損熔斷 -2%、胖手指（單筆名目 > 近期平均開倉 3 倍，需至少 3 筆歷史）；觸發時以 400「風控拒絕：…」擋單，風控狀態於 `/api/paper` 的 `risk` 欄位顯示。
+- 模擬交易紀錄欄位補齊：開倉與平倉交易新增 `expectedFill`／`actualFill`／`slippagePct`／`costs`／`worstPointR`／`bestPointR`／`pnlR`／`volAtEntry`／`fundingPctRank`／`ruleFollowed`／`closedAt`／`entryPrice`／`exitPrice`；持倉新增 `riskPerUnit` 與即時最差／最佳 R；停損被放寬時標記 `stopWidened`（平倉後 `ruleFollowed=false`）；未量測欄位為 null（未量測就是未量測）。
+- 介面：模擬交易面板新增「策略回測」與「復盤與晉升」兩區（`#twe-q-rule`／`#twe-q-fee`／`#twe-q-min`／`#twe-q-exam`／`#twe-q-run`／`#twe-q-result`／`#twe-q-trials`／`#twe-q-date`／`#twe-q-autopsy`／`#twe-q-champ`／`#twe-q-chall`／`#twe-q-promote`／`#twe-q-report`），帳戶摘要新增風控狀態列，近期成交顯示 R 值與最差／最佳 R。
+- 測試：`test_quant.mjs` 32/32、`test_paper_risk.mjs` 20/20、`test_quant_api.mjs` 14/14、`browser_quant.mjs` 12/12；迴歸 `test_paper_engine.mjs` 12/12、`test_paper_fixes.mjs` 10/10、`test_features_api.mjs` 24/24、`test_tw_backend.mjs` 26/26、`test_more_markets.mjs` 36/36、`test_lw_assets.mjs` 16/16、`test_remove_cn.mjs` 14/14、`browser_features.mjs` 17/17。
+## 完整標的清單（交易所全量清單 API ＋ 下拉清單整合）（3.10.0 → 3.11.0）
+- 新增 `symbols.mjs`：依交易所公開來源建立完整標的目錄，並落地快取 `data/symbols-<market>.json`（24 小時 TTL，來源失效時改用快取）。
+  - 台股：證交所上市（`STOCK_DAY_ALL`，1,406 筆）＋ 櫃買中心上櫃（`tpex_mainboard_peratio_analysis` ＋ `tpex_mainboard_daily_close_quotes`），上市標 `xxxx.TW`、上櫃標 `xxxx.TWO`，合計 15,176 檔。
+  - 美股：NasdaqTrader `nasdaqlisted.txt` ＋ `otherlisted.txt`（NASDAQ／NYSE／AMEX，去除測試標、權證、優先股、單位），12,166 檔。
+  - 加密貨幣：Binance `exchangeInfo`（USDT 計價、TRADING），536 檔。
+- API：`GET /api/symbols?market=tw|us|crypto`（回傳 `market`／`label`／`source`／`updatedAt`／`cached`／`symbols[]`）；無完整清單來源的市場回 400 並提示改用搜尋。
+- 傳輸最佳化：清單回應支援 gzip（台股由約 700KB 降到約 90KB）；下載走獨立直連通道（不與行情共用代理連線佇列），失敗才回退全域 fetch，逾時 20 秒並重試一次。
+- 介面（`/lw-lab.html`）：標的輸入框的 datalist 改載完整清單（不再只取 80 筆熱門標的）；輸入時以完整目錄過濾（代碼開頭優先，其後為代碼／名稱關鍵字，上限 400 筆），清空後還原完整清單；新增 `#lab-symbol-count` 專用筆數提示（如「已載入 15,176 檔台股（上市＋上櫃）標的」）。
+- 流程修正：切換市場時完整清單與 K 線載入並行且互不牽連（先前清單載入排在 K 線之後，行情失敗會連帶讓清單不更新）。
+- 測試：`test_symbols_api.mjs` 13/13、`browser_lw_lab_symbols.mjs` 12/12（台股 15,176／美股 12,166／加密 536 全量載入、代碼與中文名稱搜尋、由清單選取上櫃標的 6488.TWO 並自動載入 800 根 K 線）；迴歸 `test_paper_engine.mjs` 12/12、`test_paper_fixes.mjs` 10/10、`test_quant.mjs` 32/32、`test_features_api.mjs` 24/24、`test_tw_backend.mjs` 26/26、`test_more_markets.mjs` 36/36、`test_lw_assets.mjs` 16/16、`test_remove_cn.mjs` 14/14。
+## 完整標的清單移除權證（3.11.0 → 3.11.1）
+- 目標：完整標的清單中的權證（warrant）全部排除。權證不是正股（行使價、到期日、價內外、槓桿型態都與正股不同），混在標的下拉清單與搜尋結果裡容易誤選。
+- 辨識規則（以代碼為主、名稱為輔，避免誤刪正股）：
+  - 台股：上櫃權證代碼為 `7xxxxx`（`/^7\d{5}$/`）一律排除；名稱規則僅套用於 6 碼代碼、且以「購NN／賣NN／牛／熊」結尾者（`/[購賣]\d{1,2}$|[牛熊]$/`）。實測於公開資料命中 0 筆，因此不會誤刪正股（例如「3687 歐買尬」含「買」字但不是權證）。
+  - 台股上市（TWSE `STOCK_DAY_ALL`）原即全為正股與 ETF（`006xxx` 為 ETF 而非權證），維持保留；台股清單不因移除權證而少掉任何上市正股或 ETF。
+  - 美股：名稱含 `Warrant`／`Preferred`／`Units?`／`Rights?` 者排除（NasdaqTrader 清單原本僅排除 Warrant 與 Unit，本次補上 Preferred 與 Rights 複數形）。
+- 筆數變化：台股 15,176 → 2,829（移除 12,347 筆上櫃權證）；美股 12,166 → 11,877（移除 289 筆權證／單位／優先股／權利）；加密貨幣維持不變（Binance USDT 交易對與權證無關，筆數隨交易所浮動）。
+- 快取失效：清單快取檔加入 `schema` 版本欄（目前為 2）。內容規則變更時舊快取（含權證）立即失效並重新抓取，使用者不必等滿 24 小時 TTL 才看到新清單。
+- 測試：`test_symbols_api.mjs` 19/19（新增「舊快取（無 schema、含權證）立即失效重抓」、「清單不含任何 7xxxxx 代碼」、「清單不含購NN／賣NN／牛／熊名稱」、「保留 ETF 0050.TW」斷言）、`browser_lw_lab_symbols.mjs` 14/14（新增「下拉清單不含任何 7xxxxx 權證」、「美股清單不含權證／單位／優先股／權利」）；迴歸 `test_paper_engine.mjs` 12/12、`test_paper_fixes.mjs` 10/10、`test_quant.mjs` 32/32、`test_paper_risk.mjs` 20/20、`test_quant_api.mjs` 14/14、`test_features_api.mjs` 24/24、`test_tw_backend.mjs` 26/26、`test_more_markets.mjs` 36/36、`test_lw_assets.mjs` 16/16、`test_remove_cn.mjs` 14/14、`browser_lw_lab.mjs` 32/32、`browser_lw_lab_draw.mjs` 36/36、`browser_lw_lab_autoload.mjs` 9/9、`browser_lw_lab_drawers.mjs` 52/52、`browser_features.mjs` 17/17、`browser_index_market.mjs` 12/12、`browser_fx_market.mjs` 9/9、`browser_quant.mjs` 12/12。
+## 移除獨立圖表版本字號（3.11.1 → 3.11.2）
+- 問題：獨立圖表頁（`/lw-lab.html`）標題列的徽章會在載入時被注入「lightweight-charts 5.4.0」，把函式庫版本字號直接擺在使用者介面上。
+- 修改：
+  - `public/lw-lab.html`：徽章改為靜態文字 `lightweight-charts`（移除 `id="lab-version"`），介面上不再出現任何版本字號。
+  - `public/lw-lab.js`：移除 `boot()` 中寫入版本字號的那一行（原本為 `'lightweight-charts ' + (LW.version ? LW.version() : '5.x')`）。
+- 保留不動：`public/vendor/lightweight-charts.standalone.production.js` 仍為 v5.4.0（函式庫本體與 Apache-2.0 授權／NOTICE 聲明不變），頁面 `<title>` 與頁尾的技術說明文字也不變；本次僅移除使用者介面上的版本字號。
+- 測試：`test_lw_assets.mjs` 17/17（新增「獨立圖表頁面不再顯示 lightweight-charts 版本字號」靜態斷言，確認 HTML 與 JS 皆無 `lab-version`／`LW.version`）；`browser_lw_lab.mjs` 33/33（新增瀏覽器層斷言：`.lab-brand` 不含任何數字版本字串、頁面無 `#lab-version` 元素）；迴歸 20 個測試檔全綠。
+## 移除獨立圖表 lightweight-charts 徽章（3.11.2 → 3.11.3）
+- 承續 3.11.2：3.11.2 只拿掉版本數字（徽章仍顯示 `lightweight-charts`），本版連整個徽章一併移除，標題列回到最乾淨的樣貌。
+- 修改（`public/lw-lab.html`）：
+  - 移除 `<span class="lab-badge">lightweight-charts</span>` 徽章元素，品牌列改為「獨立圖表 附加模式 · 不影響主圖」。
+  - 一併移除因此成為死碼的 `.lab-badge` CSS 樣式（該類別全專案僅此一處使用，移除後無殘留引用）。
+- 保留不動：頁面 `<title>`（獨立圖表 · lightweight-charts — 趨勢交易分析工具）、頁尾技術說明、`public/vendor/lightweight-charts.standalone.production.js`（函式庫本體仍為 v5.4.0）、Apache-2.0 授權／NOTICE 聲明與主介面 dock 按鈕的 tooltip。本次僅移除標題列上的可見徽章。
+- 測試：`test_lw_assets.mjs` 17/17（斷言升級為「頁面無 `lab-badge`／`lab-version`、無 `lightweight-charts 5.x` 字樣、JS 無 `LW.version` 注入」）、`browser_lw_lab.mjs` 33/33（瀏覽器層斷言升級為「無 `.lab-badge` 元素、品牌列文字不含 `lightweight-charts`、不含任何數字版本字串」）；迴歸 20 個測試檔全綠。

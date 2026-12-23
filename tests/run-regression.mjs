@@ -1,0 +1,32 @@
+import { spawnSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = process.env.TW_ROOT || join(HERE, '..');
+const NODE = process.env.TW_NODE || process.execPath;
+
+export const LIST = [
+  'test_paper_engine.mjs', 'test_paper_fixes.mjs', 'test_quant.mjs', 'test_paper_risk.mjs',
+  'test_quant_api.mjs', 'test_features_api.mjs', 'test_tw_backend.mjs', 'test_more_markets.mjs',
+  'test_lw_assets.mjs', 'test_remove_cn.mjs', 'test_symbols_api.mjs',
+  'browser_lw_lab.mjs', 'browser_lw_lab_draw.mjs', 'browser_lw_lab_autoload.mjs', 'browser_lw_lab_drawers.mjs',
+  'browser_lw_lab_symbols.mjs', 'browser_features.mjs', 'browser_index_market.mjs', 'browser_fx_market.mjs',
+  'browser_quant.mjs', 'test_alert_engine.mjs'
+];
+
+const filter = process.argv[2] || '';
+let failed = 0, ran = 0;
+for (const f of LIST) {
+  if (filter && !f.includes(filter)) continue;
+  ran++;
+  const r = spawnSync(NODE, [join(HERE, f)], { encoding: 'utf8', timeout: 300000, windowsHide: true, cwd: ROOT });
+  const out = (r.stdout || '') + (r.stderr || '');
+  const sum = (out.split(/\r?\n/).filter(l => l.includes('SUMMARY'))).pop() || (out.split(/\r?\n/).filter(Boolean).pop() || '');
+  const ok = r.status === 0;
+  if (!ok) failed++;
+  console.log('[' + (ok ? 'OK  ' : 'FAIL') + '] ' + f.padEnd(28) + ' ' + sum.trim());
+  if (!ok) console.log(out.split(/\r?\n/).slice(-14).map(l => '        ' + l).join('\n'));
+}
+console.log('REGRESSION_FILES=' + ran + ' FAILED_FILES=' + failed);
+process.exit(failed ? 1 : 0);

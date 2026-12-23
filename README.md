@@ -1,0 +1,369 @@
+# 趨勢交易分析工具 · Trend Workbench
+
+> Windows 桌面端的**本地優先**看盤與交易研究工作台。多市場 K 線、56 組技術指標、15 種畫線工具、AI 圖表智能體、風控閘門模擬交易，以及一套「誠實回測 + 三關晉升」的策略驗證機制。
+>
+> 伺服器只綁定 `127.0.0.1`，資料與金鑰只留在本機磁碟，模擬單**不會**送出真實委託。
+
+**目前版本**：3.11.3　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
+
+---
+
+## 目錄
+
+- [功能總覽](#功能總覽)
+- [系統架構](#系統架構)
+- [安裝方式](#安裝方式)
+- [開發指令](#開發指令)
+- [API 一覽](#api-一覽)
+- [測試套件](#測試套件)
+- [目錄結構](#目錄結構)
+- [資料與隱私](#資料與隱私)
+- [授權與致謝](#授權與致謝)
+- [近期版本重點](#近期版本重點)
+
+---
+
+## 功能總覽
+
+### 行情與圖表
+
+- **主工作台**（`public/index.html`）：即時報價、跨市場導航（22 檔全球指數：加權、日經、KOSPI、上證、恆生、道瓊、標普 500、納斯達克、DAX…）、K 線圖與盤中資訊
+- **獨立圖表**（`public/lw-lab.html`）：附加模式的第二視窗，可與主圖並行比較標的
+- 週期支援 `1m / 5m / 30m / 1h / 4h / 1d / 1w / 1M`；圖表時間軸會**延伸至未來日期**（空白 bar），方便先標記進場點
+- 台股預設紅漲綠跌，可在技術指標面板切換
+
+### 完整標的清單（已排除權證）
+
+`GET /api/symbols?market=tw|us|crypto` 依交易所公開來源建立**全量**標的目錄，快取 24 小時（`schema` 版本變更時立即失效重抓）。
+
+| 市場 | 來源 | 筆數 |
+|---|---|---|
+| 台股 | 證交所 `STOCK_DAY_ALL` ＋ 櫃買中心 `tpex_mainboard_peratio_analysis` / `daily_close_quotes` | **2,829** |
+| 美股 | NasdaqTrader `nasdaqlisted.txt` ＋ `otherlisted.txt` | **11,877** |
+| 加密貨幣 | Binance `exchangeInfo`（USDT 計價、TRADING） | **539**（隨交易所浮動） |
+
+**權證排除規則**（以代碼為主、名稱為輔，避免誤刪正股）：
+
+- 台股上櫃權證代碼 `7xxxxx`（`/^7\d{5}$/`）一律排除
+- 名稱以「購NN／賣NN／牛／熊」結尾者排除，但**僅套用於 6 碼代碼**（實測於公開資料命中 0 筆，不會誤刪「3687 歐買尬」這類正股）
+- 台股上市原即全為正股與 ETF（`006xxx` 是 ETF 而非權證），保留
+- 美股名稱含 `Warrant` / `Preferred` / `Units?` / `Rights?` 者排除
+
+### 技術指標（56 組）
+
+- **34 組疊圖（overlay）** ＋ **22 組副圖（sub）**，涵蓋智圖 50 核心指標 ＋ 4 組 TradingView 模板
+- 副圖：成交量、RSI（含背離）、MACD／TV-MACD、KDJ／TV-KDJ、Stochastic、威廉指標、CCI、ADX／DMI、ATR、OBV、MFI、ROC、MOM、TSI、MA Deviation、成交量累計、24H 成交量、累計差、Open Interest…
+- 疊圖：SMA／EMA／WMA／HMA／ALMA／VWMA、BOLL、TV 布林通道、KC、DMI、Donchian、SuperTrend、Parabolic SAR、線性回歸通道、斐波那契回撤／延伸、成交量分布、區間極值、交易計畫框、TR 通道、動能區間、鋸齒拐點、TV 突破通道、TV 底部擠壓、TV 通道、TV 螺旋、Martingale、TV 成本線、TV 買賣訊號、TV 均線策略、TV Vegas、TV 雨勢、TV MA 7/21…
+- 每組指標皆可獨立開關，開關後即時重繪並重建窗格；副圖可逐一堆疊
+
+### 畫線工具（15 種）
+
+趨勢線／射線／資訊線／延長線／趨勢角度／水平線／水平射線／垂直線／橫線／平行通道／回歸趨勢／平頂平底／不相交通道／矩形區間／區間測量。選中畫線後可拖曳端點、按 `Delete` 刪除、`Ctrl+Z` 復原；圖表右鍵另有選單（AI 智能體／AI 快速分析／自訂提問／新增畫線／新增指標／清除畫線／清除指標／全部清除）。畫線以 `localStorage` 依「市場＋標的＋週期」保存。
+
+### AI 智能體
+
+- **圖表智能體**：在獨立圖表視窗內問「現在該不該買」，會帶入當前 K 線、指標與畫線快照作答
+- **供應商可切換**：OpenAI、Gemini、Google AI Studio、Groq、OpenRouter、Ollama、Anthropic、自訂 OpenAI 相容端點
+- 設定引導頁列出免費 API 站點與取得金鑰的位置；上游 HTTP 錯誤（402／401／429／5xx）會轉成可讀訊息
+- 金鑰以明文儲存在本機 `data/agent.json`（不進版控、不上傳）
+
+### 模擬交易與風控閘門
+
+- 模擬帳戶完整記錄：預期成交價／實際成交價／滑價／成本／最差與最佳 R／pnlR／進場波動／資金費率百分位／是否遵守規則／開平倉時間
+- **風控閘門**：單筆風險上限 0.5%（僅在有停損時計算，允許名目＝權益 × 0.5% × 回撤煞車）、回撤煞車（5% → 1x／10% → 0.5x／15% → 0.25x／≥15% → 0 並熔斷）、單日虧損熔斷 −2%、胖手指（單筆名目 > 近期平均開倉 3 倍）
+- 觸發風控時以 HTTP 400「風控拒絕：…」擋單，風控狀態顯示於 `/api/paper` 的 `risk` 欄位與介面狀態列
+- 模擬單**永遠不會**送出真實委託
+
+### 策略回測與晉升（誠實回測）
+
+- 內建 4 條規則：`trend50`（收盤 > 50 期均線）、`trend20`、`snapback24`（偏離 24 期均線 1.5 倍）、`breakout20`（突破 20 期高點）
+- 回測**採上一根訊號（不偷看未來）**、每次換倉扣手續費（可調 bps）；考試段為最後 30% 資料
+- **Luck bar**：每次執行都寫入 `data/trials.csv`（append-only）並抬高下次門檻，避免反覆試同一條規則直到過關
+- 通過條件：`t` 值 > `max(3, luck bar)` 且交易數達標
+- **晉升三關**：① t 值通過 luck bar 且交易數達標 ② 逐期打敗冠軍（差額 t > 2）③ 最大回撤不超過冠軍 1.2 倍
+- **復盤（autopsy）**：依日期產出當日復盤 markdown，含每筆平倉交易、成交細節與 R 值
+
+### 警示與通知
+
+條件式警示引擎（均線交叉、突破、指標條件等）＋ 事件推送；設定儲存在本機 `data/`。
+
+### Meme 雷達（獨立子程式）
+
+`meme-radar/` 為**獨立**的本地程式（含完整 JavaScript 原始碼），掃描鏈上 Meme 代幣並以雷達介面呈現。需自行設定 AVE 只讀行情 Key（驗證後明文儲存在本機，可在設定中移除）。該子程式採 **GNU AGPL v3**。
+
+---
+
+## 系統架構
+
+單一 Node.js 程序提供 HTTP 服務，前端為原生 JavaScript（**無建置步驟**），改完檔案重新整理即可。
+
+```
+瀏覽器（Microsoft Edge / 任何瀏覽器）
+    │  http://127.0.0.1:43137（僅 loopback）
+    ▼
+server.mjs ──── 路由 / 安全閘門 / gzip / 靜態檔案 / Session 管理
+    ├── market-data.mjs      行情適配器（K 線、即時報價、標的搜尋、指數、盤口）
+    ├── symbols.mjs          交易所全量標的目錄（TWSE / TPEx / NasdaqTrader / Binance）
+    ├── history-cache.mjs    歷史 K 線磁碟快取
+    ├── alert-engine.mjs     警示規則引擎
+    ├── paper-engine.mjs     模擬交易帳戶 + 風控閘門
+    ├── quant.mjs            策略回測 / luck bar / 晉升三關 / 復盤
+    ├── agent.mjs            AI 智能體（多供應商轉接與錯誤處理）
+    ├── news.mjs             新聞 / RSS 解析
+    ├── network-bootstrap.mjs 網路路由監看（代理失效自動復原）
+    └── meme-radar/          獨立子程式（AGPL v3）
+```
+
+### 安全設計
+
+- 伺服器只綁定 `127.0.0.1`，並檢查 `Host` / `Origin` 標頭，外部網頁無法呼叫本機服務
+- 非 `alerts / notify / paper / agent / quant / symbols` 的端點**唯讀**，寫入端點另需同源 `Origin` 與 `application/json`
+- 回應含 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 與 CSP（inline script 以 sha256 雜湊列入）
+- 完整標的清單走**獨立直連通道**，不與行情共用代理連線佇列（避免行情塞車拖死清單請求）
+- 標的清單回應支援 gzip（台股由約 700KB 降到約 90KB）
+
+---
+
+## 安裝方式
+
+### 一般使用者
+
+1. 取得安裝檔 `趨勢交易分析工具-Setup-<版本>-git<commit>.exe`（由 `installer/build_installer.ps1` 產出）
+2. 執行安裝。可用命令列靜默安裝：
+   ```
+   TrendWorkbench-3.11.3-xxxxxxx.exe --silent --no-launch
+   ```
+3. 啟動 `啟動.exe`（或 `launcher.ps1`）：自動啟動本機服務並以 Microsoft Edge 開啟獨立視窗
+4. 需要留意
+   - 程式資料夾必須**可寫入**（模擬帳戶、警示設定、試驗紀錄都存在 `data/`）
+   - 線上行情需要網路；**關閉工作台視窗後本機行情服務會自動退出**
+   - `停止本機服務.ps1` 可手動停止服務；`卸載.exe` 為解除安裝
+
+### 開發者（從原始碼執行）
+
+```
+git clone https://github.com/senseone88-bot/TrendWorkbench.git
+cd TrendWorkbench
+node server.mjs --port 43137
+```
+
+需要 **Node.js 18 以上**（建議 20 / 24）。本機服務啟動後以瀏覽器開啟 `http://127.0.0.1:43137/` 即可。
+
+> `runtime/`（隨附的 Node 執行環境）**不進版控**，但會被打包進 Windows 安裝檔，因此一般使用者不需要自行安裝 Node。
+
+---
+
+## 開發指令
+
+### 啟動本機服務
+
+```powershell
+# 用隨附的執行環境（開發者請改用系統 node）
+.\runtime\node.exe server.mjs --port 43137
+
+# 系統 Node
+node server.mjs --port 43137
+```
+
+> 開發時可加上 `--announce-ready`，服務就緒後會在 stdout 印出 `TREND_WORKBENCH_READY <port>`，方便腳本或 CI 等待。
+
+### 執行測試
+
+```powershell
+# 完整回歸（21 個測試檔，逐一執行並彙整結果）
+node tests/run-regression.mjs
+
+# 只跑檔名含關鍵字者
+node tests/run-regression.mjs quant
+
+# 單一測試檔
+node tests/test_quant.mjs
+node tests/browser_lw_lab.mjs
+```
+
+所有測試都使用**系統暫存目錄**作為資料目錄（`TREND_WORKBENCH_DATA`），**不會污染** `data/`；瀏覽器測試需要本機有 Google Chrome。
+
+### 環境變數
+
+| 變數 | 用途 | 預設值 |
+|---|---|---|
+| `TW_ROOT` | 測試時的專案根目錄 | 專案根目錄 |
+| `TW_NODE` | 測試啟動伺服器所用的 Node | 執行測試的 Node（`process.execPath`） |
+| `CHROME_PATH` | 無頭瀏覽器測試的 Chrome 路徑 | `C:\Program Files\Google\Chrome\Application\chrome.exe` |
+| `TREND_WORKBENCH_DATA` | 伺服器資料目錄 | 專案內 `data/` |
+
+### 版本遞增
+
+```powershell
+# major / minor / patch；-Commit 會 commit，-Tag 會建立 v<版本> 標籤
+.\installer\bump_version.ps1 -Part patch -Commit -Tag -Message 'v3.11.4: 說明'
+```
+
+同步更新 `build-info.json` 與 `server.mjs` 的 `/health` 版本號。
+
+### 建置 Windows 安裝檔
+
+```powershell
+.\installer\build_installer.ps1 -OutputPath '.\installer\out\TrendWorkbench-3.11.4-xxxxxxx.exe'
+```
+
+前置條件：
+
+- **.NET Framework C# 編譯器**（`csc.exe`，Windows 內建）
+- **Python 3**（用於 `installer/pack_payload.py` 打包載荷；找不到 `python` 時會退回 `PATH`）
+
+打包流程會自動排除 `.git`、使用者資料（`data/`、`logs/`、`圖/`）、安裝產物（`安裝檔/`）與開發用檔（`tests/`、`installer/`），並把建置資訊寫入載荷內的 `build-info.json`。
+
+> ⚠️ 安裝檔必須 **小於 35,000,000 bytes**，部分安全軟體會清除超過 35MB 的執行檔。
+
+### 完整出包流程
+
+```powershell
+# 1. 提交變更並遞增版本
+git add -A
+.\installer\bump_version.ps1 -Part patch -Commit -Tag -Message 'v3.11.4: 說明'
+
+# 2. 建置
+.\installer\build_installer.ps1 -OutputPath '.\installer\out\TrendWorkbench-3.11.4-xxxxxxx.exe'
+
+# 3. 部署到 Downloads（先寫暫存檔再置換，避免半檔）
+Copy-Item .\installer\out\TrendWorkbench-3.11.4-xxxxxxx.exe "$env:USERPROFILE\Downloads\趨勢交易分析工具-Setup-3.11.4-xxxxxxx.exe" -Force
+
+# 4. 靜默安裝
+Start-Process -FilePath "$env:USERPROFILE\Downloads\趨勢交易分析工具-Setup-3.11.4-xxxxxxx.exe" -ArgumentList '--silent','--no-launch' -Wait
+
+# 5. 驗證
+Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\趨勢交易分析工具-Setup-3.11.4-xxxxxxx.exe"
+```
+
+---
+
+## API 一覽
+
+全部端點位於 `127.0.0.1:43137`。下表中「寫入」欄為 `POST/PATCH/PUT/DELETE`，需同源 `Origin` 與 `application/json`。
+
+| 方法 | 路徑 | 說明 | 寫入 |
+|---|---|---|---|
+| GET | `/health` | 版本、buildId、pid、工作階段數 | |
+| GET | `/session` | 工作階段資訊 | |
+| GET | `/api/search` | 標的／名稱搜尋 | |
+| GET | `/api/symbols?market=tw\|us\|crypto` | 交易所全量標的清單 | |
+| GET | `/api/candles`、`/api/cached-candles` | K 線（含快取版本） | |
+| GET | `/api/history` | 更早的歷史資料 | |
+| GET | `/api/live-quote` | 即時報價 | |
+| GET | `/api/news` | 新聞 / RSS | |
+| GET | `/api/spot-flow`、`/api/journal-minutes` | 資金流 / 期刊分鐘資料 | |
+| GET | `/api/battle` | 交戰／對戰資料 | |
+| GET | `/api/meme-radar` | Meme 雷達狀態 | |
+| GET／POST | `/api/agent/config` | AI 智能體設定 | ✓ |
+| POST | `/api/agent/chat` | AI 對話 | ✓ |
+| GET／POST | `/api/alerts` | 警示規則 | ✓ |
+| GET | `/api/alerts/events` | 警示事件 | |
+| GET／POST | `/api/notify/settings` | 通知設定 | ✓ |
+| POST | `/api/notify/test` | 通知測試 | ✓ |
+| GET | `/api/paper` | 模擬帳戶（含 `risk` 風控狀態） | |
+| POST | `/api/paper/order`、`/close`、`/cancel`、`/reset` | 下單／平倉／撤單／重設 | ✓ |
+| GET | `/api/quant/rules` | 內建回測規則 | |
+| GET | `/api/quant/trials` | 試驗紀錄（luck bar 來源） | |
+| POST | `/api/quant/backtest` | 執行回測 | ✓ |
+| POST | `/api/quant/promote` | 晉升三關檢查 | ✓ |
+| GET | `/api/quant/autopsy?date=` | 當日復盤 | |
+
+---
+
+## 測試套件
+
+`tests/run-regression.mjs` 會逐一執行下列測試並彙整結果（目前 **21 個檔案全綠**）。
+
+| 測試檔 | 覆蓋內容 |
+|---|---|
+| `test_paper_engine.mjs` | 模擬交易引擎核心 |
+| `test_paper_fixes.mjs` | 模擬交易缺陷回歸 |
+| `test_paper_risk.mjs` | 風控閘門 |
+| `test_alert_engine.mjs` | 警示引擎 |
+| `test_quant.mjs` | 回測 / luck bar / 晉升 / 復盤 |
+| `test_quant_api.mjs` | 量化 API |
+| `test_features_api.mjs` | 功能 API |
+| `test_tw_backend.mjs` | 台股後端 |
+| `test_more_markets.mjs` | 多市場（含外匯） |
+| `test_lw_assets.mjs` | 靜態資產與前端檔案 |
+| `test_remove_cn.mjs` | 簡體字串移除 |
+| `test_symbols_api.mjs` | 完整標的清單（含權證排除） |
+| `browser_lw_lab.mjs` | 獨立圖表頁（無頭 Chrome） |
+| `browser_lw_lab_draw.mjs` | 畫線工具 |
+| `browser_lw_lab_drawers.mjs` | 指標面板 |
+| `browser_lw_lab_autoload.mjs` | 標的自動載入 |
+| `browser_lw_lab_symbols.mjs` | 下拉清單與搜尋 |
+| `browser_features.mjs` | 主介面面板 |
+| `browser_index_market.mjs` | 市場導航與指數 |
+| `browser_fx_market.mjs` | 外匯市場 |
+| `browser_quant.mjs` | 量化面板 UI |
+
+---
+
+## 目錄結構
+
+```
+趨勢交易分析工具/
+├── server.mjs              HTTP 伺服器：路由、安全閘門、gzip、靜態檔案
+├── market-data.mjs         行情適配器
+├── symbols.mjs             交易所全量標的目錄
+├── history-cache.mjs       歷史 K 線快取
+├── alert-engine.mjs        警示引擎
+├── paper-engine.mjs        模擬交易 + 風控閘門
+├── quant.mjs               策略回測 / luck bar / 晉升 / 復盤
+├── agent.mjs               AI 智能體
+├── news.mjs                新聞 / RSS
+├── network-bootstrap.mjs   網路路由監看
+├── launcher.ps1            本機服務啟動器（啟動.exe 的腳本本體）
+├── 啟動.exe                桌面啟動器
+├── 停止本機服務.ps1        手動停止本機服務
+├── public/                 前端（無建置步驟）
+│   ├── index.html, app.js, style.css          主工作台
+│   ├── lw-lab.html, lw-lab.js, lw-lab-ind.js  獨立圖表與 56 組指標
+│   ├── lw-lab-agent.js, lw-lab-agent-guide.html  圖表智能體與設定引導
+│   └── vendor/lightweight-charts.*            TradingView Lightweight Charts 5.4.0
+├── meme-radar/             獨立子程式（GNU AGPL v3）
+├── installer/              建置腳本（版號遞增／Windows 安裝檔）
+├── tests/                  測試套件（21 個檔案 + 回歸執行器）
+├── runtime/                隨附的 Node.js 執行環境（不進版控，會打包進安裝檔）
+├── data/                   本機狀態（模擬帳戶、警示設定、trials.csv、AI 設定）
+├── logs/                   執行日誌
+├── build-info.json         版本與建置識別碼
+├── LICENSE, NOTICE, Licenses/
+└── 使用說明.txt
+```
+
+---
+
+## 資料與隱私
+
+- `data/` 與 `logs/` **不進版控**（見 `.gitignore`），內容只留在本機磁碟
+- `data/agent.json` 內含 AI 供應商金鑰（**明文**），請勿分享整個資料夾
+- 警示與模擬交易紀錄只寫入本機 `data/`
+- 模擬交易功能**不會**送出真實委託，也不會連線任何券商下單介面
+- 完整標的清單與行情來自交易所與公開資料源，僅對外發出讀取請求
+
+---
+
+## 授權與致謝
+
+- **主程式**：Apache License 2.0（見 `LICENSE`）
+- **`meme-radar/`**：GNU AGPL v3，獨立子程式並保留完整原始碼（見 `meme-radar/LICENSE`）
+- **TradingView Lightweight Charts 5.4.0**：Apache-2.0，隨附原始碼（`public/vendor/lightweight-charts.standalone.production.js`）、授權與 NOTICE 一併收錄
+- 其他第三方元件授權見 `Licenses/` 與 `NOTICE`；音效素材出處見 `public/battle-audio/credits.txt`
+
+---
+
+## 近期版本重點
+
+| 版本 | 重點 |
+|---|---|
+| 3.11.3 | 移除獨立圖表標題列的 lightweight-charts 徽章 |
+| 3.11.2 | 移除獨立圖表頁的 lightweight-charts 版本字號 |
+| 3.11.1 | 完整標的清單移除權證（台股 15,176 → 2,829；快取 schema 升版使舊清單立即失效） |
+| 3.11.0 | 交易所全量標的清單 API ＋ 獨立圖表下拉清單整合與搜尋過濾 |
+| 3.10.0 | 誠實回測（luck bar／試驗紀錄）、模擬交易風控閘門、復盤與晉升報表 |
+| 3.9.0 | 市場導航加入 22 檔全球主要指數 |
+
+完整變更紀錄見各版本 tag 的 commit 訊息與 `FEATURES.md`。

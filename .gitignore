@@ -8,3 +8,11 @@
 /安裝檔/
 *.tmp
 *.log
+
+# 建置腳本的中繼產物
+/installer/build/
+/installer/out/
+/installer/releases*/
+
+# 一次性暫存腳本（不進版控）
+/_*.mjs
