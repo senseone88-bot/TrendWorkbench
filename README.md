@@ -4,7 +4,7 @@
 >
 > 伺服器只綁定 `127.0.0.1`，資料與金鑰只留在本機磁碟，模擬單**不會**送出真實委託。
 
-**目前版本**：3.11.4　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
+**目前版本**：3.11.5　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
 
 [![CI](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml/badge.svg)](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml)
 
@@ -187,18 +187,52 @@ node tests/browser_lw_lab.mjs
 
 ### 持續整合（GitHub Actions）
 
-`.github/workflows/ci.yml` 會在每次 push 與 PR 自動執行兩個工作：
+`.github/workflows/ci.yml` 會在每次 push 與 PR 自動執行下列工作：
 
-| 工作 | 內容 |
-|---|---|
-| 回歸測試 | Windows + Node 24 執行 `node tests/run-regression.mjs`（21 個測試檔）。首次失敗會自動重試一次（外部行情來源可能暫時性失敗），並上傳 `regression.log` 為 artifact |
-| 安裝檔建置 | 下載與隨附版本一致的 Node 執行環境後建置 Windows 安裝檔，並驗證 **小於 35,000,000 bytes** |
+| 工作 | 觸發 | 內容 |
+|---|---|---|
+| 回歸測試 | push / PR / 手動 | Windows + Node 24 執行 `node tests/run-regression.mjs`（21 個測試檔）。首次失敗會自動重試一次（外部行情來源可能暫時性失敗），並上傳 `regression.log` 為 artifact |
+| 安裝檔建置 | push / PR / 手動 | 下載與隨附版本一致的 Node 執行環境（僅取 `node.exe`）後建置 Windows 安裝檔，並驗證 **小於 35,000,000 bytes**，產物以 artifact 上傳 |
+| 建立 Release 並附上安裝檔 | 僅 `v*` 標籤 | 前兩項都通過後才執行：把產物改名為 `TrendWorkbench-<版本>-Setup-x64.exe` 並自動建立 GitHub Release（Release 已存在則改為覆蓋附件） |
 
 手動觸發：
 
 ```powershell
 gh workflow run ci.yml --repo senseone88-bot/TrendWorkbench
 ```
+
+### 自動發佈（tag 觸發）
+
+推送 `v*` 標籤即會自動跑完「測試 → 建置 → 建 Release → 附上安裝檔」：
+
+```powershell
+# 遞增版本並建立標籤（會 commit build-info.json 與 server.mjs）
+.\installer\bump_version.ps1 -Part patch -Commit -Tag -Message 'v3.11.5: 說明'
+
+# 推送分支與標籤（標籤推送才會觸發自動發佈）
+git push origin main
+git push origin v3.11.5
+```
+
+> Release 附件檔名為 `TrendWorkbench-<版本>-Setup-x64.exe`，同樣受 **35,000,000 bytes** 守門保護。
+
+### 依賴自動更新（Dependabot）
+
+`.github/dependabot.yml` 已設定 `github-actions` 生態系，每週一 09:00（Asia/Taipei）檢查 `actions/*` 版本並自動開啟更新 PR，最多同時開啟 5 張。
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+      time: '09:00'
+      timezone: 'Asia/Taipei'
+```
+
+> `meme-radar/package.json` 沒有第三方相依，因此未列入 npm 生態系，避免產生無意義的掃描。
 
 ### 環境變數
 
@@ -213,7 +247,7 @@ gh workflow run ci.yml --repo senseone88-bot/TrendWorkbench
 
 ```powershell
 # major / minor / patch；-Commit 會 commit，-Tag 會建立 v<版本> 標籤
-.\installer\bump_version.ps1 -Part patch -Commit -Tag -Message 'v3.11.4: 說明'
+.\installer\bump_version.ps1 -Part patch -Commit -Tag -Message 'v3.11.5: 說明'
 ```
 
 同步更新 `build-info.json` 與 `server.mjs` 的 `/health` 版本號。
@@ -221,7 +255,7 @@ gh workflow run ci.yml --repo senseone88-bot/TrendWorkbench
 ### 建置 Windows 安裝檔
 
 ```powershell
-.\installer\build_installer.ps1 -OutputPath '.\installer\out\TrendWorkbench-3.11.4-xxxxxxx.exe'
+.\installer\build_installer.ps1 -OutputPath '.\installer\out\TrendWorkbench-3.11.5-xxxxxxx.exe'
 ```
 
 前置條件：
@@ -238,19 +272,19 @@ gh workflow run ci.yml --repo senseone88-bot/TrendWorkbench
 ```powershell
 # 1. 提交變更並遞增版本
 git add -A
-.\installer\bump_version.ps1 -Part patch -Commit -Tag -Message 'v3.11.4: 說明'
+.\installer\bump_version.ps1 -Part patch -Commit -Tag -Message 'v3.11.5: 說明'
 
 # 2. 建置
-.\installer\build_installer.ps1 -OutputPath '.\installer\out\TrendWorkbench-3.11.4-xxxxxxx.exe'
+.\installer\build_installer.ps1 -OutputPath '.\installer\out\TrendWorkbench-3.11.5-xxxxxxx.exe'
 
 # 3. 部署到 Downloads（先寫暫存檔再置換，避免半檔）
-Copy-Item .\installer\out\TrendWorkbench-3.11.4-xxxxxxx.exe "$env:USERPROFILE\Downloads\趨勢交易分析工具-Setup-3.11.4-xxxxxxx.exe" -Force
+Copy-Item .\installer\out\TrendWorkbench-3.11.5-xxxxxxx.exe "$env:USERPROFILE\Downloads\趨勢交易分析工具-Setup-3.11.5-xxxxxxx.exe" -Force
 
 # 4. 靜默安裝
-Start-Process -FilePath "$env:USERPROFILE\Downloads\趨勢交易分析工具-Setup-3.11.4-xxxxxxx.exe" -ArgumentList '--silent','--no-launch' -Wait
+Start-Process -FilePath "$env:USERPROFILE\Downloads\趨勢交易分析工具-Setup-3.11.5-xxxxxxx.exe" -ArgumentList '--silent','--no-launch' -Wait
 
 # 5. 驗證
-Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\趨勢交易分析工具-Setup-3.11.4-xxxxxxx.exe"
+Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\趨勢交易分析工具-Setup-3.11.5-xxxxxxx.exe"
 ```
 
 ---
@@ -376,6 +410,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\趨勢交易分析工
 
 | 版本 | 重點 |
 |---|---|
+| 3.11.5 | 新增 Dependabot 依賴更新；`v*` 標籤推送時由 CI 自動建置安裝檔並建立 Release（附 `TrendWorkbench-<版本>-Setup-x64.exe`） |
 | 3.11.3 | 移除獨立圖表標題列的 lightweight-charts 徽章 |
 | 3.11.2 | 移除獨立圖表頁的 lightweight-charts 版本字號 |
 | 3.11.1 | 完整標的清單移除權證（台股 15,176 → 2,829；快取 schema 升版使舊清單立即失效） |

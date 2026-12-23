@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -24,6 +25,8 @@ jobs:
     steps:
       - name: 取得原始碼
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: 設定 Node 24
         uses: actions/setup-node@v4
@@ -63,6 +66,8 @@ jobs:
     steps:
       - name: 取得原始碼
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: 設定 Node 24
         uses: actions/setup-node@v4
@@ -81,8 +86,10 @@ jobs:
           $url = "https://nodejs.org/dist/$ver/node-$ver-win-x64.zip"
           Invoke-WebRequest -Uri $url -OutFile node.zip
           Expand-Archive -Path node.zip -DestinationPath node-tmp -Force
+          $src = Join-Path 'node-tmp' ("node-$ver-win-x64")
           New-Item -ItemType Directory -Force -Path runtime | Out-Null
-          Copy-Item -Recurse -Force -Path (Join-Path 'node-tmp' ("node-$ver-win-x64")) -Destination runtime
+          # 只帶 node.exe，與隨附版本一致；npm 等工具檔不隨附，否則安裝檔會超過 35MB 守門
+          Copy-Item -LiteralPath (Join-Path $src 'node.exe') -Destination (Join-Path 'runtime' 'node.exe') -Force
           Remove-Item -Recurse -Force node-tmp, node.zip
           & (Join-Path (Get-Location) 'runtime\node.exe') --version
 
@@ -107,3 +114,48 @@ jobs:
           path: ${{ runner.temp }}/TrendWorkbench-ci.exe
           retention-days: 14
           if-no-files-found: ignore
+
+  release:
+    name: 建立 Release 並附上安裝檔
+    needs: [tests, installer]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: 取得原始碼（含完整標籤歷史）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 下載安裝檔產物
+        uses: actions/download-artifact@v4
+        with:
+          name: installer-build
+          path: dist
+
+      - name: 建立 Release 並附上安裝檔
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          $ver = $env:TAG -replace '^v', ''
+          $src = Get-ChildItem -LiteralPath dist -Filter '*.exe' -Recurse | Select-Object -First 1
+          if (-not $src) { throw '找不到安裝檔產物（installer-build artifact）。' }
+          $dst = Join-Path (Get-Location) ("TrendWorkbench-$ver-Setup-x64.exe")
+          Copy-Item -LiteralPath $src.FullName -Destination $dst -Force
+          $f = Get-Item -LiteralPath $dst
+          Write-Output ('SIZE ' + $f.Length)
+          Write-Output ('SHA256 ' + (Get-FileHash -Algorithm SHA256 $dst).Hash)
+          if ($f.Length -ge 35000000) { throw ('安裝檔超過 35,000,000 bytes（' + $f.Length + '）。' }
+          gh release view $env:TAG --repo $env:REPO *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Output 'Release 已存在，改為覆蓋上傳附件。'
+            gh release upload $env:TAG "$dst" --clobber --repo $env:REPO
+          } else {
+            gh release create $env:TAG "$dst" --repo $env:REPO --title ("TrendWorkbench $env:TAG") --generate-notes
+          }
+          gh release view $env:TAG --repo $env:REPO --json tagName,url,assets

@@ -1,0 +1,17 @@
+# 依賴自動更新（GitHub Dependabot）
+# 目前僅 GitHub Actions 生態系；meme-radar/package.json 無第三方相依，故不列入 npm 生態系。
+version: 2
+updates:
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+      time: '09:00'
+      timezone: 'Asia/Taipei'
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: 'ci'
+    labels:
+      - 'dependencies'
+      - 'github-actions'

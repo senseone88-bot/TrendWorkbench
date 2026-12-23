@@ -118,9 +118,26 @@ $text = $text.Replace('__GIT_LABEL__', $gitLabel)
 $text = $text.Replace('__BUILT_AT__', $builtAt)
 [IO.File]::WriteAllText($gen, $text, (New-Object Text.UTF8Encoding($false)))
 
-$csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-if (!(Test-Path -LiteralPath $csc)) { $csc = 'C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe' }
-if (!(Test-Path -LiteralPath $csc)) { throw '找不到 .NET Framework C# 編譯器。' }
+$csc = ''
+$cscCandidates = @(
+    'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe',
+    'C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe'
+)
+foreach ($c in $cscCandidates) {
+    if (Test-Path -LiteralPath $c) { $csc = $c; break }
+}
+if (!$csc) {
+    # Visual Studio Build Tools 內建的 Roslyn 編譯器（CI runner 備援）
+    $roslynPaths = @(
+        'C:\Program Files\Microsoft Visual Studio\2022\*\MSBuild\Current\Bin\Roslyn\csc.exe',
+        'C:\Program Files (x86)\Microsoft Visual Studio\2022\*\MSBuild\Current\Bin\Roslyn\csc.exe'
+    )
+    foreach ($rp in $roslynPaths) {
+        $hit = Get-ChildItem -Path $rp -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($hit) { $csc = $hit.FullName; break }
+    }
+}
+if (!$csc) { throw '找不到 .NET Framework C# 編譯器。' }
 $icon = Join-Path $here 'app.ico'
 if (!(Test-Path -LiteralPath $icon)) { $icon = Join-Path (Split-Path -Parent $here) 'launcher\app.ico' }
 if (!(Test-Path -LiteralPath $icon)) { throw ('找不到圖示：' + $icon) }
