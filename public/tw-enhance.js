@@ -542,6 +542,25 @@
       '<div class="twe-section"><div class="twe-section-title">持倉 <span class="twe-muted" id="twe-p-pos-count"></span></div><div id="twe-p-edit"></div><div class="twe-list" id="twe-p-positions"></div></div>' +
       '<div class="twe-section"><div class="twe-section-title">委託</div><div class="twe-list" id="twe-p-orders"></div></div>' +
       '<div class="twe-section"><div class="twe-section-title">近期成交</div><div class="twe-list" id="twe-p-trades"></div></div>' +
+      '<div class="twe-section" id="twe-q-section"><div class="twe-section-title">策略回測 <span class="twe-muted">誠實回測・luck bar・試驗紀錄</span></div>' +
+      '<div class="twe-muted" style="margin-bottom:6px">使用目前圖表標的與週期，抓最多 1000 根 K 線；訊號在下一根才生效（不偷看未來）、換倉扣手續費、僅最後考試段計分。每執行一次都會寫入試驗紀錄並抬高下一次門檻。</div>' +
+      '<div class="twe-row">' +
+      '<label class="twe-field"><span>策略</span><select class="twe-select" id="twe-q-rule"></select></label>' +
+      '<label class="twe-field"><span>手續費（bps／邊）</span><input class="twe-input" id="twe-q-fee" type="number" min="0" max="200" step="1" value="10"></label>' +
+      '<label class="twe-field"><span>最少交易數</span><input class="twe-input" id="twe-q-min" type="number" min="1" step="1" value="100"></label>' +
+      '<label class="twe-field"><span>考試段（%）</span><input class="twe-input" id="twe-q-exam" type="number" min="10" max="50" step="5" value="30"></label>' +
+      '<button type="button" class="twe-btn twe-primary" id="twe-q-run" style="align-self:flex-end">執行回測</button></div>' +
+      '<div class="twe-msg" id="twe-q-msg"></div><div id="twe-q-result"></div>' +
+      '<div class="twe-muted" id="twe-q-trials" style="margin-top:6px">試驗紀錄載入中…</div></div>' +
+      '<div class="twe-section" id="twe-q2-section"><div class="twe-section-title">復盤與晉升 <span class="twe-muted">autopsy／champion vs challenger</span></div>' +
+      '<div class="twe-row">' +
+      '<label class="twe-field"><span>復盤日期</span><input class="twe-input" id="twe-q-date" type="date"></label>' +
+      '<button type="button" class="twe-btn" id="twe-q-autopsy" style="align-self:flex-end">產生當日復盤</button></div>' +
+      '<div class="twe-row">' +
+      '<label class="twe-field"><span>冠軍策略</span><select class="twe-select" id="twe-q-champ"></select></label>' +
+      '<label class="twe-field"><span>挑戰者策略</span><select class="twe-select" id="twe-q-chall"></select></label>' +
+      '<button type="button" class="twe-btn" id="twe-q-promote" style="align-self:flex-end">晉升檢查（三關）</button></div>' +
+      '<div class="twe-msg" id="twe-q2-msg"></div><pre class="twe-report" id="twe-q-report" style="display:none"></pre></div>' +
       '<div class="twe-section"><div class="twe-section-title">帳戶重置</div><div class="twe-row"><label class="twe-field"><span>初始本金</span><input class="twe-input" id="twe-p-initial" type="number" min="1000" step="1000" value="100000"></label><button type="button" class="twe-btn twe-danger" id="twe-p-reset" style="align-self:flex-end">重設模擬帳戶</button></div><div class="twe-msg" id="twe-p-reset-msg"></div></div>';
     bindClose();
     var typeSel = document.getElementById('twe-p-type');
@@ -559,6 +578,11 @@
     document.getElementById('twe-p-positions').onclick = onPaperPositionsClick;
     document.getElementById('twe-p-orders').onclick = onPaperOrdersClick;
     state.paperEdit = null; renderPaperEdit();
+    var qd = document.getElementById('twe-q-date'); if (qd && !qd.value) qd.value = new Date().toISOString().slice(0, 10);
+    var qRun = document.getElementById('twe-q-run'); if (qRun) qRun.onclick = runQuantBacktest;
+    var qAuto = document.getElementById('twe-q-autopsy'); if (qAuto) qAuto.onclick = showAutopsyReport;
+    var qProm = document.getElementById('twe-q-promote'); if (qProm) qProm.onclick = runPromoteCheck;
+    loadQuantRules(); refreshQuantTrials();
     refreshPaper(true);
     startPaperTimer();
   }
@@ -621,6 +645,8 @@
     if (s.staleMarks > 0) warn += '<div class="twe-msg twe-err">有 ' + s.staleMarks + ' 筆持倉報價暫時無法取得，權益以最後已知價格估算。</div>';
     if (s.lastEngineError) warn += '<div class="twe-msg twe-err">背景更新錯誤：' + esc(s.lastEngineError) + '</div>';
     if (state.paperError) warn += '<div class="twe-msg twe-err">帳戶更新失敗：' + esc(state.paperError) + '</div>';
+    var rk = s.risk;
+    var riskLine = rk ? '<div class="twe-muted">風控：回撤 ' + num(rk.drawdownPct, 2) + '%（峰值 ' + num(rk.peakEquity, 0) + '，煞車 ' + rk.brakeScale + 'x）· 當日損益 ' + signed(rk.dayPnlPct, 2, '%') + ' · 單筆風險上限 ' + num(rk.riskPerTradePct, 1) + '% · 單日虧損熔斷 ' + num(rk.dailyLossCapPct, 0) + '%' + (rk.tripped ? ' · <b style="color:' + cols.down + '">已熔斷：' + esc(rk.tripReason) + '</b>' : '') + '</div>' : '';
     setHtml(sum, '<div class="twe-stats">' +
       '<div class="twe-stat"><small>總權益</small><b>' + num(s.equity, 2) + '</b></div>' +
       '<div class="twe-stat"><small>現金</small><b>' + num(s.cash, 2) + '</b></div>' +
@@ -628,7 +654,7 @@
       '<div class="twe-stat"><small>已實現損益</small><b style="color:' + clr(s.realizedPnl) + '">' + signed(s.realizedPnl, 2) + '</b></div>' +
       '<div class="twe-stat"><small>未實現損益</small><b style="color:' + clr(s.unrealizedPnl) + '">' + signed(s.unrealizedPnl, 2) + '</b></div>' +
       '<div class="twe-stat"><small>初始本金</small><b>' + num(s.initialCash, 0) + '</b></div>' +
-      '</div><div class="twe-muted">更新時間：' + esc(updated) + '</div>' + warn);
+      '</div><div class="twe-muted">更新時間：' + esc(updated) + '</div>' + riskLine + warn);
     var eqCv = document.getElementById('twe-paper-equity');
     if (eqCv) {
       var hist = s.equityHistory || [];
@@ -656,9 +682,85 @@
     setHtml(trBox, (s.trades && s.trades.length) ? s.trades.slice(0, 20).map(function (t) {
       var sideCls = t.side === 'long' ? 'twe-badge-long' : 'twe-badge-short';
       var pnl = t.realizedPnl == null ? '' : ' · 實現 <b style="color:' + (t.realizedPnl > 0 ? cols.up : t.realizedPnl < 0 ? cols.down : '') + '">' + signed(t.realizedPnl, 2) + '</b>';
-      return '<div class="twe-card"><div class="twe-card-head"><span class="twe-card-title">' + esc(t.symbol) + ' <span class="twe-badge ' + sideCls + '">' + (t.side === 'long' ? '做多' : '做空') + '</span> ' + (t.action === 'open' ? '開倉' : '平倉') + '</span><span class="twe-muted">' + esc(new Date(t.at).toLocaleString('zh-TW', { hour12: false })) + '</span></div><div class="twe-card-sub">' + esc(t.qty) + ' @ ' + num(t.price, 4) + ' · ' + esc(reasonLabel[t.reason] || t.reason) + pnl + '</div></div>';
+      var rInfo = (t.action === 'close' && t.pnlR != null) ? ' · R ' + signed(t.pnlR, 2) + (t.worstPointR != null ? '（最差 ' + signed(t.worstPointR, 1) + 'R／最佳 ' + signed(t.bestPointR, 1) + 'R）' : '') : '';
+      return '<div class="twe-card"><div class="twe-card-head"><span class="twe-card-title">' + esc(t.symbol) + ' <span class="twe-badge ' + sideCls + '">' + (t.side === 'long' ? '做多' : '做空') + '</span> ' + (t.action === 'open' ? '開倉' : '平倉') + '</span><span class="twe-muted">' + esc(new Date(t.at).toLocaleString('zh-TW', { hour12: false })) + '</span></div><div class="twe-card-sub">' + esc(t.qty) + ' @ ' + num(t.price, 4) + ' · ' + esc(reasonLabel[t.reason] || t.reason) + pnl + rInfo + '</div></div>';
     }).join('') : '<div class="twe-muted">尚無成交紀錄。</div>');
     if (state.paperEdit && !(s.positions || []).some(function (p) { return p.id === state.paperEdit.id; })) { state.paperEdit = null; renderPaperEdit(); }
+  }
+  function fillSelect(id, rules) {
+    var sel = document.getElementById(id); if (!sel) return;
+    var prev = sel.value;
+    sel.innerHTML = rules.map(function (r) { return '<option value="' + esc(r.id) + '">' + esc(r.name) + '</option>'; }).join('');
+    if (prev && rules.some(function (r) { return r.id === prev; })) sel.value = prev;
+  }
+  function loadQuantRules() {
+    api('/api/quant/rules').then(function (data) {
+      var rules = (data && data.rules) || [];
+      fillSelect('twe-q-rule', rules);
+      fillSelect('twe-q-champ', rules);
+      fillSelect('twe-q-chall', rules);
+      var ch = document.getElementById('twe-q-champ'), cl = document.getElementById('twe-q-chall');
+      if (ch && !ch.getAttribute('data-init')) { ch.value = 'trend50'; ch.setAttribute('data-init', '1'); }
+      if (cl && !cl.getAttribute('data-init')) { cl.value = 'trend20'; cl.setAttribute('data-init', '1'); }
+    }).catch(function (e) { msg('twe-q-msg', '載入策略清單失敗：' + e.message, 'err'); });
+  }
+  function refreshQuantTrials() {
+    api('/api/quant/trials').then(function (data) {
+      var el = document.getElementById('twe-q-trials'); if (!el) return;
+      var rows = (data && data.rows) || [];
+      var last = rows[0];
+      el.textContent = '試驗紀錄：共 ' + ((data && data.count) || 0) + ' 次' + (last ? ' · 最近 #' + last.trial + ' ' + last.idea + ' → ' + last.verdict + '（' + last.timestamp_utc + '）' : '（尚無紀錄）') + '。每執行一次回測就會新增一筆並提高下次門檻。';
+    }).catch(function (e) {
+      var el = document.getElementById('twe-q-trials'); if (el) el.textContent = '試驗紀錄載入失敗：' + e.message;
+    });
+  }
+  function runQuantBacktest() {
+    var ctx = state.context; if (!ctx) { msg('twe-q-msg', '請先選擇圖表標的（需要市場、代碼與週期）。', 'err'); return; }
+    var btn = document.getElementById('twe-q-run'); if (btn && btn.disabled) return; if (btn) btn.disabled = true;
+    msg('twe-q-msg', '回測中…', '');
+    var body = { market: ctx.market, symbol: ctx.symbol, interval: ctx.interval,
+      rule: (document.getElementById('twe-q-rule') || {}).value || 'trend50',
+      feeBps: Number((document.getElementById('twe-q-fee') || {}).value), minTrades: Number((document.getElementById('twe-q-min') || {}).value), examPct: Number((document.getElementById('twe-q-exam') || {}).value) };
+    api('/api/quant/backtest', { method: 'POST', body: body }).then(function (res) {
+      var r = res && res.result; if (!r) throw new Error('伺服器回應格式無效');
+      var cols = marketColors(), ok = r.verdict === 'PASS';
+      var color = ok ? cols.up : cols.down;
+      var ex = r.exam || {}, pr = r.practice || {};
+      var html = '<div class="twe-card"><div class="twe-card-head"><span class="twe-card-title">' + esc(r.ruleName || r.rule) + '</span><span class="twe-badge ' + (ok ? 'twe-badge-long' : 'twe-badge-short') + '">' + (ok ? 'PASS 通過' : 'REJECT 淘汰') + '</span></div>' +
+        '<div class="twe-card-sub">' + esc(r.symbol) + ' · ' + esc(r.interval) + ' · ' + num(r.bars, 0) + ' 根（考試段 ' + num(r.examBars, 0) + ' 根）· 手續費 ' + num(r.feeBps, 0) + ' bps／邊</div>' +
+        '<div class="twe-card-sub">考試段 t = <b style="color:' + color + '">' + signed(ex.t, 2) + '</b> · luck bar = ' + num(ex.bar, 2) + '（第 ' + num(r.trials, 0) + ' 次試驗）· 交易 ' + num(ex.trades, 0) + ' 筆（最少 ' + num(r.minTrades, 0) + '）</div>' +
+        '<div class="twe-card-sub">練習段參考 t = ' + signed(pr.t, 2) + ' · 交易 ' + num(pr.trades, 0) + ' 筆 · 門檻 = max(3, luck bar) = ' + num(Math.max(3, Number(ex.bar) || 0), 2) + '</div>' +
+        '<div class="twe-card-sub">' + esc(r.note || '') + '</div></div>';
+      setHtml(document.getElementById('twe-q-result'), html);
+      msg('twe-q-msg', ok ? '回測通過門檻（已記入試驗紀錄 #' + r.trialNo + '）。' : '回測未通過（已記入試驗紀錄 #' + r.trialNo + '）；這是誠實的淘汰，不是錯誤。', ok ? 'ok' : '');
+      refreshQuantTrials();
+    }).catch(function (e) { msg('twe-q-msg', '回測失敗：' + e.message, 'err'); }).then(function () { var b = document.getElementById('twe-q-run'); if (b) b.disabled = false; });
+  }
+  function showAutopsyReport() {
+    var btn = document.getElementById('twe-q-autopsy'); if (btn && btn.disabled) return; if (btn) btn.disabled = true;
+    var date = ((document.getElementById('twe-q-date') || {}).value || new Date().toISOString().slice(0, 10));
+    msg('twe-q2-msg', '正在產生復盤…', '');
+    api('/api/quant/autopsy?date=' + encodeURIComponent(date)).then(function (data) {
+      var rep = document.getElementById('twe-q-report'); if (!rep) return;
+      rep.style.display = ''; rep.textContent = data.markdown || '（無內容）';
+      msg('twe-q2-msg', '已產生 ' + (data.date || date) + ' 復盤：' + num(data.count, 0) + ' 筆平倉，已實現合計 ' + signed(data.sumRealizedPnl, 2) + (data.avgPnlR != null ? '，平均 ' + signed(data.avgPnlR, 2) + 'R' : '') + '。', 'ok');
+    }).catch(function (e) { msg('twe-q2-msg', '產生復盤失敗：' + e.message, 'err'); }).then(function () { var b = document.getElementById('twe-q-autopsy'); if (b) b.disabled = false; });
+  }
+  function runPromoteCheck() {
+    var ctx = state.context; if (!ctx) { msg('twe-q2-msg', '請先選擇圖表標的（需要市場、代碼與週期）。', 'err'); return; }
+    var btn = document.getElementById('twe-q-promote'); if (btn && btn.disabled) return; if (btn) btn.disabled = true;
+    msg('twe-q2-msg', '晉升檢查中…', '');
+    var body = { market: ctx.market, symbol: ctx.symbol, interval: ctx.interval,
+      champion: (document.getElementById('twe-q-champ') || {}).value || 'trend50', challenger: (document.getElementById('twe-q-chall') || {}).value || 'trend20',
+      feeBps: Number((document.getElementById('twe-q-fee') || {}).value), minTrades: Number((document.getElementById('twe-q-min') || {}).value), examPct: Number((document.getElementById('twe-q-exam') || {}).value) };
+    api('/api/quant/promote', { method: 'POST', body: body }).then(function (res) {
+      var r = res && res.result; if (!r) throw new Error('伺服器回應格式無效');
+      var lines = ['冠軍：' + r.champion + '　挑戰者：' + r.challenger + '　考試段 ' + r.examBars + ' 根', ''];
+      (r.checks || []).forEach(function (c) { lines.push((c.pass ? 'PASS' : 'FAIL') + ' 第 ' + c.id + ' 關 ' + c.label); });
+      lines.push('', 't（挑戰者）=' + r.t_challenger + '　luck bar=' + r.luck_bar + '（第 ' + r.trials + ' 次試驗）', '差額 t=' + r.t_gain_vs_champion + '　回撤 挑戰者 ' + num(Number(r.dd_challenger) * 100, 1) + '% vs 冠軍 ' + num(Number(r.dd_champion) * 100, 1) + '%', '', '結果：' + (r.promoted ? 'PROMOTED 通過晉升（三關全過）' : 'REJECTED 未通過'));
+      var rep = document.getElementById('twe-q-report'); if (rep) { rep.style.display = ''; rep.textContent = lines.join(String.fromCharCode(10)); }
+      msg('twe-q2-msg', r.promoted ? '挑戰者通過三關，可考慮晉升為新冠軍（仍需你人工確認）。' : '挑戰者未通過晉升檢查。', r.promoted ? 'ok' : '');
+    }).catch(function (e) { msg('twe-q2-msg', '晉升檢查失敗：' + e.message, 'err'); }).then(function () { var b = document.getElementById('twe-q-promote'); if (b) b.disabled = false; });
   }
   function submitPaperOrder() {
     if (!state.context) { msg('twe-p-msg', '請先選擇行情標的。', 'err'); return; }

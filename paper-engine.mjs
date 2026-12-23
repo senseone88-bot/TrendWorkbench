@@ -5,7 +5,9 @@ import { randomUUID } from 'node:crypto';
 
 const INTERVALS = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'];
 function httpError(status, message) { const e = new Error(message); e.status = status; return e; }
-const freshState = (initialCash = 100000) => ({ initialCash, cash: initialCash, realizedPnl: 0, positions: [], orders: [], trades: [], equityHistory: [], updatedAt: null });
+const freshState = (initialCash = 100000) => ({ initialCash, cash: initialCash, realizedPnl: 0, positions: [], orders: [], trades: [], equityHistory: [], peakEquity: null, day: null, dayStartEquity: null, updatedAt: null });
+// 風控閘門常數（移植自 opus-5.6 risk/gate.py）：每筆風險 0.5%、單日虧損熔斷 -2%、回撤煞車 5%/10%/15%、胖手指 3 倍、最少 3 筆歷史才啟用
+const RISK = { riskPerTrade: 0.005, dailyLossCap: 0.02, flatAt: 0.15, fatFingerMult: 3, fatFingerMinTrades: 3 };
 async function ensureDir(dir) { await mkdir(dir, { recursive: true }); }
 async function writeJson(file, value) {
   const tmp = file + '.tmp-' + process.pid + '-' + randomUUID();
@@ -36,6 +38,9 @@ function normalizeState(raw) {
   if (Array.isArray(raw.trades)) s.trades = raw.trades.filter(t => isObj(t));
   if (Array.isArray(raw.equityHistory)) s.equityHistory = raw.equityHistory.filter(h => isObj(h) && Number.isFinite(Number(h.t)) && Number.isFinite(Number(h.equity)));
   if (typeof raw.updatedAt === 'string') s.updatedAt = raw.updatedAt;
+  if (Number.isFinite(Number(raw.peakEquity)) && Number(raw.peakEquity) > 0) s.peakEquity = Number(raw.peakEquity);
+  if (typeof raw.day === 'string') s.day = raw.day;
+  if (Number.isFinite(Number(raw.dayStartEquity))) s.dayStartEquity = Number(raw.dayStartEquity);
   return s;
 }
 
@@ -45,6 +50,28 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
   let loaded = null, saveChain = Promise.resolve(), timer = null, lastHistoryAt = 0, engineError = null;
   let queue = Promise.resolve();
   const marks = new Map();
+  const dayKey = () => new Date(now()).toISOString().slice(0, 10);
+  function brakeScale(dd) { return dd < 0.05 ? 1 : dd < 0.10 ? 0.5 : dd < 0.15 ? 0.25 : 0; }
+  function riskStatus(equity) {
+    const eq = Number.isFinite(equity) && equity > 0 ? equity : state.initialCash;
+    const day = dayKey();
+    if (state.peakEquity == null || !Number.isFinite(Number(state.peakEquity))) state.peakEquity = eq;
+    if (eq > state.peakEquity) state.peakEquity = eq;
+    if (state.day !== day || !Number.isFinite(Number(state.dayStartEquity))) { state.day = day; state.dayStartEquity = eq; }
+    const dd = state.peakEquity > 0 ? Math.max(0, 1 - eq / state.peakEquity) : 0;
+    const scale = brakeScale(dd);
+    const dayPnl = state.dayStartEquity > 0 ? (eq - state.dayStartEquity) / state.dayStartEquity : 0;
+    const reasons = [];
+    if (dd >= RISK.flatAt) reasons.push('回撤已達 ' + round(dd * 100, 1) + '%');
+    if (dayPnl <= -RISK.dailyLossCap) reasons.push('當日虧損 ' + round(dayPnl * 100, 2) + '%');
+    return { enabled: true, riskPerTradePct: round(RISK.riskPerTrade * 100, 2), dailyLossCapPct: round(RISK.dailyLossCap * 100, 2), flatDrawdownPct: round(RISK.flatAt * 100, 1), peakEquity: round(state.peakEquity, 2), drawdownPct: round(dd * 100, 2), brakeScale: scale, dayPnlPct: round(dayPnl * 100, 2), tripped: reasons.length > 0, tripReason: reasons.length ? reasons.join('；') : null };
+  }
+  function updateExcursion(pos, mark) {
+    if (!(Number(pos.riskPerUnit) > 0) || !(mark > 0)) return;
+    const r = (mark - pos.entryPrice) * (pos.side === 'long' ? 1 : -1) / Number(pos.riskPerUnit);
+    if (pos.worstPointR == null || r < pos.worstPointR) pos.worstPointR = round(r, 3);
+    if (pos.bestPointR == null || r > pos.bestPointR) pos.bestPointR = round(r, 3);
+  }
   const validateMarket = parseMarket || (m => { if (!/^[a-z]+$/.test(m) || m === 'cn') throw httpError(400, '市場代碼無效或已移除。'); return m; });
 
   function serialize(fn) {
@@ -112,6 +139,7 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
       try {
         const mark = await markPrice(pos);
         pos.lastMark = mark; pos.lastError = null;
+        updateExcursion(pos, mark);
         const pnl = positionPnl(pos, mark);
         out.push({ ...pos, mark, stale: false, unrealized: round(pnl.unrealized, 2), unrealizedPct: round(pnl.pct, 2) });
       } catch (e) {
@@ -167,12 +195,24 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
   async function fillOpenInternal({ market, symbol, name, interval, side, qty, price, stopLoss, takeProfit, reason }) {
     const stops = validateStops(side, price, stopLoss, takeProfit);
     const notional = qty * price;
-    await checkExposure(notional);
+    const equity = await checkExposure(notional);
+    const risk = riskStatus(equity);
+    if (risk.tripped) throw httpError(400, '風控拒絕：' + risk.tripReason + '，已觸發熔斷暫停新開倉（請待隔日或重設模擬帳戶）。');
+    const recentOpens = state.trades.filter(t => t.action === 'open').slice(-20);
+    if (recentOpens.length >= RISK.fatFingerMinTrades) {
+      const avg = recentOpens.reduce((a, t) => a + Math.abs(Number(t.qty) * Number(t.price)), 0) / recentOpens.length;
+      if (avg > 0 && notional > avg * RISK.fatFingerMult) throw httpError(400, '風控拒絕：胖手指檢查——此單名目 ' + round(notional, 2) + ' 超過近期平均開倉 ' + round(avg, 2) + ' 的 ' + RISK.fatFingerMult + ' 倍。');
+    }
+    const riskPerUnit = stops.stopLoss > 0 ? Math.abs(price - stops.stopLoss) : null;
+    if (riskPerUnit > 0) {
+      const allowed = equity * RISK.riskPerTrade * risk.brakeScale;
+      if (qty * riskPerUnit > allowed + 1e-6) throw httpError(400, '風控拒絕：每筆風險 ' + round(qty * riskPerUnit, 2) + ' 超過上限 ' + round(allowed, 2) + '（權益 ' + round(equity, 2) + ' × ' + round(RISK.riskPerTrade * 100, 2) + '% × 回撤煞車 ' + risk.brakeScale + '）。');
+    }
     if (side === 'long' && state.cash + 1e-9 < notional) throw httpError(400, '現金不足以買進此數量。');
     if (side === 'long') state.cash -= notional; else state.cash += notional;
-    const pos = { id: randomUUID(), market, symbol, name: name || symbol, interval, side, qty, entryPrice: price, lastMark: price, stopLoss: stops.stopLoss, takeProfit: stops.takeProfit, openedAt: new Date(now()).toISOString(), lastError: null };
+    const pos = { id: randomUUID(), market, symbol, name: name || symbol, interval, side, qty, entryPrice: price, lastMark: price, stopLoss: stops.stopLoss, takeProfit: stops.takeProfit, openedAt: new Date(now()).toISOString(), lastError: null, riskPerUnit: riskPerUnit, worstPointR: riskPerUnit > 0 ? 0 : null, bestPointR: riskPerUnit > 0 ? 0 : null, stopWidened: false };
     state.positions.push(pos);
-    state.trades.push({ id: randomUUID(), at: pos.openedAt, market, symbol, name: pos.name, interval, side, action: 'open', qty, price, reason: reason || 'manual', realizedPnl: null });
+    state.trades.push({ id: randomUUID(), at: pos.openedAt, market, symbol, name: pos.name, interval, side, action: 'open', qty, price, reason: reason || 'manual', realizedPnl: null, expectedFill: price, actualFill: price, slippagePct: 0, costs: 0, worstPointR: null, bestPointR: null, pnlR: null, volAtEntry: null, fundingPctRank: null, ruleFollowed: null, stopLoss: stops.stopLoss, takeProfit: stops.takeProfit });
     if (state.trades.length > 300) state.trades.splice(0, state.trades.length - 300);
     await recordEquityInternal(true);
     return pos;
@@ -186,7 +226,10 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
     if (current.side === 'long') state.cash += current.qty * price; else state.cash -= current.qty * price;
     state.realizedPnl = round((state.realizedPnl || 0) + realized, 2);
     state.positions.splice(idx, 1);
-    state.trades.push({ id: randomUUID(), at: new Date(now()).toISOString(), market: current.market, symbol: current.symbol, name: current.name, interval: current.interval, side: current.side, action: 'close', qty: current.qty, price, reason: reason || 'manual', realizedPnl: round(realized, 2) });
+    const closedAt = new Date(now()).toISOString();
+    const rpu = Number(current.riskPerUnit) > 0 ? Number(current.riskPerUnit) : null;
+    const pnlR = rpu ? round((price - current.entryPrice) * dir / rpu, 3) : null;
+    state.trades.push({ id: randomUUID(), at: closedAt, closedAt, market: current.market, symbol: current.symbol, name: current.name, interval: current.interval, side: current.side, action: 'close', qty: current.qty, price, reason: reason || 'manual', realizedPnl: round(realized, 2), entryPrice: current.entryPrice, exitPrice: price, stopLoss: current.stopLoss != null ? current.stopLoss : null, takeProfit: current.takeProfit != null ? current.takeProfit : null, expectedFill: price, actualFill: price, slippagePct: 0, costs: 0, worstPointR: current.worstPointR != null ? current.worstPointR : null, bestPointR: current.bestPointR != null ? current.bestPointR : null, pnlR: pnlR, volAtEntry: current.volAtEntry != null ? current.volAtEntry : null, fundingPctRank: current.fundingPctRank != null ? current.fundingPctRank : null, ruleFollowed: rpu ? !current.stopWidened : null });
     if (state.trades.length > 300) state.trades.splice(0, state.trades.length - 300);
     return realized;
   }
@@ -212,6 +255,7 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
       try {
         const mark = await markPrice(pos);
         pos.lastMark = mark;
+        updateExcursion(pos, mark);
         if (pos.lastError) { pos.lastError = null; changed = true; }
         let reason = null;
         if (pos.side === 'long') { if (pos.stopLoss != null && mark <= pos.stopLoss) reason = 'stop-loss'; else if (pos.takeProfit != null && mark >= pos.takeProfit) reason = 'take-profit'; }
@@ -229,11 +273,12 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
     const marked = await markAll();
     const m = equityFrom(marked);
     const noStopCount = marked.filter(p => p.stopLoss == null && p.takeProfit == null).length;
+    const risk = riskStatus(m.equity);
     return {
       initialCash: state.initialCash, cash: round(state.cash, 2), equity: round(m.equity, 2), realizedPnl: round(state.realizedPnl || 0, 2),
       unrealizedPnl: round(m.unrealized, 2), returnPct: state.initialCash > 0 ? round((m.equity - state.initialCash) / state.initialCash * 100, 2) : 0,
       staleMarks: m.staleCount, positions: marked, orders: state.orders, trades: state.trades.slice(-100).reverse(), equityHistory: state.equityHistory.slice(-240),
-      updatedAt: state.updatedAt, noStopCount, lastEngineError: engineError
+      updatedAt: state.updatedAt, noStopCount, lastEngineError: engineError, risk
     };
   }
   async function doOpen(input) {
@@ -316,6 +361,7 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
       const nextSl = Object.prototype.hasOwnProperty.call(input, 'stopLoss') ? input.stopLoss : pos.stopLoss;
       const nextTp = Object.prototype.hasOwnProperty.call(input, 'takeProfit') ? input.takeProfit : pos.takeProfit;
       const stops = validateStops(pos.side, mark, nextSl, nextTp);
+      if (pos.stopLoss != null && stops.stopLoss != null && (pos.side === 'long' ? stops.stopLoss < pos.stopLoss : stops.stopLoss > pos.stopLoss)) pos.stopWidened = true;
       pos.stopLoss = stops.stopLoss; pos.takeProfit = stops.takeProfit; pos.lastMark = mark;
       await persist();
       return { ok: true, mark };

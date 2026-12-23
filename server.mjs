@@ -9,6 +9,7 @@ import { createNetworkRouteMonitor } from './network-bootstrap.mjs';
 import { createHistoryCache } from './history-cache.mjs';
 import { createAlertEngine } from './alert-engine.mjs';
 import { createPaperEngine } from './paper-engine.mjs';
+import { createQuantService } from './quant.mjs';
 import { getNews } from './news.mjs';
 import { createAgentService } from './agent.mjs';
 
@@ -43,6 +44,7 @@ const archive=createHistoryCache({getCandles,getOlderHistory,latestHistoryGap});
 const featureDataDir=process.env.TREND_WORKBENCH_DATA?resolve(process.env.TREND_WORKBENCH_DATA):resolve(appRoot,'data');
 const alerts=createAlertEngine({dataDir:featureDataDir,getCandles,normalizeSymbol,parseMarket});
 const paper=createPaperEngine({dataDir:featureDataDir,getCandles,getWorkbenchLiveQuote,normalizeSymbol,parseMarket});
+const quant=createQuantService({dataDir:featureDataDir,getCandles,normalizeSymbol,parseMarket});
 const agent=createAgentService({dataDir:featureDataDir});
 alerts.start();
 paper.start();
@@ -114,7 +116,7 @@ const server=http.createServer(async(req,res)=>{
   // using the desktop service and its locally configured data feeds.
   if(![`127.0.0.1:${port}`,`localhost:${port}`].includes(req.headers.host||''))return json(res,403,{error:'Local host only'});
   if(req.headers.origin&&![origin,`http://localhost:${port}`].includes(req.headers.origin))return json(res,403,{error:'Local origin only'});
-  const featurePath=/^\/api\/(?:alerts|notify|paper|agent)(?:\/|$)/.test((req.url||'').split('?')[0]);
+  const featurePath=/^\/api\/(?:alerts|notify|paper|agent|quant)(?:\/|$)/.test((req.url||'').split('?')[0]);
   if(req.method!=='GET'&&req.method!=='HEAD'&&!featurePath)return json(res,405,{error:'Read-only endpoint'});
   if(featurePath&&['POST','PATCH','PUT','DELETE'].includes(req.method)){
     if(!req.headers.origin||![origin,'http://localhost:'+port].includes(req.headers.origin))return json(res,403,{error:'Local origin required'});
@@ -122,7 +124,7 @@ const server=http.createServer(async(req,res)=>{
   }
   try{
     const url=new URL(req.url||'/',origin);
-    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.9.0',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
+    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.10.0',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
     if(url.pathname==='/session'){
       if(req.method!=='GET')return json(res,405,{error:'GET required'});
       const fetchSite=req.headers['sec-fetch-site'];
@@ -183,7 +185,7 @@ const server=http.createServer(async(req,res)=>{
         throw error;
       }
     }
-    if(/^\/api\/(?:alerts|notify|paper|agent)(?:\/|$)/.test(url.pathname)){
+    if(/^\/api\/(?:alerts|notify|paper|agent|quant)(?:\/|$)/.test(url.pathname)){
       try {
         if(url.pathname==='/api/agent/config'){
           if(req.method==='GET')return json(res,200,agent.view());
@@ -242,6 +244,26 @@ const server=http.createServer(async(req,res)=>{
           if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
           const result=await paper.reset(await readJsonBody(req));
           return json(res,200,{ok:true,result,snapshot:await paper.snapshot()});
+        }
+        if(url.pathname==='/api/quant/rules'){
+          if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+          return json(res,200,quant.rules());
+        }
+        if(url.pathname==='/api/quant/trials'){
+          if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+          return json(res,200,await quant.trials());
+        }
+        if(url.pathname==='/api/quant/backtest'){
+          if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+          return json(res,200,{ok:true,result:await quant.backtest(await readJsonBody(req))});
+        }
+        if(url.pathname==='/api/quant/promote'){
+          if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+          return json(res,200,{ok:true,result:await quant.promote(await readJsonBody(req))});
+        }
+        if(url.pathname==='/api/quant/autopsy'){
+          if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+          return json(res,200,await quant.autopsy({date:url.searchParams.get('date')||''}));
         }
         return json(res,404,{error:'Unknown endpoint'});
       } catch(error){

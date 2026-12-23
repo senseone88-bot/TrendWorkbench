@@ -155,3 +155,6 @@ html.tw-red-up .twe-badge-short { background: rgba(15, 177, 123, .2); color: #2b
 .twe-live-name { font-weight: 700; font-size: 12.5px; }
 .twe-live-note { font-size: 11px; border: 1px solid rgba(255, 180, 84, .45); color: #ffb454; border-radius: 999px; padding: 1px 6px; }
 .twe-live-arrow { margin-left: auto; opacity: .8; font-size: 12px; }
+/* 量化：回測結果與復盤報告 */
+.twe-report { margin: 8px 0 0; padding: 10px 12px; border: 1px solid rgba(140, 160, 190, .22); border-radius: 8px; background: rgba(10, 16, 26, .55); font: 12px/1.65 Consolas, Menlo, monospace; white-space: pre-wrap; word-break: break-word; color: #cfd8e6; max-height: 320px; overflow: auto; }
+#twe-q-result { margin-top: 6px; }
