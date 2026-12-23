@@ -147,7 +147,7 @@
     liveTimer: null, liveBusy: false, liveInfo: null, symbols: {},
     show: defaultShow(), indPanelOpen: false,
     news: { open: false, loading: false, seq: 0, keyword: '', items: [], sources: [], fetchedAt: '', cached: false, stale: false, timer: null },
-    agent: { open: false, busy: false, messages: [], config: null, configLoaded: false }
+    agent: { open: false, busy: false, settingsOpen: false, messages: [], config: null, configLoaded: false }
   };
 
   // ---------- 偏好設定 ----------
@@ -979,6 +979,45 @@
     return '本機技術分析模式 · 內容僅供參考，不構成投資建議';
   }
   function updateAgentFoot() { var el = $('lab-agent-foot'); if (el) el.textContent = agentModeText(); }
+  function setAgentView(showSettings) {
+    state.agent.settingsOpen = !!showSettings;
+    var chat = $('lab-agent-chat'), view = $('lab-agent-settings-view'), banner = $('lab-agent-banner'), btn = $('lab-agent-settings-btn');
+    if (chat) chat.hidden = state.agent.settingsOpen;
+    if (view) view.hidden = !state.agent.settingsOpen;
+    if (banner) banner.hidden = state.agent.settingsOpen;
+    if (btn) btn.setAttribute('aria-pressed', state.agent.settingsOpen ? 'true' : 'false');
+    if (state.agent.settingsOpen) {
+      if (!state.agent.configLoaded) loadAgentConfig();
+      var back = $('lab-agent-settings-back'); if (back) { try { back.focus(); } catch (e) {} }
+    } else if (state.agent.open) {
+      var input = $('lab-agent-input'); if (input) { try { input.focus(); } catch (e) {} }
+    }
+  }
+  function updateAgentBanner() {
+    var host = $('lab-agent-banner'); if (!host) return;
+    host.textContent = '';
+    var cfg = state.agent.config;
+    var has = !!(cfg && cfg.hasKey);
+    host.className = 'lab-agent-banner' + (has ? ' ai' : '');
+    var text = document.createElement('div'); text.className = 'lab-agent-banner-text';
+    var main = document.createElement('span');
+    if (has) {
+      var p = (cfg.providers || []).filter(function (x) { return x.id === cfg.provider; })[0];
+      main.textContent = 'AI 模型已啟用：' + (p ? p.label : cfg.provider) + ' · ' + cfg.model;
+      text.appendChild(main);
+      var sub = document.createElement('small'); sub.textContent = '金鑰 ' + cfg.keyMasked + '（只存本機）；對話會送到此站點。'; text.appendChild(sub);
+    } else {
+      main.textContent = '目前使用本機技術分析模式（未設定 AI 金鑰）';
+      text.appendChild(main);
+      var sub2 = document.createElement('small'); sub2.textContent = '想改用生成式 AI 對話？可從 Gemini／Groq／OpenRouter／本機 Ollama 免費站點申請金鑰。'; text.appendChild(sub2);
+    }
+    host.appendChild(text);
+    var b = document.createElement('button'); b.type = 'button'; b.className = 'lab-btn lab-small' + (has ? '' : ' lab-primary'); b.id = 'lab-agent-banner-btn'; b.textContent = has ? '變更設定' : '立即設定 AI 模型';
+    b.addEventListener('click', function () { setAgentView(true); });
+    host.appendChild(b);
+    var a = document.createElement('a'); a.href = '/lw-lab-agent-guide.html'; a.target = '_blank'; a.rel = 'noopener'; a.id = 'lab-agent-banner-guide'; a.textContent = '免費 API 站點與教學 ↗';
+    host.appendChild(a);
+  }
   function setAgentConfigMsg(text, isErr) {
     var el = $('lab-agent-config-msg'); if (!el) return;
     el.textContent = text || ''; el.className = 'lab-agent-config-msg' + (isErr ? ' err' : '');
@@ -997,6 +1036,7 @@
     if (key) { key.value = ''; key.placeholder = cfg.hasKey ? ('已儲存 ' + cfg.keyMasked + '（留空表示不變更）') : '尚未設定'; }
     updateProviderHint();
     updateAgentFoot();
+    updateAgentBanner();
   }
   function loadAgentConfig() {
     return getJson('/api/agent/config').then(function (cfg) {
@@ -1120,24 +1160,29 @@
     if (panel) panel.hidden = false;
     if (btn) btn.setAttribute('aria-expanded', 'true');
     syncDrawerGeometry(); updateAgentContext();
+    updateAgentBanner();
     if (!state.agent.messages.length) welcomeAgent();
     if (!state.agent.configLoaded) loadAgentConfig();
     updateAgentBusy();
-    var input = $('lab-agent-input'); if (input) { try { input.focus(); } catch (e) {} }
+    setAgentView(false);
   }
   function closeAgent() {
     state.agent.open = false;
     var panel = $('lab-agent-panel'), btn = $('lab-agent-toggle');
     if (panel) panel.hidden = true;
     if (btn) btn.setAttribute('aria-expanded', 'false');
+    setAgentView(false);
   }
   function newAgentChat() {
-    state.agent.busy = false; updateAgentBusy(); setAgentConfigMsg('', false); welcomeAgent();
+    state.agent.busy = false; updateAgentBusy(); setAgentConfigMsg('', false); setAgentView(false); welcomeAgent();
   }
   function bindAgentEvents() {
     var btn = $('lab-agent-toggle'); if (btn) btn.addEventListener('click', function () { if (state.agent.open) closeAgent(); else openAgent(); });
     var closeBtn = $('lab-agent-close'); if (closeBtn) closeBtn.addEventListener('click', closeAgent);
     var newBtn = $('lab-agent-new'); if (newBtn) newBtn.addEventListener('click', newAgentChat);
+    var settingsBtn = $('lab-agent-settings-btn'); if (settingsBtn) settingsBtn.addEventListener('click', function () { setAgentView(!state.agent.settingsOpen); });
+    var backBtn = $('lab-agent-settings-back'); if (backBtn) backBtn.addEventListener('click', function () { setAgentView(false); });
+    var backBtn2 = $('lab-agent-settings-back2'); if (backBtn2) backBtn2.addEventListener('click', function () { setAgentView(false); });
     var form = $('lab-agent-form'); if (form) form.addEventListener('submit', function (e) {
       e.preventDefault(); var input = $('lab-agent-input'); if (input) sendAgentQuestion(input.value);
     });
@@ -1426,6 +1471,7 @@
       if (e.key !== 'Escape') return;
       if (state.indPanelOpen) setIndicatorPanel(false);
       else if (state.news.open) closeNews();
+      else if (state.agent.open && state.agent.settingsOpen) setAgentView(false);
       else if (state.agent.open) closeAgent();
     });
     bindNewsEvents();

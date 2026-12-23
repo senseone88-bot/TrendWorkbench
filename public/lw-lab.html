@@ -192,6 +192,29 @@
   .lab-agent-config-msg { font-size: 11.5px; color: var(--ok); }
   .lab-agent-config-msg.err { color: var(--err); }
   .lab-note { font-size: 11px; color: var(--dim); line-height: 1.45; }
+  .lab-agent-settings-btn { color: var(--primary-bright); border-color: rgba(82, 229, 255, .55); background: rgba(82, 229, 255, .14); font-weight: 700; }
+  .lab-agent-settings-btn:hover { background: rgba(82, 229, 255, .26); border-color: var(--primary); color: #e6fcff; }
+  .lab-agent-settings-btn[aria-pressed="true"] { background: var(--active-bg); border-color: var(--primary-bright); box-shadow: inset 0 0 0 1px var(--active-ring); }
+  .lab-agent-banner { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 12px 0; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(82, 229, 255, .5); background: linear-gradient(180deg, rgba(82, 229, 255, .18), rgba(82, 229, 255, .06)); font-size: 12px; color: #dcf7ff; }
+  .lab-agent-banner[hidden] { display: none; }
+  .lab-agent-banner.ai { border-color: rgba(69, 201, 138, .5); background: linear-gradient(180deg, rgba(69, 201, 138, .15), rgba(69, 201, 138, .05)); color: #dcf9ea; }
+  .lab-agent-banner-text { flex: 1 1 150px; font-weight: 600; line-height: 1.45; }
+  .lab-agent-banner-text small { display: block; font-weight: 500; color: #a9c9d9; font-size: 11px; }
+  .lab-agent-banner a { color: var(--primary); font-weight: 700; text-decoration: none; font-size: 11.5px; white-space: nowrap; }
+  .lab-agent-banner a:hover { text-decoration: underline; color: var(--primary-bright); }
+  .lab-agent-chat { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .lab-agent-chat[hidden] { display: none; }
+  .lab-agent-settings-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .lab-agent-settings-view[hidden] { display: none; }
+  .lab-agent-settings-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: #0f1b2f; border-bottom: 1px solid var(--border); }
+  .lab-agent-settings-title { font-size: 14px; font-weight: 700; color: var(--primary); }
+  .lab-btn.lab-agent-back { height: 30px; padding: 0 12px; font-size: 12.5px; font-weight: 700; color: #041018; background: var(--primary); border-color: transparent; }
+  .lab-btn.lab-agent-back:hover { background: var(--primary-bright); color: #041018; border-color: transparent; }
+  .lab-agent-settings-body { flex: 1 1 auto; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 9px; }
+  .lab-agent-settings-body .lab-field { font-size: 12px; color: #b9cbe0; }
+  .lab-agent-settings-body .lab-field select, .lab-agent-settings-body .lab-field input { height: 32px; padding: 0 9px; font-size: 13px; width: 100%; }
+  .lab-agent-settings-body .lab-agent-guide a { align-self: stretch; justify-content: center; padding: 9px 12px; font-size: 13px; border-radius: 8px; }
+  .lab-btn.lab-agent-back-bottom { align-self: flex-start; height: 28px; font-size: 12px; margin-top: 2px; }
 </style>
 </head>
 <body>
@@ -259,33 +282,42 @@
   <div class="lab-drawer-head">
     <div class="lab-drawer-title">圖表智能體 <span class="lab-drawer-sub" id="lab-agent-context"></span></div>
     <div class="lab-drawer-actions">
+      <button type="button" class="lab-btn lab-small lab-agent-settings-btn" id="lab-agent-settings-btn" aria-pressed="false" title="AI 模型設定">AI 設定</button>
       <button type="button" class="lab-btn lab-small" id="lab-agent-new" title="新的對話">新對話</button>
       <button type="button" class="lab-drawer-close" id="lab-agent-close" aria-label="關閉智能體">×</button>
     </div>
   </div>
-  <div class="lab-agent-messages" id="lab-agent-messages" aria-live="polite"></div>
-  <div class="lab-agent-chips" id="lab-agent-chips" role="group" aria-label="快速提問"></div>
-  <form class="lab-agent-form" id="lab-agent-form" autocomplete="off">
-    <input type="text" id="lab-agent-input" placeholder="問智能體：目前趨勢？支撐壓力在哪？" maxlength="200" aria-label="詢問智能體">
-    <button type="submit" class="lab-btn lab-primary lab-small" id="lab-agent-send">送出</button>
-  </form>
-  <details class="lab-agent-settings" id="lab-agent-settings">
-    <summary>AI 模型設定（選填；未設定時使用本機分析，可選免費站點）</summary>
-    <div class="lab-agent-config">
+  <div class="lab-agent-banner" id="lab-agent-banner"></div>
+  <div class="lab-agent-chat" id="lab-agent-chat">
+    <div class="lab-agent-messages" id="lab-agent-messages" aria-live="polite"></div>
+    <div class="lab-agent-chips" id="lab-agent-chips" role="group" aria-label="快速提問"></div>
+    <form class="lab-agent-form" id="lab-agent-form" autocomplete="off">
+      <input type="text" id="lab-agent-input" placeholder="問智能體：目前趨勢？支撐壓力在哪？" maxlength="200" aria-label="詢問智能體">
+      <button type="submit" class="lab-btn lab-primary lab-small" id="lab-agent-send">送出</button>
+    </form>
+  </div>
+  <div class="lab-agent-settings-view" id="lab-agent-settings-view" hidden>
+    <div class="lab-agent-settings-head">
+      <button type="button" class="lab-btn lab-small lab-agent-back" id="lab-agent-settings-back">← 返回智能體</button>
+      <span class="lab-agent-settings-title">AI 模型設定</span>
+    </div>
+    <div class="lab-agent-settings-body">
       <div class="lab-agent-guide"><a href="/lw-lab-agent-guide.html" target="_blank" rel="noopener" id="lab-agent-guide-link">設定引導教學與免費 API 站點 ↗</a></div>
+      <div class="lab-note">未設定金鑰時使用本機規則分析；想要生成式 AI 對話，可從免費站點（Gemini／Groq／OpenRouter／本機 Ollama）申請金鑰填入。金鑰只存在本機 data/agent.json，畫面只顯示遮罩。</div>
       <label class="lab-field"><span>供應商</span><select id="lab-agent-provider" aria-label="AI 模型供應商"></select></label>
       <div class="lab-note" id="lab-agent-provider-hint"></div>
       <label class="lab-field"><span>API 端點</span><input type="text" id="lab-agent-base" placeholder="https://api.openai.com/v1" spellcheck="false"></label>
       <label class="lab-field"><span>模型</span><input type="text" id="lab-agent-model" placeholder="gpt-4.1-mini" spellcheck="false"></label>
       <label class="lab-field"><span>API 金鑰（只存本機）</span><input type="password" id="lab-agent-key" placeholder="尚未設定" autocomplete="off"></label>
       <div class="lab-agent-config-actions">
-        <button type="button" class="lab-btn lab-small" id="lab-agent-save">儲存設定</button>
+        <button type="button" class="lab-btn lab-primary lab-small" id="lab-agent-save">儲存設定</button>
         <button type="button" class="lab-btn lab-small" id="lab-agent-clear-key">清除金鑰</button>
         <span class="lab-agent-config-msg" id="lab-agent-config-msg"></span>
       </div>
-      <div class="lab-note">金鑰只會存在本機 data/agent.json，不會回傳到畫面；AI 對話會送到您設定的模型端點。未設定時，智能體改用本機規則分析目前圖表。</div>
+      <div class="lab-note">AI 對話會送到您設定的模型端點，提問與圖表摘要會一併傳送；不使用時保持本機模式即可。公用電腦請用完按「清除金鑰」。</div>
+      <button type="button" class="lab-btn lab-small lab-agent-back lab-agent-back-bottom" id="lab-agent-settings-back2">← 返回智能體</button>
     </div>
-  </details>
+  </div>
   <div class="lab-agent-foot" id="lab-agent-foot">本機技術分析模式 · 內容僅供參考，不構成投資建議</div>
 </aside>
 <script src="/vendor/lightweight-charts.standalone.production.js"></script>
