@@ -278,7 +278,8 @@
   .lab-ctx-subtitle { padding: 4px 8px 2px; margin: 2px 0; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; color: var(--primary); border-left: 2px solid var(--primary); }
   .lab-ctx-sep { height: 1px; margin: 5px 4px; background: var(--border); }
   .lab-ctx-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; white-space: nowrap; }
-  .lab-ctx-item:hover, .lab-ctx-item.open { background: rgba(82, 229, 255, .1); border-color: rgba(82, 229, 255, .35); color: var(--primary-bright); }
+  .lab-ctx-item:not(:disabled):hover, .lab-ctx-item.open { background: rgba(82, 229, 255, .1); border-color: rgba(82, 229, 255, .35); color: var(--primary-bright); }
+  .lab-ctx-item:disabled { opacity: .45; cursor: not-allowed; }
   .lab-ctx-ico { flex: none; width: 15px; text-align: center; color: var(--primary); }
   .lab-ctx-label { flex: 1 1 auto; }
   .lab-ctx-arrow { flex: none; opacity: .7; font-size: 12px; }

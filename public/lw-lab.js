@@ -2018,6 +2018,8 @@
       if (row.type === 'subtitle') { var st = document.createElement('div'); st.className = 'lab-ctx-subtitle'; st.textContent = row.text; host.appendChild(st); return; }
       if (row.type === 'sep') { var sep = document.createElement('div'); sep.className = 'lab-ctx-sep'; sep.setAttribute('role', 'separator'); host.appendChild(sep); return; }
       var b = document.createElement('button'); b.type = 'button'; b.className = 'lab-ctx-item'; b.setAttribute('role', 'menuitem');
+      if (row.id) b.id = row.id;
+      if (row.disabled) { b.disabled = true; b.setAttribute('aria-disabled', 'true'); }
       if (row.icon) { var ico = document.createElement('span'); ico.className = 'lab-ctx-ico'; ico.setAttribute('aria-hidden', 'true'); ico.textContent = row.icon; b.appendChild(ico); }
       var lb = document.createElement('span'); lb.className = 'lab-ctx-label'; lb.textContent = row.label; b.appendChild(lb);
       if (row.sub) {
@@ -2074,6 +2076,20 @@
     ctxOpenAgentDrawer();
     var inp = $('lab-agent-input'); if (inp) { try { inp.focus(); } catch (e) {} }
   }
+  function hasActiveIndicators() {
+    return OVERLAYS.some(function (d) { return !!state.show[d.id]; }) || SUBS.some(function (d) { return !!state.show[d.id]; });
+  }
+  function hasDrawingsToClear() { return (draw.marks && draw.marks.length > 0) || (draw.draft && draw.draft.length > 0); }
+  function clearChartIndicators() {
+    OVERLAYS.forEach(function (d) { state.show[d.id] = false; });
+    SUBS.forEach(function (d) { state.show[d.id] = false; });
+    savePrefs();
+    rebuildSubPanes();
+    applyOverlayVisibility();
+    applyMarkers();
+    updateIndicatorUI();
+    syncIndicatorChecks();
+  }
   function ctxMenuRows() {
     var quicks = (window.LWLabAgent && window.LWLabAgent.QUICK_QUESTIONS) || [];
     var quickRows = quicks.map(function (item) {
@@ -2099,7 +2115,11 @@
       { type: 'item', icon: '✦', label: '自訂提問', sub: customRows },
       { type: 'sep' },
       { type: 'item', icon: '✎', label: '新增畫線', sub: drawRows },
-      { type: 'item', icon: '＋', label: '新增指標...', action: function () { setIndicatorPanel(true); } }
+      { type: 'item', icon: '＋', label: '新增指標...', action: function () { setIndicatorPanel(true); } },
+      { type: 'sep' },
+      { type: 'item', id: 'lab-ctx-clear-ind', icon: '⌫', label: '清除指標', disabled: !hasActiveIndicators(), action: function () { clearChartIndicators(); } },
+      { type: 'item', id: 'lab-ctx-clear-draw', icon: '⌫', label: '清除繪圖', disabled: !hasDrawingsToClear(), action: function () { drawClearAll(); } },
+      { type: 'item', id: 'lab-ctx-clear-all', icon: '⌫', label: '全部清除', disabled: !hasActiveIndicators() && !hasDrawingsToClear(), action: function () { clearChartIndicators(); drawClearAll(); } }
     ];
   }
 
