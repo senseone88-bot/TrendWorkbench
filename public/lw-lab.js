@@ -145,7 +145,7 @@
     candles: [], futureTimes: [], indicators: null, meta: null, source: '', asOf: '', delayNotice: '', adjustment: '',
     warnings: [], availableIntervals: ALL_INTERVALS.slice(),
     loading: false, token: 0, errors: [], lastLoadedAt: null,
-    liveTimer: null, liveBusy: false, liveInfo: null, symbols: {},
+    liveTimer: null, liveBusy: false, liveInfo: null, symbols: {}, symbolDirectory: [], symbolPopular: [],
     show: defaultShow(), indPanelOpen: false,
     news: { open: false, loading: false, seq: 0, keyword: '', items: [], sources: [], fetchedAt: '', cached: false, stale: false, staleReason: '', timer: null },
     agent: { open: false, busy: false, settingsOpen: false, bannerExpanded: false, messages: [], config: null, configLoaded: false, configError: '', reqSeq: 0 }
@@ -1578,24 +1578,73 @@
     }).then(function () { state.liveBusy = false; });
   }
 
-  // ---------- 市場常用清單（datalist） ----------
+  // ---------- 市場清單（datalist）：熱門清單 ＋ 交易所完整清單 ＋ 輸入即搜尋 ----------
+  var DATALIST_MAX = 20000, DATALIST_SEARCH_MAX = 400;
+  function mergeRows(a, b) {
+    var seen = {}, out = [];
+    (a || []).concat(b || []).forEach(function (r) {
+      if (!r || !r.symbol) return;
+      var key = String(r.symbol).toUpperCase();
+      if (seen[key]) return;
+      seen[key] = 1; out.push(r);
+    });
+    return out;
+  }
   function fillDatalist(results) {
-    var dl = $('lab-symbols'); if (!dl) return;
+    var dl = $('lab-symbols'); if (!dl) return 0;
     dl.textContent = '';
-    (results || []).slice(0, 80).forEach(function (r) {
+    var frag = document.createDocumentFragment();
+    (results || []).slice(0, DATALIST_MAX).forEach(function (r) {
       if (!r || !r.symbol) return;
       var o = document.createElement('option');
       o.value = r.symbol;
       if (r.name) o.label = r.name;
-      dl.appendChild(o);
+      frag.appendChild(o);
     });
+    dl.appendChild(frag);
+    return dl.options.length;
   }
   function loadPopular(market) {
     return getJson('/api/search?market=' + encodeURIComponent(market) + '&q=').then(function (data) {
       var results = Array.isArray(data.results) ? data.results : [];
+      state.symbolPopular = results;
       fillDatalist(results);
       return results;
-    }).catch(function () { fillDatalist([]); return []; });
+    }).catch(function () { state.symbolPopular = []; fillDatalist([]); return []; });
+  }
+  // 完整清單：台股（上市＋上櫃）、美股、加密貨幣，來源為交易所公開資料
+  function loadFullList(market) {
+    if (['tw', 'us', 'crypto'].indexOf(market) < 0) return Promise.resolve([]);
+    var url = '/api/symbols?market=' + encodeURIComponent(market);
+    return getJson(url, 25000).catch(function () { return getJson(url, 25000); }).then(function (data) {
+      var rows = Array.isArray(data && data.symbols) ? data.symbols : [];
+      if (!rows.length) return [];
+      state.symbolDirectory = mergeRows(rows, state.symbolPopular);
+      var count = fillDatalist(state.symbolDirectory);
+      var label = (data && data.label) || '';
+      var hint = $('lab-symbol-count');
+      if (hint) hint.textContent = count ? ('已載入 ' + count.toLocaleString('en-US') + ' 檔' + label + '標的（' + ((data && data.source) || '交易所公開資料') + '）') : '';
+      if (count) setMsg('已載入完整標的清單，可直接輸入代碼或名稱搜尋。', '');
+      return state.symbolDirectory;
+    }).catch(function () { return []; });
+  }
+  function loadMarketList(market) {
+    return Promise.all([loadPopular(market), loadFullList(market)]).then(function (both) {
+      return both[1] && both[1].length ? both[1] : both[0];
+    });
+  }
+  // 輸入時以完整清單過濾：代碼開頭優先，其後為代碼／名稱關鍵字
+  function filterDirectory(query) {
+    var q = String(query || '').trim().toUpperCase();
+    var rows = state.symbolDirectory.length ? state.symbolDirectory : state.symbolPopular;
+    if (!q) return rows;
+    var codeHit = [], other = [];
+    for (var i = 0; i < rows.length && codeHit.length + other.length < DATALIST_SEARCH_MAX; i++) {
+      var sym = String(rows[i].symbol).toUpperCase(), name = String(rows[i].name || '').toUpperCase();
+      if (sym.indexOf(q) === 0) codeHit.push(rows[i]);
+      else if (sym.indexOf(q) >= 0 || (name && name.indexOf(q) >= 0)) other.push(rows[i]);
+    }
+    return codeHit.concat(other).slice(0, DATALIST_SEARCH_MAX);
   }
 
   // ---------- 畫線工具（15 種工具對齊主介面：線條／通道／矩形與測量） ----------
@@ -2296,20 +2345,23 @@
     });
     if (si) si.addEventListener('input', function () {
       var v = (si.value || '').trim();
-      if (!v) return;
+      if (!v) { if (state.symbolDirectory.length) fillDatalist(state.symbolDirectory); return; }
+      var rows = filterDirectory(v);
+      if (rows.length) fillDatalist(rows);
       var opts = si.list ? si.list.options : [];
       var hit = Array.prototype.find.call(opts, function (o) { return String(o.value).toUpperCase() === v.toUpperCase(); });
       if (hit) { si.value = v.toUpperCase(); si.dispatchEvent(new Event('change', { bubbles: true })); }
     });
     if (ms) ms.addEventListener('change', function () {
       state.market = ms.value;
+      state.symbolDirectory = [];
+      var hintBox = $('lab-symbol-count'); if (hintBox) hintBox.textContent = '';
       savePrefs();
       var saved = state.symbols[state.market];
       var sym = saved || DEFAULT_SYMBOLS[state.market] || '';
       if (si) si.value = sym;
       state.symbol = sym;
-      if (sym) { setMsg('已切換市場，自動載入 ' + sym + '…', ''); loadCandles(); }
-      loadPopular(state.market).then(function (results) {
+      loadMarketList(state.market).then(function (results) {
         var has = function (s) { return results.some(function (r) { return r.symbol === s; }); };
         if (state.market !== ms.value) return;
         if (!state.symbol || (!has(state.symbol) && !state.candles.length)) {
@@ -2318,6 +2370,7 @@
           else setMsg('請輸入標的代碼。', 'err');
         }
       });
+      if (sym) { setMsg('已切換市場，自動載入 ' + sym + '…', ''); loadCandles(); }
     });
     if (is) is.addEventListener('change', function () {
       state.interval = is.value;
@@ -2389,10 +2442,10 @@
     renderMeta();
     if (state.symbol) {
       var si = $('lab-symbol'); if (si) si.value = state.symbol;
-      loadPopular(state.market);
+      loadMarketList(state.market);
       loadCandles();
     } else {
-      loadPopular(state.market).then(function (results) {
+      loadMarketList(state.market).then(function (results) {
         var sym = (DEFAULT_SYMBOLS[state.market] && results.some(function (r) { return r.symbol === DEFAULT_SYMBOLS[state.market]; }) ? DEFAULT_SYMBOLS[state.market] : (results[0] && results[0].symbol) || DEFAULT_SYMBOLS[state.market] || '');
         var si = $('lab-symbol'); if (si && sym) si.value = sym;
         state.symbol = sym || '';

@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { createHash } from 'node:crypto';
+import zlib from 'node:zlib';
 import { fork } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, resolve, relative, extname } from 'node:path';
@@ -10,6 +11,7 @@ import { createHistoryCache } from './history-cache.mjs';
 import { createAlertEngine } from './alert-engine.mjs';
 import { createPaperEngine } from './paper-engine.mjs';
 import { createQuantService } from './quant.mjs';
+import { createSymbolDirectory } from './symbols.mjs';
 import { getNews } from './news.mjs';
 import { createAgentService } from './agent.mjs';
 
@@ -39,12 +41,15 @@ if(!Number.isInteger(requestedPort)||(requestedPort!==0&&requestedPort<1024)||re
 let port,origin;
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.ico':'image/x-icon','.png':'image/png','.json':'application/json; charset=utf-8','.mp3':'audio/mpeg','.wav':'audio/wav','.txt':'text/plain; charset=utf-8'};
 const json=(res,status,value)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
+// 大型清單回應改用 gzip，避免長時間佔用瀏覽器連線
+const jsonGz=(res,req,status,value)=>{const body=Buffer.from(JSON.stringify(value),'utf8');const enc=String((req&&req.headers&&req.headers['accept-encoding'])||'');if(/gzip/i.test(enc)){const packed=zlib.gzipSync(body);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Content-Encoding':'gzip','Content-Length':packed.length});res.end(packed);return;}res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Content-Length':body.length});res.end(body);};
 const windows=new Set();
 const archive=createHistoryCache({getCandles,getOlderHistory,latestHistoryGap});
 const featureDataDir=process.env.TREND_WORKBENCH_DATA?resolve(process.env.TREND_WORKBENCH_DATA):resolve(appRoot,'data');
 const alerts=createAlertEngine({dataDir:featureDataDir,getCandles,normalizeSymbol,parseMarket});
 const paper=createPaperEngine({dataDir:featureDataDir,getCandles,getWorkbenchLiveQuote,normalizeSymbol,parseMarket});
 const quant=createQuantService({dataDir:featureDataDir,getCandles,normalizeSymbol,parseMarket});
+const symbols=createSymbolDirectory({dataDir:featureDataDir});
 const agent=createAgentService({dataDir:featureDataDir});
 alerts.start();
 paper.start();
@@ -116,7 +121,7 @@ const server=http.createServer(async(req,res)=>{
   // using the desktop service and its locally configured data feeds.
   if(![`127.0.0.1:${port}`,`localhost:${port}`].includes(req.headers.host||''))return json(res,403,{error:'Local host only'});
   if(req.headers.origin&&![origin,`http://localhost:${port}`].includes(req.headers.origin))return json(res,403,{error:'Local origin only'});
-  const featurePath=/^\/api\/(?:alerts|notify|paper|agent|quant)(?:\/|$)/.test((req.url||'').split('?')[0]);
+  const featurePath=/^\/api\/(?:alerts|notify|paper|agent|quant|symbols)(?:\/|$)/.test((req.url||'').split('?')[0]);
   if(req.method!=='GET'&&req.method!=='HEAD'&&!featurePath)return json(res,405,{error:'Read-only endpoint'});
   if(featurePath&&['POST','PATCH','PUT','DELETE'].includes(req.method)){
     if(!req.headers.origin||![origin,'http://localhost:'+port].includes(req.headers.origin))return json(res,403,{error:'Local origin required'});
@@ -124,7 +129,7 @@ const server=http.createServer(async(req,res)=>{
   }
   try{
     const url=new URL(req.url||'/',origin);
-    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.10.0',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
+    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.11.0',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
     if(url.pathname==='/session'){
       if(req.method!=='GET')return json(res,405,{error:'GET required'});
       const fetchSite=req.headers['sec-fetch-site'];
@@ -185,7 +190,7 @@ const server=http.createServer(async(req,res)=>{
         throw error;
       }
     }
-    if(/^\/api\/(?:alerts|notify|paper|agent|quant)(?:\/|$)/.test(url.pathname)){
+    if(/^\/api\/(?:alerts|notify|paper|agent|quant|symbols)(?:\/|$)/.test(url.pathname)){
       try {
         if(url.pathname==='/api/agent/config'){
           if(req.method==='GET')return json(res,200,agent.view());
@@ -264,6 +269,10 @@ const server=http.createServer(async(req,res)=>{
         if(url.pathname==='/api/quant/autopsy'){
           if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
           return json(res,200,await quant.autopsy({date:url.searchParams.get('date')||''}));
+        }
+        if(url.pathname==='/api/symbols'){
+          if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+          return jsonGz(res,req,200,await symbols.list(url.searchParams.get('market')||''));
         }
         return json(res,404,{error:'Unknown endpoint'});
       } catch(error){
