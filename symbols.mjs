@@ -44,6 +44,13 @@ async function fetchText(url) {
   }
 }
 async function fetchJson(url) { return JSON.parse(await fetchText(url)); }
+// Nasdaq screener 主機在 node:https 直連時會卡住（全域 fetch 正常且只需數百毫秒），
+// 因此這類端點優先走全域 fetch，失敗時才回退到直連通道。
+async function fetchJsonViaFetch(url) {
+  const res = await fetch(url, { headers: UA, signal: AbortSignal.timeout(30000) });
+  if (!res.ok) throw new Error('來源回應 ' + res.status);
+  return res.json();
+}
 
 // 台股權證：上櫃權證代碼為 7xxxxx，名稱多以「購01／賣02／牛／熊」結尾
 const TW_WARRANT_CODE = /^7\d{5}$/;
@@ -130,14 +137,21 @@ function isUsSymbolOk(symbol, name) {
   return true;
 }
 async function fetchUsScreener() {
-  const lists = await Promise.all(US_SCREENER_LISTS.map(async (l) => {
-    const rows = screenerRows(await fetchJson(l.url));
+  // 單一清單失敗不影響其他清單（上游延遲波動大），最後以總筆數判斷是否可用
+  const settled = await Promise.allSettled(US_SCREENER_LISTS.map(async (l) => {
+    let payload;
+    try { payload = await fetchJsonViaFetch(l.url); }
+    catch (e) { payload = await fetchJson(l.url); }
+    const rows = screenerRows(payload);
     return rows.map((r) => {
       const raw = cleanName(r[l.nameKey]);
       return { symbol: normalizeUsSymbol(r.symbol), name: l.nameFix ? l.nameFix(raw) : raw, exchange: l.exchange };
     }).filter((r) => isUsSymbolOk(r.symbol, r.name));
   }));
-  return { rows: lists.flat(), source: 'Nasdaq screener（NASDAQ＋NYSE＋AMEX＋ETF）' };
+  const rows = settled.filter((s) => s.status === 'fulfilled').flatMap((s) => s.value);
+  const failed = settled.filter((s) => s.status === 'rejected').length;
+  if (failed) console.error('[symbols] Nasdaq screener 有 ' + failed + ' 個清單取得失敗（其餘清單仍採用）。');
+  return { rows, source: 'Nasdaq screener（NASDAQ＋NYSE＋AMEX＋ETF）' };
 }
 
 function parseNasdaqFile(text, isOther) {
@@ -181,7 +195,9 @@ async function fetchUs() {
     problems.push('NasdaqTrader：' + (e && e.message ? e.message : '來源未回應'));
   }
   // 兩個來源都失敗時明確回報錯誤，不回傳空清單（否則使用者會以為沒有標的可選）
-  throw new Error('美股完整清單來源暫時無法取得（' + problems.join('；') + '）。');
+  const detail = problems.join('；');
+  console.error('[symbols] 美股完整清單來源不可用：' + detail);
+  throw new Error('美股完整清單來源暫時無法取得（' + detail + '）。');
 }
 
 // Binance 公開行情端點：data-api.binance.vision 不做地區封鎖（與取價同一來源），
