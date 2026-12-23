@@ -25,6 +25,9 @@ const wxsPath = join(ROOT, 'installer', 'TrendWorkbench.wxs');
 const buildScriptPath = join(ROOT, 'installer', 'build_installer.ps1');
 const wxs = read(wxsPath);
 const buildScript = read(buildScriptPath);
+const launcherPath = join(ROOT, 'launcher.ps1');
+const launcher = read(launcherPath);
+const legacyList = (launcher.match(/\$legacyPaths\s*=\s*@\(([^)]*)\)/) || [, ''])[1];
 
 // PE 檔是否為 .NET 組件（COM Descriptor 資料目錄非空即為 .NET）
 function isDotNetAssembly(path) {
@@ -79,6 +82,11 @@ check('舊的 .NET 安裝器原始碼已移除',
   !existsSync(join(ROOT, 'installer', 'pack_payload.py')));
 check('舊的腳本式安裝器 setup.ps1 已移除', !existsSync(join(ROOT, 'setup.ps1')));
 check('啟動腳本存在（捷徑目標）', existsSync(join(ROOT, '啟動.cmd')), '啟動.cmd');
+check('啟動腳本清除舊版留下的巢狀重複目錄（public／meme-radar／Licenses／runtime）',
+  /Remove-LegacyNestedDirectories/.test(launcher) && /public\\public/.test(legacyList) &&
+  /meme-radar\\meme-radar/.test(legacyList) && /Licenses\\Licenses/.test(legacyList) &&
+  /runtime\\runtime/.test(legacyList), legacyList.trim());
+check('巢狀清除清單不含使用者資料（data／logs 一律不動）', !/data|logs/i.test(legacyList), legacyList.trim());
 
 // 專案根目錄不得殘留未簽章的自撰執行檔（舊 .NET 啟動器／解除安裝器）
 const legacyExes = ['啟動.exe', '卸載.exe', 'launcher.exe'];

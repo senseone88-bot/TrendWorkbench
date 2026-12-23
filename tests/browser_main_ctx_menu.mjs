@@ -70,6 +70,28 @@ try {
   check('menu has agent/drawing/indicator items', items.some(x => x.includes('問 AI 智能體')) && items.some(x => x.includes('AI 快速分析')) && items.some(x => x.includes('自訂提問')) && items.some(x => x.includes('新增畫線')) && items.some(x => x.includes('新增指標')) && items.some(x => x.includes('一鍵清除全部畫線')), JSON.stringify(items).slice(0, 300));
   check('menu groups labelled', titles.includes('AI 智能體') && titles.includes('圖表畫線'), JSON.stringify(titles));
 
+  // 以獨立圖表開啟：開啟 /lw-lab.html 並帶上目前主介面的標的
+  check('menu has standalone chart item', items.some(x => x.includes('以獨立圖表開啟')), JSON.stringify(items).slice(0, 300));
+  await ev('(()=>{window.__twOpen=[];window.open=function(u,t,f){window.__twOpen.push({u:String(u),t:String(t),f:String(f||"")});return {opener:null,close:function(){}};};return true;})()');
+  await ev('(()=>{document.body.dispatchEvent(new MouseEvent("mousedown",{bubbles:true}));return true;})()');
+  await delay(250);
+  await rightClickAt(box.x, box.y);
+  await delay(450);
+  await ev('(()=>{const m=document.getElementById("tw-enhance-ctx-menu");const btn=[...m.querySelectorAll(".twe-ctx-item")].find(b=>b.textContent.includes("以獨立圖表開啟"));if(btn)btn.click();return true;})()');
+  await delay(400);
+  const opened = await ev('(()=>window.__twOpen||[])()');
+  const LAB_MARKETS = ['tw','us','hk','commodity','usf','cnf','hkf','perp','fx','index','crypto'];
+  let labUrl = null;
+  try { if (opened[0]) labUrl = new URL(opened[0].u, base); } catch (e) {}
+  check('standalone chart opens with current symbol', !!labUrl && labUrl.pathname === '/lw-lab.html' && LAB_MARKETS.includes(labUrl.searchParams.get('market')) && !!labUrl.searchParams.get('symbol') && !!labUrl.searchParams.get('interval'), JSON.stringify(opened).slice(0, 300));
+  const popToast = await ev('(()=>{const b=document.getElementById("tw-enhance-toasts");return b?[...b.querySelectorAll(".twe-toast")].map(x=>x.textContent):[];})()');
+  check('standalone chart not reported as popup blocked', !(popToast||[]).some(t => t.includes('瀏覽器擋下新視窗')), JSON.stringify(popToast).slice(0, 200));
+  const openCount = opened.length;
+  await ev('(()=>{document.dispatchEvent(new KeyboardEvent("keydown",{key:"o",altKey:true,bubbles:true,cancelable:true}));return true;})()');
+  await delay(400);
+  const opened2 = await ev('(()=>window.__twOpen||[])()');
+  check('Alt+O shortcut opens standalone chart', opened2.length === openCount + 1 && !!opened2[opened2.length-1] && String(opened2[opened2.length-1].u||'').startsWith('/lw-lab.html?'), JSON.stringify(opened2).slice(0, 300));
+
   // 子選單：新增畫線 → 主程式的 15 種畫線工具
   const sub = await ev('(()=>{const m=document.getElementById("tw-enhance-ctx-menu");const btn=[...m.querySelectorAll(".twe-ctx-item")].find(b=>b.textContent.includes("新增畫線"));if(!btn)return null;btn.dispatchEvent(new MouseEvent("mouseenter"));return true;})()');
   await delay(500);
@@ -112,6 +134,17 @@ try {
   check('agent answers question with local analysis', answered && answered.n >= 3 && answered.q.includes('目前趨勢') && answered.a.includes('趨勢判斷'), JSON.stringify(answered).slice(0, 300));
 
   check('no runtime exceptions on main page', errs.length === 0, errs.slice(0, 3).join(' ;; ').slice(0, 300));
+
+  // 實際開啟獨立圖表頁，確認網址參數被正確帶入並載入同一個標的
+  if (labUrl) {
+    await send('Page.navigate', { url: labUrl.href });
+    const labReady = await waitFor('(()=>{const el=document.getElementById("lab-instrument");return !!(el&&el.textContent.trim()&&el.textContent.trim()!=="尚未載入");})()', v => v === true, 90, 500);
+    const labState = await ev('(()=>{const i=document.getElementById("lab-instrument");const m=document.getElementById("lab-market");const iv=document.getElementById("lab-interval");return {instrument:i?i.textContent.trim():"",market:m?m.value:"",interval:iv?iv.value:"",query:location.search};})()');
+    const wantSymbol = labUrl.searchParams.get('symbol') || '';
+    check('standalone chart page loads the same symbol', labReady === true && labState.instrument.toUpperCase().includes(wantSymbol.toUpperCase()) && labState.market === labUrl.searchParams.get('market') && labState.interval === labUrl.searchParams.get('interval'), JSON.stringify(labState).slice(0, 300));
+  } else {
+    check('standalone chart page loads the same symbol', false, 'no url captured');
+  }
 } catch (e) { console.log('TEST ERROR', e && e.stack || e); out.push(['FAIL', 'exception', String(e)]); }
 finally {
   try { ws?.close(); } catch {}

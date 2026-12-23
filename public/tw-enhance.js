@@ -1084,11 +1084,29 @@
     });
     return { quickRows: quickRows, customRows: customRows };
   }
+  // 獨立圖表可支援的市場（與 lw-lab.js 的 MARKET 清單一致）
+  var LAB_MARKETS = ['tw', 'us', 'hk', 'commodity', 'usf', 'cnf', 'hkf', 'perp', 'fx', 'index', 'crypto'];
+  function openStandaloneChart() {
+    var ctx = state.context;
+    if (!ctx || !ctx.symbol) { toast('尚未載入標的，無法開啟獨立圖表', 'err'); return; }
+    var market = ctx.market || '';
+    if (LAB_MARKETS.indexOf(market) < 0) { toast('獨立圖表不支援此市場（' + market + '）', 'err'); return; }
+    var url = '/lw-lab.html?market=' + encodeURIComponent(market) + '&symbol=' + encodeURIComponent(ctx.symbol) + '&interval=' + encodeURIComponent(ctx.interval || '1d');
+    var opened = null;
+    try {
+      opened = window.open(url, '_blank');
+      // 不使用 noopener 特性字串：帶 noopener 時 window.open 一律回傳 null，會被誤判成彈出視窗被擋
+      if (opened) { try { opened.opener = null; } catch (e) {} }
+    } catch (e) { opened = null; }
+    if (!opened) toast('瀏覽器擋下新視窗，請允許本頁開啟彈出視窗', 'err');
+  }
   function ctxRows() {
     var total = drawingCount();
     var symbol = state.context && state.context.symbol ? state.context.symbol : '';
     var rows = [];
     var agent = ctxAgentRows();
+    rows.push({ type: 'item', icon: '↗', label: '以獨立圖表開啟（Alt+O）', action: function () { openStandaloneChart(); } });
+    rows.push({ type: 'sep' });
     rows.push({ type: 'title', text: 'AI 智能體' });
     rows.push({ type: 'item', icon: '✦', label: '問 AI 智能體...', action: function () { agentOpen(); } });
     rows.push({ type: 'item', icon: '✦', label: 'AI 快速分析', sub: agent.quickRows });
@@ -1185,6 +1203,15 @@
     var resizeRaf = 0;
     window.addEventListener('resize', function () { if (state.panel !== 'indicators' || resizeRaf) return; resizeRaf = requestAnimationFrame(function () { resizeRaf = 0; if (state.panel === 'indicators') drawIndicators(); }); });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && state.panel) { var t = document.activeElement; if (t && /INPUT|SELECT|TEXTAREA/.test(t.tagName)) return; openPanel(null); } });
+    // 快捷鍵 Alt+O：以獨立圖表開啟目前主介面的標的
+    document.addEventListener('keydown', function (e) {
+      if (!e.altKey || e.ctrlKey || e.shiftKey || e.metaKey) return;
+      if (String(e.key || '').toLowerCase() !== 'o') return;
+      var t = document.activeElement;
+      if (t && (/INPUT|SELECT|TEXTAREA/.test(t.tagName) || t.isContentEditable)) return;
+      e.preventDefault();
+      openStandaloneChart();
+    });
     document.addEventListener('contextmenu', onContextMenu, true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();

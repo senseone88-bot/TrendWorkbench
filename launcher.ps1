@@ -122,7 +122,28 @@ function Write-LauncherLog([string]$message) {
     } catch { }
 }
 
+# 清除舊版 .NET 安裝器留下的巢狀重複目錄（public\public、meme-radar\meme-radar、
+# Licenses\Licenses、runtime\runtime）。使用者資料（data、logs）與正式程式檔案一律不動。
+function Remove-LegacyNestedDirectories {
+    $legacyPaths = @('public\public', 'meme-radar\meme-radar', 'Licenses\Licenses', 'runtime\runtime')
+    $removed = 0
+    foreach ($legacy in $legacyPaths) {
+        $target = Join-Path $appDirectory $legacy
+        if (!(Test-Path -LiteralPath $target)) { continue }
+        try {
+            Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop
+            $removed++
+            Write-LauncherLog ('Removed legacy nested directory ' + $legacy)
+        } catch {
+            Write-LauncherLog ('ERROR failed to remove legacy directory ' + $legacy + ': ' + $_.Exception.Message)
+        }
+    }
+    return $removed
+}
+
 try {
+    $removedLegacy = Remove-LegacyNestedDirectories
+    if ($removedLegacy -gt 0) { Write-LauncherLog ('Removed ' + $removedLegacy + ' legacy nested directories') }
     foreach ($requiredPath in @($nodePath, $serverPath, $entryPath, $manifestPath)) {
         if (!(Test-Path -LiteralPath $requiredPath -PathType Leaf)) { throw ('程式檔案缺失：' + $requiredPath + [Environment]::NewLine + '請保留完整的“趨勢交易分析工具”資料夾。') }
     }

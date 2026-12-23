@@ -1,3 +1,27 @@
+# 主介面右鍵選單「以獨立圖表開啟」＋舊版巢狀殘留清除擴大（3.11.7）
+
+## 主介面圖表右鍵選單新增「以獨立圖表開啟（Alt+O）」
+- 位置：`public/tw-enhance.js` 的 `ctxRows()`，排在選單最上方（與「AI 智能體」區塊之間以分隔線區隔）
+- 行為：開啟 `/lw-lab.html?market=<市場>&symbol=<代碼>&interval=<週期>`（沿用 `lw-lab.js` 的 `readQuery()` 參數格式），帶入主介面目前圖表的市場、標的與週期
+- 快捷鍵：`Alt+O`（與既有畫線快捷鍵 `Alt+T`／`Alt+H`／`Alt+J`／`Alt+V`／`Alt+C` 同風格；主程式本身未使用 `Alt+O`）
+- 保護：市場不在獨立圖表支援清單（`tw`／`us`／`hk`／`commodity`／`usf`／`cnf`／`hkf`／`perp`／`fx`／`index`／`crypto`）時直接以 toast 提示，不開新視窗
+- 修正：`window.open` 不再使用 `noopener` 特性字串（帶 `noopener` 時依規範一律回傳 `null`，會被誤判成「瀏覽器擋下新視窗」）；改為開啟後手動設 `opened.opener = null`，只有在真的被擋下時才提示
+- 測試：`tests/browser_main_ctx_menu.mjs` 新增 5 項斷言（選單項目存在／網址帶正確市場標的週期／未誤報彈出視窗被擋／`Alt+O` 快捷鍵／獨立圖表頁實際載入同一標的），共 17/17 通過
+
+## 舊版巢狀殘留清除範圍擴大
+- 背景：舊 .NET 安裝器會把 `public`、`meme-radar`、`Licenses`、`runtime` 多包一層目錄，實際殘留為 `public\public\*`（14 檔）、`meme-radar\meme-radar\*`（30 檔）、`Licenses\Licenses\*`（6 檔）
+- 做法：`launcher.ps1` 新增 `Remove-LegacyNestedDirectories`，啟動時清除 `public\public`、`meme-radar\meme-radar`、`Licenses\Licenses`、`runtime\runtime` 四個巢狀重複目錄，並把結果寫入 `logs\launcher.log`
+- 界線：**使用者資料（`data`、`logs`）一律不動**；`Licenses\` 本身由 MSI 提供、不是舊版殘留，因此只清其巢狀副本
+- 為何不用 MSI 清除：WiX v6 的 `RemoveFile/@Name` 不接受路徑分隔符（含反斜線即非法字元），且 `Files` 收割產生的目錄 ID 無法引用，多層路徑只能改以腳本清除（維持套件內容無自撰 PE 的防毒安全前提）
+- 測試：`tests/test_installer_av.mjs` 新增 2 項斷言（涵蓋四個目錄、清單不含 `data`／`logs`）
+
+## CI：GitHub Actions 升級（消除 Node.js 20 棄用註解）
+- 合併 Dependabot 的 4 張 Actions 更新 PR：`actions/checkout@v4 → v7`、`actions/setup-node@v4 → v7`、`actions/upload-artifact@v4 → v7`、`actions/download-artifact@v4 → v8`；第 5 張 `setup-python` 因工作流程未使用而維持關閉
+- 驗證：四個新 major 的 `action.yml` 皆為 `using: node24`，可消除 GitHub Actions 的 Node.js 20 棄用註解
+- 合併後工作流程：`checkout@v7`×3、`setup-node@v7`×2、`upload-artifact@v7`×2、`download-artifact@v8`×1
+
+---
+
 # 安裝檔架構：改用 Windows Installer（MSI）套件（3.11.6）
 
 ## 問題

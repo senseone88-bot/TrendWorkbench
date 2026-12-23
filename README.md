@@ -4,7 +4,7 @@
 >
 > 伺服器只綁定 `127.0.0.1`，資料與金鑰只留在本機磁碟，模擬單**不會**送出真實委託。
 
-**目前版本**：3.11.5　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
+**目前版本**：3.11.7　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
 
 [![CI](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml/badge.svg)](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml)
 
@@ -62,7 +62,7 @@
 
 趨勢線／射線／資訊線／延長線／趨勢角度／水平線／水平射線／垂直線／橫線／平行通道／回歸趨勢／平頂平底／不相交通道／矩形區間／區間測量。選中畫線後可拖曳端點、按 `Delete` 刪除、`Ctrl+Z` 復原；畫線以 `localStorage` 依「市場＋標的＋週期」保存。
 
-**主介面圖表右鍵選單**：在主圖表空白處按右鍵即開啟選單，顯示目前畫線筆數，並提供 **一鍵清除全部畫線** 與 **只清除〈目前標的〉的畫線** 兩個選項；清除後會跳出提示，可按「復原」還原剛才清掉的畫線。
+**主介面圖表右鍵選單**：在主圖表空白處按右鍵即開啟選單，顯示目前畫線筆數，並提供 **一鍵清除全部畫線** 與 **只清除〈目前標的〉的畫線** 兩個選項；清除後會跳出提示，可按「復原」還原剛才清掉的畫線。選單第一項是 **「以獨立圖表開啟（Alt+O）」**，會另開一個獨立圖表視窗並帶入主介面目前的市場、標的與週期（獨立圖表不支援的市場會直接提示，不開新視窗）。
 
 ### AI 智能體
 
@@ -135,7 +135,7 @@ server.mjs ──── 路由 / 安全閘門 / gzip / 靜態檔案 / Session �
 1. 取得安裝檔 `TrendWorkbench-<版本>-Setup-x64.msi`（由 `installer/build_installer.ps1` 產出）
 2. 雙擊安裝檔，Windows Installer 會直接開始安裝（畫面顯示安裝進度，**不需按任何按鈕**）。安裝位置為 `%LOCALAPPDATA%\Programs\趨勢交易分析工具`（每使用者安裝，**不需系統管理員權限**）。命令列靜默安裝：
    ```
-   msiexec /i TrendWorkbench-3.11.6-Setup-x64.msi /qn
+   msiexec /i TrendWorkbench-3.11.7-Setup-x64.msi /qn
    ```
 3. 從桌面或開始功能表的「趨勢交易分析工具」捷徑啟動（捷徑指向安裝資料夾內的 `啟動.cmd`）：自動啟動本機服務並以 Microsoft Edge 開啟獨立視窗
 4. 需要留意
@@ -209,11 +209,11 @@ gh workflow run ci.yml --repo senseone88-bot/TrendWorkbench
 
 ```powershell
 # 遞增版本並建立標籤（會 commit build-info.json 與 server.mjs）
-.\installer\bump_version.ps1 -Part patch -Commit -Tag -Message 'v3.11.5: 說明'
+.\installer\bump_version.ps1 -Part patch -Commit -Tag -Message 'v3.11.7: 說明'
 
 # 推送分支與標籤（標籤推送才會觸發自動發佈）
 git push origin main
-git push origin v3.11.5
+git push origin v3.11.7
 ```
 
 > Release 附件檔名為 `TrendWorkbench-<版本>-Setup-x64.msi`，同樣受 **35,000,000 bytes** 守門保護。
@@ -253,7 +253,7 @@ updates:
 
 ```powershell
 # major / minor / patch；-Commit 會 commit，-Tag 會建立 v<版本> 標籤
-.\installer\bump_version.ps1 -Part patch -Commit -Tag -Message 'v3.11.5: 說明'
+.\installer\bump_version.ps1 -Part patch -Commit -Tag -Message 'v3.11.7: 說明'
 ```
 
 同步更新 `build-info.json` 與 `server.mjs` 的 `/health` 版本號。
@@ -261,7 +261,7 @@ updates:
 ### 建置 Windows 安裝檔（MSI）
 
 ```powershell
-.\installer\build_installer.ps1 -OutputPath '.\installer\out\TrendWorkbench-3.11.6-Setup-x64.msi'
+.\installer\build_installer.ps1 -OutputPath '.\installer\out\TrendWorkbench-3.11.7-Setup-x64.msi'
 ```
 
 前置條件：
@@ -279,19 +279,19 @@ updates:
 ```powershell
 # 1. 提交變更並遞增版本
 git add -A
-.\installer\bump_version.ps1 -Part patch -Commit -Tag -Message 'v3.11.5: 說明'
+.\installer\bump_version.ps1 -Part patch -Commit -Tag -Message 'v3.11.7: 說明'
 
 # 2. 建置
-.\installer\build_installer.ps1 -OutputPath '.\installer\out\TrendWorkbench-3.11.6-Setup-x64.msi'
+.\installer\build_installer.ps1 -OutputPath '.\installer\out\TrendWorkbench-3.11.7-Setup-x64.msi'
 
 # 3. 部署到 Downloads（先寫暫存檔再置換，避免半檔）
-Copy-Item .\installer\out\TrendWorkbench-3.11.6-Setup-x64.msi "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.6-Setup-x64.msi" -Force
+Copy-Item .\installer\out\TrendWorkbench-3.11.7-Setup-x64.msi "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7-Setup-x64.msi" -Force
 
 # 4. 靜默安裝
-Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i', "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.6-Setup-x64.msi", '/qn' -Wait
+Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i', "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7-Setup-x64.msi", '/qn' -Wait
 
 # 5. 驗證
-Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.6-Setup-x64.msi"
+Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7-Setup-x64.msi"
 ```
 
 ---
@@ -420,6 +420,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.6
 
 | 版本 | 重點 |
 |---|---|
+| 3.11.7 | 主介面圖表右鍵選單新增「**以獨立圖表開啟（Alt+O）**」：另開獨立圖表視窗並帶入目前市場／標的／週期（不支援的市場直接提示）；**舊版殘留清除範圍擴大**：`launcher.ps1` 啟動時清除舊 .NET 安裝器留下的巢狀重複目錄（`public\public`、`meme-radar\meme-radar`、`Licenses\Licenses`、`runtime\runtime`），使用者資料（`data`、`logs`）一律不動；**CI 的 GitHub Actions 升級**（`checkout@v7`／`setup-node@v7`／`upload-artifact@v7`／`download-artifact@v8`，全部改以 Node 24 執行），消除 Node.js 20 棄用註解；Dependabot 的 4 張 Actions 更新 PR 已合併 |
 | 3.11.6 | 主介面圖表右鍵選單：新增「一鍵清除全部畫線」與「只清除〈標的〉的畫線」，清除後可一鍵復原。CI 韌性：Yahoo 取價序列化與限流重試、上游逾時放寬、獨立圖表切換市場不再重複載入、教學頁返回改為確定性導覽、切換市場時舊回應不再覆蓋新選擇、服務改以最後活動時間判斷閒置結束、美股完整清單改用 Nasdaq screener API（上游文字檔已改回 HTML 阻擋頁）、CI 失敗時最多重試 3 輪且後續輪次只重跑失敗檔；**主介面右鍵選單擴充為與獨立圖表相同**（問 AI 智能體／AI 快速分析／自訂提問／新增畫線／新增指標）；**安裝檔改用 Windows Installer（MSI）套件**：端點防毒軟體的機器學習啟發式掃描會把未簽章的自撰安裝執行檔判為 Heuristic Virus 並刪除，因此移除 XOR 混淆載荷、內嵌 .NET 安裝器、原生 Win32 啟動器與 `powershell.exe -ExecutionPolicy Bypass` 子行程，安裝改由微軟簽章的 `msiexec.exe` 執行（每使用者安裝、桌面與開始功能表捷徑、標準解除安裝流程） |
 | 3.11.5 | 新增 Dependabot 依賴更新；`v*` 標籤推送時由 CI 自動建置安裝檔並建立 Release（附 `TrendWorkbench-<版本>-Setup-x64.exe`）；加密清單改用 `data-api.binance.vision` 公開行情端點並加多端點後備（`api.binance.com` 會被地區封鎖） |
 | 3.11.3 | 移除獨立圖表標題列的 lightweight-charts 徽章 |
