@@ -2431,7 +2431,6 @@
     readQuery();
     buildMarketSelect();
     populateIntervals(ALL_INTERVALS, state.interval);
-    var ver = $('lab-version'); if (ver) ver.textContent = 'lightweight-charts ' + (LW.version ? LW.version() : '5.x');
     initChart();
     drawInit();
     buildIndicatorPanel();
