@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: 回歸測試（Windows / Node 24）
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      CHROME_PATH: 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+    steps:
+      - name: 取得原始碼
+        uses: actions/checkout@v4
+
+      - name: 設定 Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: 顯示環境
+        shell: pwsh
+        run: |
+          node --version
+          Write-Output ('CHROME ' + (Test-Path $env:CHROME_PATH))
+          Write-Output ('TW_ROOT ' + (Get-Location).Path)
+
+      - name: 執行回歸測試
+        shell: pwsh
+        run: |
+          node tests/run-regression.mjs 2>&1 | Tee-Object -FilePath regression.log
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output '::warning::首次執行失敗，重試一次（外部行情來源可能暫時性錯誤）'
+            node tests/run-regression.mjs 2>&1 | Tee-Object -FilePath regression.log -Append
+          }
+          exit $LASTEXITCODE
+
+      - name: 上傳測試紀錄
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-log
+          path: regression.log
+          retention-days: 14
+          if-no-files-found: ignore
+
+  installer:
+    name: 安裝檔建置與大小守門
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: 取得原始碼
+        uses: actions/checkout@v4
+
+      - name: 設定 Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: 設定 Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 準備隨附執行環境（與隨附版本一致，供大小守門使用）
+        shell: pwsh
+        run: |
+          $ver = 'v24.14.1'
+          $url = "https://nodejs.org/dist/$ver/node-$ver-win-x64.zip"
+          Invoke-WebRequest -Uri $url -OutFile node.zip
+          Expand-Archive -Path node.zip -DestinationPath node-tmp -Force
+          New-Item -ItemType Directory -Force -Path runtime | Out-Null
+          Copy-Item -Recurse -Force -Path (Join-Path 'node-tmp' ("node-$ver-win-x64")) -Destination runtime
+          Remove-Item -Recurse -Force node-tmp, node.zip
+          & (Join-Path (Get-Location) 'runtime\node.exe') --version
+
+      - name: 建置 Windows 安裝檔
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'TrendWorkbench-ci.exe'
+          .\installer\build_installer.ps1 -OutputPath $out
+          $f = Get-Item $out
+          Write-Output ('SIZE ' + $f.Length)
+          Write-Output ('SHA256 ' + (Get-FileHash -Algorithm SHA256 $out).Hash)
+          if ($f.Length -ge 35000000) {
+            throw ('安裝檔超過 35,000,000 bytes（' + $f.Length + '），可能被系統安全軟體清除。')
+          }
+          Write-Output 'SIZE_GUARD_OK'
+
+      - name: 上傳建置結果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-build
+          path: ${{ runner.temp }}/TrendWorkbench-ci.exe
+          retention-days: 14
+          if-no-files-found: ignore

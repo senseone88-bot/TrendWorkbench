@@ -4,7 +4,9 @@
 >
 > 伺服器只綁定 `127.0.0.1`，資料與金鑰只留在本機磁碟，模擬單**不會**送出真實委託。
 
-**目前版本**：3.11.3　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
+**目前版本**：3.11.4　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
+
+[![CI](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml/badge.svg)](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml)
 
 ---
 
@@ -182,6 +184,21 @@ node tests/browser_lw_lab.mjs
 ```
 
 所有測試都使用**系統暫存目錄**作為資料目錄（`TREND_WORKBENCH_DATA`），**不會污染** `data/`；瀏覽器測試需要本機有 Google Chrome。
+
+### 持續整合（GitHub Actions）
+
+`.github/workflows/ci.yml` 會在每次 push 與 PR 自動執行兩個工作：
+
+| 工作 | 內容 |
+|---|---|
+| 回歸測試 | Windows + Node 24 執行 `node tests/run-regression.mjs`（21 個測試檔）。首次失敗會自動重試一次（外部行情來源可能暫時性失敗），並上傳 `regression.log` 為 artifact |
+| 安裝檔建置 | 下載與隨附版本一致的 Node 執行環境後建置 Windows 安裝檔，並驗證 **小於 35,000,000 bytes** |
+
+手動觸發：
+
+```powershell
+gh workflow run ci.yml --repo senseone88-bot/TrendWorkbench
+```
 
 ### 環境變數
 
