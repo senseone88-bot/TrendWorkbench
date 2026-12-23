@@ -195,14 +195,24 @@
 
     sections.push({ title: '風險提醒', items: risks.slice() });
 
+    function fmtSampleTime(sec) {
+      var d = new Date(sec * 1000);
+      function p(x) { return String(x).padStart(2, '0'); }
+      return d.getFullYear() + '/' + p(d.getMonth() + 1) + '/' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+    }
+    var sampleFrom = candles[0].time, sampleTo = c.time;
+    var sampleLabel = '分析樣本：' + n + ' 根 K 線（' + fmtSampleTime(sampleFrom) + ' ~ ' + fmtSampleTime(sampleTo) + '）';
+    volaItems.unshift(sampleLabel);
+    if (n < 200) risks.unshift('目前樣本僅 ' + n + ' 根 K 線（少於 200 根），統計代表性較低，解讀請保守。');
     var nameLabel = (meta.name && meta.name !== meta.symbol ? meta.name + ' ' : '') + (meta.symbol || '');
     var label = (nameLabel || '目前標的') + (intervalKey ? '（' + intervalKey + '）' : '');
     var supText = supports.length ? supports.map(function (x) { return fmt(x.price, 2); }).join('、') : '—';
     var resText = resistances.length ? resistances.map(function (x) { return fmt(x.price, 2); }).join('、') : '—';
-    var summary = label + '收盤 ' + fmt(close, 2) + '，近一根 ' + signed(chgPct, 2, '%') + '。綜合 ' + signals.length + ' 項技術訊號為「' + bias + '」（分數 ' + (score > 0 ? '+' : '') + score + '／100，一致度 ' + agreement + '%，信心 ' + confidence + '）。支撐 ' + supText + '；壓力 ' + resText + '。';
+    var summary = '分析樣本 ' + n + ' 根 K 線（' + fmtSampleTime(sampleFrom) + ' ~ ' + fmtSampleTime(sampleTo) + '）。' + label + '收盤 ' + fmt(close, 2) + '，近一根 ' + signed(chgPct, 2, '%') + '。綜合 ' + signals.length + ' 項技術訊號為「' + bias + '」（分數 ' + (score > 0 ? '+' : '') + score + '／100，一致度 ' + agreement + '%，信心 ' + confidence + '）。支撐 ' + supText + '；壓力 ' + resText + '。';
 
     return {
       symbol: meta.symbol || '', name: meta.name || '', market: meta.market || '', interval: intervalKey || '',
+      sample: { bars: n, from: new Date(sampleFrom * 1000).toISOString(), to: new Date(sampleTo * 1000).toISOString(), label: sampleLabel },
       close: close, chgPct: chgPct, bias: bias, score: score, agreement: agreement, confidence: confidence,
       signals: signals, summary: summary, sections: sections,
       levels: { supports: supports, resistances: resistances }, risks: risks,
@@ -272,10 +282,23 @@
     return '我目前是規則式本機分析，先提供目前數據摘要：\n' + snapshot.summary + '\n\n你可以問我：目前趨勢、支撐壓力、指標訊號、風險提醒、量能，或點「快速分析」看完整報告。';
   }
 
+  function recentBarsText(candles, count) {
+    if (!Array.isArray(candles) || !candles.length) return '';
+    var start = Math.max(0, candles.length - (count || 40)), lines = [];
+    function p(x) { return String(x).padStart(2, '0'); }
+    for (var i = start; i < candles.length; i++) {
+      var b = candles[i], d = new Date(b.time * 1000);
+      lines.push((d.getFullYear() + '/' + p(d.getMonth() + 1) + '/' + p(d.getDate())) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) +
+        ' O ' + fmt(b.open, 2) + ' H ' + fmt(b.high, 2) + ' L ' + fmt(b.low, 2) + ' C ' + fmt(b.close, 2) + ' V ' + fmt(b.volume == null ? 0 : b.volume, 0));
+    }
+    return lines.join('\n');
+  }
+
   global.LWLabAgent = {
     QUICK_QUESTIONS: QUICK_QUESTIONS,
     buildSnapshot: buildSnapshot,
     buildReport: buildReport,
-    answerQuestion: answerQuestion
+    answerQuestion: answerQuestion,
+    recentBarsText: recentBarsText
   };
 })(window);

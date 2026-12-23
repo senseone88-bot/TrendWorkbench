@@ -140,7 +140,7 @@
   }
 
   var state = {
-    market: 'tw', symbol: '', interval: '1d', limit: 400,
+    market: 'tw', symbol: '', interval: '1d', limit: 800,
     candles: [], indicators: null, meta: null, source: '', asOf: '', delayNotice: '', adjustment: '',
     warnings: [], availableIntervals: ALL_INTERVALS.slice(),
     loading: false, token: 0, errors: [], lastLoadedAt: null,
@@ -1141,7 +1141,15 @@
     var history = state.agent.messages.slice(0, -1).filter(function (m) {
       return (m.role === 'user' || m.role === 'assistant') && m.text;
     }).slice(-10).map(function (m) { return { role: m.role, content: m.text }; });
-    var context = { market: state.market, symbol: state.symbol, name: state.meta ? state.meta.name : '', interval: state.interval, summary: localReportText(snap) };
+    var firstC = state.candles[0], lastC = state.candles[state.candles.length - 1];
+    var context = {
+      market: state.market, symbol: state.symbol, name: state.meta ? state.meta.name : '', interval: state.interval,
+      bars: state.candles.length,
+      rangeFrom: firstC ? new Date(firstC.time * 1000).toISOString() : '',
+      rangeTo: lastC ? new Date(lastC.time * 1000).toISOString() : '',
+      recentBars: window.LWLabAgent.recentBarsText ? window.LWLabAgent.recentBarsText(state.candles, 40) : '',
+      summary: localReportText(snap)
+    };
     postJson('/api/agent/chat', { messages: history, context: context }).then(function (res) {
       state.agent.messages[pendingIdx] = { role: 'assistant', text: String(res.reply || ''), report: null };
       state.agent.busy = false; updateAgentBusy(); renderAgentMessages();

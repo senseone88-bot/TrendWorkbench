@@ -16,6 +16,7 @@ const PROVIDERS = {
 const SYSTEM_PROMPT = [
   '你是「趨勢交易分析工具」內建圖表智能體，請一律使用繁體中文（台灣用語）。',
   '你會收到目前圖表的代碼、週期與即時技術分析摘要（趨勢、動能、量能、波動、關鍵價位）。',
+  '摘要已註明實際的 K 線樣本數與日期範圍（獨立圖表預設載入 800 根 K 線），並附上最近 40 根 K 線；除非摘要明確標示樣本不足，不要自行假設只取得少量 K 線，也不要捏造樣本數。',
   '請依摘要回答使用者的問題：先給結論，再列 2-5 點依據；語氣冷靜、不要誇大。',
   '內容僅供技術面參考，不構成投資建議；不要編造摘要中沒有的數據或新聞。'
 ].join('\n');
@@ -112,8 +113,15 @@ export function createAgentService({ dataDir }) {
     var lines = [];
     lines.push('代碼：' + String(ctx.symbol || '—').slice(0, 30) + '（' + String(ctx.name || '').slice(0, 40) + '）');
     lines.push('市場：' + String(ctx.market || '—').slice(0, 20) + ' · 週期：' + String(ctx.interval || '—').slice(0, 12));
+    var bars = Number(ctx.bars);
+    if (Number.isFinite(bars) && bars > 0) {
+      var range = ctx.rangeFrom ? '（' + String(ctx.rangeFrom).slice(0, 19).replace('T', ' ') + ' ~ ' + String(ctx.rangeTo || '').slice(0, 19).replace('T', ' ') + ' UTC）' : '';
+      lines.push('K 線樣本：' + bars + ' 根' + range);
+    }
     var summary = String(ctx.summary || '').trim().slice(0, 6000);
     if (summary) lines.push('技術分析摘要：\n' + summary);
+    var recent = String(ctx.recentBars || '').trim().slice(0, 3500);
+    if (recent) lines.push('最近 K 線（由舊到新，格式：日期 時間 O H L C V）：\n' + recent);
     return lines.join('\n');
   }
   async function callOpenAI(system, messages) {
