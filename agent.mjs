@@ -157,6 +157,7 @@ export function createAgentService({ dataDir }) {
     var detail = '';
     try {
       var j = JSON.parse(raw);
+      if (Array.isArray(j)) j = j[0];
       var e = j && j.error !== undefined ? j.error : j;
       if (typeof e === 'string') detail = e;
       else if (e && typeof e === 'object') detail = String(e.message || e.msg || e.detail || '');
