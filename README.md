@@ -133,7 +133,7 @@ server.mjs ──── 路由 / 安全閘門 / gzip / 靜態檔案 / Session �
 ### 一般使用者
 
 1. 取得安裝檔 `TrendWorkbench-<版本>-Setup-x64.msi`（由 `installer/build_installer.ps1` 產出）
-2. 雙擊安裝檔，於安裝精靈按「安裝」。安裝位置為 `%LOCALAPPDATA%\Programs\趨勢交易分析工具`（每使用者安裝，**不需系統管理員權限**）。命令列靜默安裝：
+2. 雙擊安裝檔，Windows Installer 會直接開始安裝（畫面顯示安裝進度，**不需按任何按鈕**）。安裝位置為 `%LOCALAPPDATA%\Programs\趨勢交易分析工具`（每使用者安裝，**不需系統管理員權限**）。命令列靜默安裝：
    ```
    msiexec /i TrendWorkbench-3.11.6-Setup-x64.msi /qn
    ```
@@ -194,7 +194,7 @@ node tests/browser_lw_lab.mjs
 | 工作 | 觸發 | 內容 |
 |---|---|---|
 | 回歸測試 | push / PR / 手動 | Windows + Node 24 執行 `node tests/run-regression.mjs`（24 個測試檔）。失敗時最多重試 3 輪，**第 2／3 輪只重跑失敗的測試檔**（外部行情來源可能暫時性失敗），**任一輪全部通過即視為通過**，並上傳 `regression.log` 為 artifact（失敗時會列出所有失敗斷言） |
-| 安裝檔建置 | push / PR / 手動 | 下載與隨附版本一致的 Node 執行環境（僅取 `node.exe`）與官方 WiX 工具鏈後，以 Windows Installer（MSI）建置安裝檔，並驗證 **小於 35,000,000 bytes**，產物以 artifact 上傳 |
+| 安裝檔建置 | push / PR / 手動 | 下載與隨附版本一致的 Node 執行環境（僅取 `node.exe`）與官方 WiX 工具鏈（NuGet dotnet tool 套件優先，不需 msiexec）後，以 Windows Installer（MSI）建置安裝檔，並驗證 **小於 35,000,000 bytes**，產物以 artifact 上傳 |
 | 建立 Release 並附上安裝檔 | 僅 `v*` 標籤 | 與測試工作並行，**安裝檔建置成功且通過大小守門後**立即執行：把產物改名為 `TrendWorkbench-<版本>-Setup-x64.msi` 並自動建立 GitHub Release（Release 已存在則改為覆蓋附件） |
 
 手動觸發：
@@ -266,7 +266,7 @@ updates:
 
 前置條件：
 
-- **WiX Toolset v6**（用於打包 Windows Installer 套件）。本機沒裝時，建置腳本會自動下載官方可攜版 CLI（`wix-cli-x64.msi`）並以行政安裝解壓到 `%LOCALAPPDATA%\TrendWorkbenchTools\wix`，不修改系統；也可用 `-WixPath <wix.exe 路徑>` 指定既有版本。
+- **WiX Toolset v6**（用於打包 Windows Installer 套件）。本機沒裝時，建置腳本會自動取得官方工具鏈到 `%LOCALAPPDATA%\TrendWorkbenchTools\wix`：**先下載 NuGet 官方的 dotnet tool 套件 `wix`（純檔案下載、不需 msiexec，CI 上最穩定），失敗才退回官方 `wix-cli-x64.msi` 行政解壓**；全程不修改系統。也可用 `-WixPath <wix.exe 路徑>` 指定既有版本。
 
 安裝檔以 **MSI（Windows Installer）** 形式產出：安裝由微軟簽章的 `msiexec.exe` 執行，套件內容只有已簽章的 `node.exe` 與純腳本檔，**不含任何自撰執行檔**（端點防毒軟體的機器學習啟發式掃描會把未簽章的自撰安裝程式判為 Heuristic Virus 並刪除）。
 

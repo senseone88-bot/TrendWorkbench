@@ -106,29 +106,14 @@ jobs:
           Remove-Item -Recurse -Force node-tmp, node.zip
           & (Join-Path (Get-Location) 'runtime\node.exe') --version
 
-      - name: 取得 WiX 工具鏈（安裝檔以 Windows Installer 打包）
-        shell: pwsh
-        run: |
-          # 安裝檔為 MSI（Windows Installer 套件），安裝由微軟簽章的 msiexec.exe 執行。
-          # 未簽章的自撰安裝執行檔（.NET 或原生 PE）容易被端點防毒軟體的機器學習啟發式
-          # 掃描判為 Heuristic Virus 並刪除，因此不再自撰安裝程式。
-          $ver = '6.0.2'
-          $root = Join-Path $env:RUNNER_TEMP 'wix'
-          New-Item -ItemType Directory -Force -Path $root | Out-Null
-          $msi = Join-Path $root 'wix-cli-x64.msi'
-          Invoke-WebRequest -Uri ("https://github.com/wixtoolset/wix/releases/download/v{0}/wix-cli-x64.msi" -f $ver) -OutFile $msi
-          $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/a', ('"' + $msi + '"'), '/qn', ('TARGETDIR="' + $root + '"')) -PassThru -Wait
-          if ($p.ExitCode -ne 0) { throw ('WiX 解壓失敗，結束碼 ' + $p.ExitCode) }
-          $wix = (Get-ChildItem $root -Recurse -Filter 'wix.exe' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
-          if (-not $wix) { throw '找不到 wix.exe' }
-          Write-Output ('WIX ' + $wix)
-          ('WIX_PATH=' + $wix) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-
       - name: 建置 Windows 安裝檔（MSI）
         shell: pwsh
         run: |
+          # WiX 工具鏈由 build_installer.ps1 自行取得：優先使用 NuGet 官方的 dotnet tool 套件
+          # （純檔案下載、不需 msiexec；先前的 msiexec 行政解壓在 runner 上會以 1603 失敗），
+          # 其次才退回官方 MSI 行政解壓。
           $out = Join-Path $env:RUNNER_TEMP 'TrendWorkbench-ci.msi'
-          .\installer\build_installer.ps1 -OutputPath $out -WixPath $env:WIX_PATH
+          .\installer\build_installer.ps1 -OutputPath $out
           $f = Get-Item $out
           Write-Output ('SIZE ' + $f.Length)
           Write-Output ('SHA256 ' + (Get-FileHash -Algorithm SHA256 $out).Hash)

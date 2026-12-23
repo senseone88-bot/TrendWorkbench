@@ -1,4 +1,5 @@
 @echo off
-rem 趨勢交易分析工具：啟動本機服務並開啟 Edge 應用視窗。
-rem 以腳本而非自撰執行檔啟動，可避免端點防毒軟體的機器學習啟發式掃描把未簽章的可執行檔判為惡意程式。
+rem Trend Trading Analysis Tool - start the local service and open the Edge app window.
+rem Launches via script (not a self-built executable) so endpoint AV heuristic scans
+rem never see an unsigned PE file that could be flagged as a Heuristic Virus.
 start "" /min powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0launcher.ps1"

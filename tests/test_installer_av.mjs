@@ -7,7 +7,7 @@
 // 因此安裝檔改用 Windows Installer（MSI）：
 //   1. MSI 本身不是可執行檔，安裝由微軟簽章的 msiexec.exe 執行，不會被 PE 啟發式規則命中；
 //   2. 套件內容只有已簽章的 node.exe 與純腳本檔，不含任何自撰執行檔；
-//   3. 安裝流程完全由 MSI 表格與 WixUI 精靈完成，不以 powershell.exe 子行程執行安裝。
+//   3. 安裝流程完全由 MSI 表格與 Windows Installer 內建介面完成，不以 powershell.exe 子行程執行安裝。
 //
 // 這支測試守住上述約束，避免日後改回自撰安裝程式或改回 7-Zip SFX 外殼。
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
@@ -44,12 +44,16 @@ function isDotNetAssembly(path) {
 
 check('MSI 定義檔存在', wxs.length > 0, 'installer/TrendWorkbench.wxs');
 check('建置腳本存在', buildScript.length > 0, 'installer/build_installer.ps1');
-check('安裝檔改用 Windows Installer 套件', /<Package[\s\S]*Scope="perUser"/.test(wxs) && /<ui:WixUI/.test(wxs));
+check('安裝檔改用 Windows Installer 套件', /<Package[\s\S]*Scope="perUser"/.test(wxs) && /<MediaTemplate/.test(wxs));
+check('未引入第三方 UI 擴充套件（WixUI），改用 Windows Installer 內建介面',
+  !/ui:WixUI|WixUI_|wixext|xmlns:ui/i.test(wxs) && !/WixToolset\.UI/i.test(buildScript));
 check('MSI 使用繁體中文字碼頁 950', /Codepage="950"/.test(wxs));
 check('MSI 具固定 UpgradeCode 與 ProductCode', /UpgradeCode="\{[0-9A-Fa-f-]+\}"/.test(wxs) && /ProductCode="\$\(ProductCode\)"/.test(wxs));
 check('MSI 為每使用者安裝（不需系統管理員權限）', /Scope="perUser"/.test(wxs));
 check('MSI 建立桌面與開始功能表捷徑', /DesktopFolder/.test(wxs) && /ProgramMenuFolder/.test(wxs));
 check('MSI 清除舊版未簽章安裝器殘留', /RemoveLegacyLauncherExe/.test(wxs) && /RemoveLegacyUninstallerExe/.test(wxs));
+check('MSI 清除舊版解除安裝登錄項（避免「已安裝的應用程式」出現重複項目）',
+  /RemoveLegacyUninstallEntry/.test(wxs) && /TrendTradingWorkbench/.test(wxs));
 check('MSI 定義檔未出現 powershell.exe', !/powershell\.exe|powershell\s+-/i.test(wxs));
 check('MSI 定義檔未引用自撰執行檔（無 Binary／File SourceFile 指向 .exe）', !/SourceFile="[^"]*\.exe"/i.test(wxs));
 check('建置腳本改用 WiX 打包', /wix build/.test(buildScript));
@@ -58,7 +62,12 @@ check('建置腳本未使用 7-Zip SFX 外殼', !/-sfx|7z\.sfx|7zCon\.sfx/i.test
 check('建置腳本未使用 XOR 混淆載荷', !/TrendWorkbenchPayload2026|^=/m.test(buildScript));
 check('建置腳本保留 runtime（node.exe 隨附，離線可裝）', /runtime/.test(buildScript));
 check('建置腳本含 35,000,000 bytes 守門', /35000000/.test(buildScript));
-check('建置腳本以固定規則推導 ProductCode（同版本重灌不並存）', /Get-DeterministicGuid/.test(buildScript));
+check('建置腳本以 SHA1 規則推導 ProductCode（每次建置唯一，避免 1638）',
+  /Get-Sha1Guid/.test(buildScript) && /NewGuid\(\)/.test(buildScript));
+check('MSI 支援同版本覆蓋安裝（UpgradeCode 固定 + AllowSameVersionUpgrades）',
+  /UpgradeCode="\{[0-9A-Fa-f-]+\}"/.test(wxs) && /AllowSameVersionUpgrades="yes"/.test(wxs));
+check('建置腳本可不用 msiexec 取得 WiX（NuGet 官方套件優先，避免 msiexec 1603）',
+  /api\.nuget\.org\/v3-flatcontainer\/wix/.test(buildScript));
 check('舊的 .NET 安裝器原始碼已移除',
   !existsSync(join(ROOT, 'installer', 'Installer.cs')) &&
   !existsSync(join(ROOT, 'installer', 'Launcher.cs')) &&

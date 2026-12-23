@@ -23,28 +23,71 @@ if ($version -notmatch '^\d+\.\d+\.\d+$') { throw ('build-info.json 版本格式
 # MSI 不是可執行檔，安裝由 Windows Installer（msiexec.exe，微軟簽章）執行，
 # 因此不會被 PE 啟發式規則命中；套件內容只有已簽章的 node.exe 與純腳本檔。
 # ------------------------------------------------------------------
+# 確認某個 wix.exe 真的可以執行（只存在檔案不代表可執行，例如缺少 .NET runtime）
+function Test-WixUsable([string]$path) {
+    if (!$path -or !(Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    try {
+        $out = (& $path --version 2>&1 | Out-String)
+        if ($LASTEXITCODE -ne 0) { return $false }
+        return ($out -match '\d+\.\d+')
+    } catch { return $false }
+}
+
 function Resolve-Wix([string]$explicit) {
-    $candidates = New-Object Collections.Generic.List[string]
-    if ($explicit) { $candidates.Add($explicit) }
-    if ($env:WIX_PATH) { $candidates.Add((Join-Path $env:WIX_PATH 'wix.exe')) }
-    foreach ($p in @('C:\Program Files (x86)\WiX Toolset v6.0\bin\wix.exe', 'C:\Program Files\WiX Toolset v6.0\bin\wix.exe')) { $candidates.Add($p) }
     $cache = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('TrendWorkbenchTools\wix\' + $wixVersion)
+    $candidates = New-Object Collections.Generic.List[string]
+    if ($explicit) {
+        if (Test-Path -LiteralPath $explicit -PathType Container) { $candidates.Add((Join-Path $explicit 'wix.exe')) }
+        else { $candidates.Add($explicit) }
+    }
+    if ($env:WIX_PATH) {
+        if (Test-Path -LiteralPath $env:WIX_PATH -PathType Container) { $candidates.Add((Join-Path $env:WIX_PATH 'wix.exe')) }
+        else { $candidates.Add($env:WIX_PATH) }
+    }
+    foreach ($p in @('C:\Program Files (x86)\WiX Toolset v6.0\bin\wix.exe', 'C:\Program Files\WiX Toolset v6.0\bin\wix.exe')) { $candidates.Add($p) }
     $candidates.Add((Join-Path $cache 'bin\wix.exe'))
     foreach ($c in $candidates) {
-        if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return [IO.Path]::GetFullPath($c) }
+        if (Test-WixUsable $c) { return [IO.Path]::GetFullPath($c) }
+        if ($c) { Write-Host ('WIX_CANDIDATE_UNUSABLE ' + $c) }
     }
-    # 本機快取（行政安裝解壓後的實際目錄結構可能多層）
+    # 本機快取：NuGet 版工具優先，其次是行政安裝解壓出來的 CLI
+    foreach ($c in @((Join-Path $cache 'nupkg\expanded\tools\net6.0\any\wix.exe'), (Join-Path $cache 'cli\PFiles64\WiX Toolset v6.0\bin\wix.exe'))) {
+        if (Test-WixUsable $c) { return [IO.Path]::GetFullPath($c) }
+    }
     if (Test-Path -LiteralPath $cache) {
-        $hit = Get-ChildItem -LiteralPath $cache -Recurse -Filter 'wix.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($hit) { return $hit.FullName }
+        $hit = Get-ChildItem -LiteralPath $cache -Recurse -Filter 'wix.exe' -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -notlike '*\nupkg\expanded\*' } | Select-Object -First 1
+        if ($hit -and (Test-WixUsable $hit.FullName)) { return $hit.FullName }
     }
-    # 本機快取沒有就下載官方可攜版 CLI（行政安裝解壓，不修改系統）
-    Write-Output ('WIX_DOWNLOAD ' + $wixVersion)
+    # 取得方式一：NuGet 官方的 dotnet tool 套件（純檔案下載，不需要 msiexec，失敗率最低）
+    $nupkgRoot = Join-Path $cache 'nupkg'
+    $nupkgFile = Join-Path $nupkgRoot ('wix.' + $wixVersion + '.nupkg')
+    $nupkgTool = Join-Path $nupkgRoot 'expanded\tools\net6.0\any\wix.exe'
+    try {
+        Write-Host ('WIX_DOWNLOAD_NUPKG ' + $wixVersion)
+        [void][IO.Directory]::CreateDirectory($nupkgRoot)
+        if (!(Test-Path -LiteralPath $nupkgFile)) {
+            $url = 'https://api.nuget.org/v3-flatcontainer/wix/' + $wixVersion + '/wix.' + $wixVersion + '.nupkg'
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $nupkgFile -TimeoutSec 300
+        }
+        if (!(Test-Path -LiteralPath $nupkgTool -PathType Leaf)) {
+            $expanded = Join-Path $nupkgRoot 'expanded'
+            if (Test-Path -LiteralPath $expanded) { Remove-Item -LiteralPath $expanded -Recurse -Force }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+            [IO.Compression.ZipFile]::ExtractToDirectory($nupkgFile, $expanded)
+        }
+        if (Test-WixUsable $nupkgTool) { return [IO.Path]::GetFullPath($nupkgTool) }
+        Write-Host 'WIX_NUPKG_NOT_RUNNABLE（可能缺少 .NET runtime）'
+    } catch {
+        Write-Host ('WIX_NUPKG_FAILED ' + $_.Exception.Message)
+    }
+    # 取得方式二：官方 MSI 行政解壓（自帶原生 wix.exe，不需要 .NET runtime）
+    Write-Host ('WIX_DOWNLOAD_MSI ' + $wixVersion)
     $dl = Join-Path $cache 'wix-cli-x64.msi'
     [void][IO.Directory]::CreateDirectory($cache)
     if (!(Test-Path -LiteralPath $dl)) {
         $url = 'https://github.com/wixtoolset/wix/releases/download/v' + $wixVersion + '/wix-cli-x64.msi'
-        Invoke-WebRequest -Uri $url -OutFile $dl -UseBasicParsing -TimeoutSec 300
+        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $dl -TimeoutSec 300
     }
     $proc = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/a', ('"' + $dl + '"'), '/qn', ('TARGETDIR="' + $cache + '"')) -PassThru -Wait
     if ($proc.ExitCode -ne 0) { throw ('WiX 可攜版解壓失敗，msiexec 結束碼 ' + $proc.ExitCode) }
@@ -55,29 +98,17 @@ function Resolve-Wix([string]$explicit) {
 $wix = Resolve-Wix $WixPath
 Write-Output ('WIX ' + $wix)
 
-function Find-WixExtension([string]$wixExe, [string]$extensionName) {
-    $dir = Split-Path -Parent $wixExe
-    for ($level = 0; $level -lt 6; $level++) {
-        if (!$dir -or !(Test-Path -LiteralPath $dir)) { break }
-        $hit = Get-ChildItem -LiteralPath $dir -Recurse -Depth 6 -Filter ($extensionName + '.wixext.dll') -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($hit) { return $hit.FullName }
-        $parent = Split-Path -Parent $dir
-        if ($parent -eq $dir) { break }
-        $dir = $parent
-    }
-    return $null
-}
+# 不載入任何 WiX 擴充套件：安裝介面改用 Windows Installer 內建介面。
+# 不需要 WixUI（v6 的授權頁無法自訂 RTF，會顯示 Lorem ipsum 佔位文字），
+# 少帶擴充套件也代表安裝包內多一份未簽章的 PE 檔會增加被啟發式掃描命中的機率。
+$extensionArgs = @()
 
-$uiExtension = Find-WixExtension $wix 'WixToolset.UI'
-if (!$uiExtension) { throw ('在 WiX 工具鏈中找不到 WixToolset.UI 擴充套件（wix.exe = ' + $wix + '）') }
-Write-Output ('WIX_EXT ' + $uiExtension)
-$extensionArgs = @('-ext', $uiExtension)
-
-# ProductCode：依「專案 + 版本」推導的固定 GUID。
-#   Windows Installer 以 ProductCode 判斷產品身分；WiX 未指定時每個建置都會產生新的
-#   隨機 ProductCode，導致同版本重灌時被視為另一個產品而並存。固定後同版本會覆蓋安裝、
-#   跨版本則由 MajorUpgrade 正常升級。
-function Get-DeterministicGuid([string]$seed) {
+# ProductCode：每次建置唯一（種子含隨機 Guid）。
+#   Windows Installer 以 ProductCode 判斷產品身分；若 ProductCode 固定，重新建置的
+#   同一版本 MSI 會被視為「另一個版本的產品」而以 1638 擋下。改為每次建置唯一後，
+#   跨版本與同版本重建都會由 MajorUpgrade（含 AllowSameVersionUpgrades）覆蓋安裝，
+#   不會在「新增或移除程式」裡並存兩個項目；UpgradeCode 固定則維持升級鏈。
+function Get-Sha1Guid([string]$seed) {
     $sha = [Security.Cryptography.SHA1]::Create()
     $bytes = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($seed))
     $b = New-Object byte[] 16
@@ -87,7 +118,10 @@ function Get-DeterministicGuid([string]$seed) {
     $hex = -join ($b | ForEach-Object { $_.ToString('x2') })
     return $hex.Substring(0, 8) + '-' + $hex.Substring(8, 4) + '-' + $hex.Substring(12, 4) + '-' + $hex.Substring(16, 4) + '-' + $hex.Substring(20, 12)
 }
-$productCode = Get-DeterministicGuid ('TrendWorkbench|' + $version)
+#   每次建置都帶入 builtAt，讓「同一份 MSI 重灌」是維護模式、「重新建置的 MSI」則走
+#   MajorUpgrade 覆蓋安裝（若 ProductCode 固定但套件內容不同，Windows Installer 會以
+#   1638「另一個版本的產品已被安裝」擋下）。
+$productCode = Get-Sha1Guid ('TrendWorkbench|' + $version + '|' + [Guid]::NewGuid().ToString('N'))
 Write-Output ('PRODUCTCODE ' + $productCode)
 
 # Git 版本資訊
@@ -193,6 +227,8 @@ Write-Output ('RAW_SIZE ' + $file.Length)
 if ($file.Length -le 0) { throw '輸出檔案大小為 0。' }
 if ($file.Length -ge 35000000) { throw ('安裝檔超過 35,000,000 bytes（' + $file.Length + '）。') }
 Remove-Item -LiteralPath $build -Recurse -Force -ErrorAction SilentlyContinue
+$pdb = [IO.Path]::ChangeExtension($OutputPath, '.wixpdb')
+if (Test-Path -LiteralPath $pdb) { Remove-Item -LiteralPath $pdb -Force -ErrorAction SilentlyContinue }
 $hash = (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256).Hash
 Write-Output ('OK ' + $file.FullName)
 Write-Output ('VERSION ' + $version)

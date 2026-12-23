@@ -24,20 +24,23 @@
   MSI 本身不是可執行檔，不會被 PE 啟發式規則命中。
 - **安裝定義**：`installer/TrendWorkbench.wxs`（WiX v6）。每使用者安裝（`Scope="perUser"`，
   安裝到 `%LOCALAPPDATA%\Programs\趨勢交易分析工具`，不需系統管理員權限）、繁體中文字碼頁 950、
-  WixUI_Minimal 安裝精靈、桌面與開始功能表捷徑、解除安裝（Windows Installer 標準流程）。
+  Windows Installer 內建介面（不引入 WixUI 等第三方 UI 擴充套件）、桌面與開始功能表捷徑、解除安裝（Windows Installer 標準流程）。
 - **不內含自撰執行檔**：移除自撰 .NET 安裝器（`Installer.cs`／`Launcher.cs`／`RuntimeProvisioner.cs`）、
   XOR 混淆載荷、`powershell.exe -ExecutionPolicy Bypass` 子行程，以及後續試作的原生 Win32 啟動器
   （`installer/native/trend_setup.cpp`）與腳本式安裝器（`setup.ps1`）。套件內容只剩已簽章的
   `runtime/node.exe` 與純腳本／資源檔。
 - **啟動**：桌面與開始功能表捷徑指向 `啟動.cmd` → `launcher.ps1`（啟動本機服務並開 Edge 視窗）。
-- **升級相容**：ProductCode 以「專案＋版本」推導固定 GUID（同版本重灌為覆蓋安裝，不會並存），
-  UpgradeCode 固定，跨版本由 MajorUpgrade 正常升級；安裝時會移除舊版 .NET 安裝器留下的
+- **升級相容**：ProductCode 每次建置唯一（避免重新建置的同版本 MSI 被視為另一版本而觸發 1638）、
+  UpgradeCode 固定，並啟用 `AllowSameVersionUpgrades`，因此跨版本與同版本重建都會由 MajorUpgrade
+  覆蓋安裝，不會在「新增或移除程式」裡並存兩個項目；安裝時會移除舊版 .NET 安裝器留下的
   `啟動.exe`／`卸載.exe`（這兩個未簽章 PE 會被防毒軟體刪除）。
+- **建置工具鏈**：WiX v6 改以 NuGet 官方的 dotnet tool 套件取得（純檔案下載，不需 msiexec 行政解壓），
+  避免 CI runner 上 `msiexec /a` 以 1603 失敗；建置腳本仍保留 MSI 解壓作為後備路線。
 - **node.exe 隨附**：安裝包內含 runtime/node.exe，離線也能安裝，不需連線下載。
 - **防護測試**：`tests/test_installer_av.mjs` 守住上述約束（MSI 定義、無自撰執行檔、不啟動 powershell）。
 
 ## 實機驗證（2026-12-24）
-- 建置：`installer/out/TrendWorkbench-3.11.6-Setup-x64.msi`，27,021,312 bytes（小於 35MB 守門）
+- 建置：`installer/out/TrendWorkbench-3.11.6-Setup-x64.msi`，26,910,720 bytes（小於 35MB 守門）
 - 靜默安裝（`msiexec /i ... /qn`）→ 結束碼 0；`/health` 回應正常（服務由安裝目錄的
   `runtime/node.exe` 啟動）；桌面與開始功能表捷徑指向 `啟動.cmd`
 - 同版本重灌（應用程式執行中）→ 結束碼 0，且不會產生第二個產品項目
@@ -97,7 +100,7 @@
 ## 安裝檔體積
 - 安裝檔必須小於 35,000,000 bytes（避免安全軟體清除）；vendor 套件約增加 67 KB 壓縮後體積
 - 為騰出空間，`public/battle-audio` 的 rifle／cannon／impact 由 44.1 kHz WAV 重新編碼為 160 kbps 單聲道 MP3（時長不變：0.4s／0.92s／1.2s），`app.js` 音效路徑與 `credits.txt` 同步更新；原 WAV 備份在 `backup_lw_lab/battle-audio`
-- 最新安裝檔：`installer/out/TrendWorkbench-3.11.6-Setup-x64.msi`（27,021,312 bytes，SHA256 `93DB709BF97F09D39A4769DBB022183DC2294EFC64B4E01CEA45611D2A2BEC67`）；3.3.3 起的舊版 `.exe` 安裝檔在 `installer/releases15`；改名／配色改版前的備份在 `backup_independent_chart`
+- 最新安裝檔：`installer/out/TrendWorkbench-3.11.6-Setup-x64.msi`（26,910,720 bytes；ProductCode 每次建置唯一，因此 SHA256 每次建置皆不同，以建置腳本輸出與 Release 附件為準）；3.3.3 起的舊版 `.exe` 安裝檔在 `installer/releases15`；改名／配色改版前的備份在 `backup_independent_chart`
 
 ## Git 版本控制與安裝檔版本標記
 - 專案根目錄（`C:\Users\user01\Downloads\趨勢交易分析工具`）已初始化 Git：分支 `main`、baseline commit `95c7107`、標籤 `v3.0.0`；`.gitignore` 排除 `data/`、`logs/`、`圖/`（使用者內容）、`runtime/`（大型執行檔）、`安裝檔/`

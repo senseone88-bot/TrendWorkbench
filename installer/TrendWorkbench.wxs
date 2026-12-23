@@ -9,8 +9,7 @@
     MSI 不是可執行檔，安裝工作由 Windows Installer（msiexec.exe，微軟簽章）執行，
     因此不會被 PE 啟發式規則命中；套件內容只含已簽章的 node.exe 與純腳本檔。
 -->
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
-     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="趨勢交易分析工具"
            Manufacturer="趨勢交易分析工具"
            Version="$(AppVersion)"
@@ -21,7 +20,9 @@
            Codepage="950"
            Compressed="yes"
            InstallerVersion="500">
-    <MajorUpgrade DowngradeErrorMessage="已安裝更新版本，請先從「新增或移除程式」解除安裝後再執行本安裝檔。" />
+    <!-- AllowSameVersionUpgrades：同版本但套件內容更新時（重新建置）也要能覆蓋安裝，
+         否則 Windows Installer 會以 1638「另一個版本的產品已被安裝」擋下。 -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="已安裝更新版本，請先從「新增或移除程式」解除安裝後再執行本安裝檔。" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
     <!-- 每使用者安裝：%LOCALAPPDATA%\Programs\趨勢交易分析工具，不需系統管理員權限 -->
@@ -42,11 +43,17 @@
       <Files Include="$(PayloadDir)\**" />
     </ComponentGroup>
 
-    <!-- 清掉舊版（未簽章 .NET）安裝器留下的可執行檔，避免被防毒軟體誤刪 -->
+    <!-- 清掉舊版（未簽章 .NET）安裝器留下的可執行檔，避免被防毒軟體誤刪；
+         同時清掉舊版留下的文件與「已安裝的應用程式」登錄項（其解除安裝指令已失效，
+         留在清單裡會造成重複項目）。 -->
     <Component Id="AppFolders" Directory="INSTALLFOLDER" Guid="{A1D4C7E2-5B93-4A68-8D21-3F97B6C0E5A4}">
       <CreateFolder Directory="DataFolder" />
       <RemoveFile Id="RemoveLegacyLauncherExe" Name="啟動.exe" On="install" />
       <RemoveFile Id="RemoveLegacyUninstallerExe" Name="卸載.exe" On="install" />
+      <RemoveFile Id="RemoveLegacyReadme" Name="README.md" On="install" />
+      <RemoveFile Id="RemoveLegacyFeatures" Name="FEATURES.md" On="install" />
+      <RemoveFile Id="RemoveLegacyGitignore" Name=".gitignore" On="install" />
+      <RemoveRegistryKey Id="RemoveLegacyUninstallEntry" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\TrendTradingWorkbench" Action="removeOnInstall" />
       <RegistryValue Root="HKCU" Key="Software\趨勢交易分析工具" Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
     </Component>
 
@@ -69,11 +76,11 @@
       <RegistryValue Root="HKCU" Key="Software\趨勢交易分析工具\Desktop" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
-    <!-- 安裝精靈介面 -->
-    <UI>
-      <ui:WixUI Id="WixUI_Minimal" />
-    </UI>
-    <!-- 安裝完成頁可直接啟動應用程式 -->
-    <Property Id="WixShellExecTarget" Value="[INSTALLFOLDER]啟動.cmd" />
+    <!--
+      介面：使用 Windows Installer 內建的最小介面（作業系統本地化的安裝進度畫面）；
+      安裝結束後由使用者自行從桌面／開始功能表捷徑啟動 啟動.cmd。
+      不使用 WixUI 擴充套件：v6 的授權頁無法自訂 RTF（會顯示 Lorem ipsum 佔位文字），
+      而帶入第三方 UI 擴充套件也會增加安裝包內的額外資源。
+    -->
   </Package>
 </Wix>
