@@ -141,7 +141,7 @@
 
   var state = {
     market: 'tw', symbol: '', interval: '1d', limit: 800,
-    candles: [], indicators: null, meta: null, source: '', asOf: '', delayNotice: '', adjustment: '',
+    candles: [], futureTimes: [], indicators: null, meta: null, source: '', asOf: '', delayNotice: '', adjustment: '',
     warnings: [], availableIntervals: ALL_INTERVALS.slice(),
     loading: false, token: 0, errors: [], lastLoadedAt: null,
     liveTimer: null, liveBusy: false, liveInfo: null, symbols: {},
@@ -187,6 +187,30 @@
       prev = t;
     });
     return list;
+  }
+  var FUTURE_BARS = { '1m': 60, '5m': 60, '15m': 48, '30m': 48, '1h': 48, '4h': 40, '1d': 45, '1w': 26, '1M': 24 };
+  function intervalSeconds(iv) { return ({ '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400 })[iv] || 0; }
+  function futureBarCount(iv) { var n = FUTURE_BARS[iv]; return Number.isInteger(n) ? n : 45; }
+  function buildFutureTimes(lastTime, iv, count) {
+    var out = [];
+    if (!Number.isFinite(lastTime) || lastTime <= 0) return out;
+    var n = count == null ? futureBarCount(iv) : count;
+    if (iv === '1M') {
+      var d = new Date(lastTime * 1000), y = d.getUTCFullYear(), m = d.getUTCMonth();
+      for (var i = 1; i <= n; i++) out.push(Math.floor(Date.UTC(y, m + i, 1) / 1000));
+      return out;
+    }
+    var step = iv === '1w' ? 7 * 86400 : iv === '1d' ? 86400 : intervalSeconds(iv);
+    if (!step) step = 86400;
+    for (var k = 1; k <= n; k++) out.push(lastTime + step * k);
+    return out;
+  }
+  function futureSeriesData(list) {
+    var fut = state.futureTimes || [], out = [];
+    if (!fut.length || !list.length) return out;
+    var v = list[list.length - 1].close;
+    for (var i = 0; i < fut.length; i++) out.push({ time: fut[i], value: v });
+    return out;
   }
   function pricePrecision(close) {
     var v = Math.abs(Number(close) || 0);
@@ -584,6 +608,10 @@
       borderVisible: false, lastValueVisible: true, priceLineVisible: true
     }, 0);
     markerHandle = LW.createSeriesMarkers(S.main, []);
+    S.future = chart.addSeries(LW.LineSeries, {
+      color: 'rgba(0, 0, 0, 0)', lineVisible: false, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
+      autoscaleInfoProvider: function () { return null; }
+    }, 0);
     addOverlaySeries();
     rebuildSubPanes();
     try {
@@ -1445,7 +1473,9 @@
     state.indicators = ind;
     var p = palette();
     S.main.applyOptions({ upColor: p.up, downColor: p.down, wickUpColor: p.up, wickDownColor: p.down });
+    state.futureTimes = buildFutureTimes(list[list.length - 1].time, state.interval);
     S.main.setData(list.map(function (c) { return { time: c.time, open: c.open, high: c.high, low: c.low, close: c.close }; }));
+    if (S.future) { try { S.future.setData(futureSeriesData(list)); } catch (errF) { recordSeriesError('future', errF); } }
     var precision = pricePrecision(list[list.length - 1].close);
     var priceFormat = { type: 'price', precision: precision, minMove: Math.pow(10, -precision) };
     S.main.applyOptions({ priceFormat: priceFormat });
@@ -1461,9 +1491,9 @@
     applyOverlayVisibility();
     applyMarkers();
     chart.applyOptions({ timeScale: { timeVisible: !!INTRADAY[state.interval], secondsVisible: false } });
-    var n = list.length;
+    var n = list.length, total = n + state.futureTimes.length;
     rangeBusy = true;
-    try { chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 120), to: n + 1 }); } catch (e) {}
+    try { chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 120), to: total + 1 }); } catch (e) {}
     rangeBusy = false;
     if (state.show.range_extremes) updateRangeExtremes();
   }
@@ -1505,6 +1535,13 @@
     var barObj = { time: t, open: o, high: h, low: l, close: c, volume: Number.isFinite(v) ? v : (last.volume == null ? 0 : last.volume) };
     if (t === last.time) list[list.length - 1] = barObj; else list.push(barObj);
     try { S.main.update({ time: t, open: o, high: h, low: l, close: c }); } catch (err) { recordSeriesError('main', err); }
+    if (t !== last.time && S.future) {
+      state.futureTimes = buildFutureTimes(t, state.interval);
+      var keepRange = null;
+      try { keepRange = chart.timeScale().getVisibleLogicalRange(); } catch (e1) {}
+      try { S.future.setData(futureSeriesData(list)); } catch (errF) { recordSeriesError('future', errF); }
+      if (keepRange) { try { chart.timeScale().setVisibleLogicalRange(keepRange); } catch (e2) {} }
+    }
     var ind = IND.computeIndicators(list, { intraday: !!INTRADAY[state.interval] });
     state.indicators = ind;
     updateAllSeriesForLive(t, ind, list);
@@ -1606,7 +1643,19 @@
     } catch (e) {}
   }
   function drawId() { return 'd' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36); }
-  function drawTimeIndex(time) { for (var i = 0; i < state.candles.length; i++) if (state.candles[i].time === time) return i; return -1; }
+  function drawCandleIndex(time) { for (var i = 0; i < state.candles.length; i++) if (state.candles[i].time === time) return i; return -1; }
+  function drawIndexTime(time) {
+    var ci = drawCandleIndex(time); if (ci >= 0) return ci;
+    var f = state.futureTimes || [];
+    for (var j = 0; j < f.length; j++) if (f[j] === time) return state.candles.length + j;
+    return -1;
+  }
+  function drawTimeAt(idx) {
+    var n = state.candles.length, f = state.futureTimes || [];
+    if (idx < n) return state.candles[idx] ? state.candles[idx].time : null;
+    var fi = idx - n;
+    return fi >= 0 && fi < f.length ? f[fi] : null;
+  }
   function drawMarkBy(id) { for (var i = draw.marks.length - 1; i >= 0; i--) if (draw.marks[i].id === id) return draw.marks[i]; return null; }
   function drawMetrics() {
     if (!chart || !S.main) return null;
@@ -1623,11 +1672,13 @@
     var ts = chart.timeScale();
     var logical = ts.coordinateToLogical(x);
     if (logical == null || !Number.isFinite(logical)) return null;
-    var idx = Math.round(logical), n = state.candles.length;
-    if (idx < 0) idx = 0; else if (idx > n - 1) idx = n - 1;
+    var idx = Math.round(logical), total = state.candles.length + (state.futureTimes ? state.futureTimes.length : 0);
+    if (idx < 0) idx = 0; else if (idx > total - 1) idx = total - 1;
+    var time = drawTimeAt(idx);
+    if (time == null) return null;
     var price = S.main.coordinateToPrice(y);
     if (price == null || !Number.isFinite(price)) return null;
-    return { time: state.candles[idx].time, price: price };
+    return { time: time, price: price };
   }
   function drawPointPx(pt) {
     if (!pt) return null;
@@ -1755,7 +1806,7 @@
         rectEl(grp, a.x, a.y, b.x - a.x, b.y - a.y, 'draw-fill');
         emitRect(id, Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
       } else if (tool === 'regress') {
-        var i1 = drawTimeIndex(mark.start.time), i2 = drawTimeIndex(mark.end.time), drawn = false;
+        var i1 = drawCandleIndex(mark.start.time), i2 = drawCandleIndex(mark.end.time), drawn = false;
         if (i1 >= 0 && i2 >= 0 && Math.abs(i2 - i1) >= 1) {
           var lo = Math.min(i1, i2), hi = Math.max(i1, i2), nn = hi - lo + 1, sx = 0, sy = 0, sxx = 0, sxy = 0, k;
           for (k = lo; k <= hi; k++) { var xk = k - lo, yk = state.candles[k].close; sx += xk; sy += yk; sxx += xk * xk; sxy += xk * yk; }
@@ -1886,10 +1937,12 @@
         var dPrice = (draw.drag.startPrice != null && Number.isFinite(pt.price)) ? (pt.price - draw.drag.startPrice) : 0;
         ['start', 'end', 'third'].forEach(function (k) {
           var o = draw.drag.orig[k]; if (!o || !mark[k]) return;
-          var oi = drawTimeIndex(o.time);
+          var oi = drawIndexTime(o.time);
           if (oi < 0) return;
-          var ni = Math.max(0, Math.min(state.candles.length - 1, oi + deltaIdx));
-          mark[k] = { time: state.candles[ni].time, price: o.price + dPrice };
+          var totalIdx = state.candles.length + (state.futureTimes ? state.futureTimes.length : 0);
+          var ni = Math.max(0, Math.min(totalIdx - 1, oi + deltaIdx));
+          var nt = drawTimeAt(ni);
+          if (nt != null) mark[k] = { time: nt, price: o.price + dPrice };
         });
       } else {
         if (draw.drag.orig[draw.drag.handle] && mark[draw.drag.handle]) mark[draw.drag.handle] = { time: pt.time, price: pt.price };
@@ -2341,9 +2394,10 @@
     snapshot: function () {
       return {
         market: state.market, symbol: state.symbol, interval: state.interval, loading: state.loading,
-        candles: state.candles.length, errors: state.errors.slice(),
+        candles: state.candles.length, futureBars: state.futureTimes.length, errors: state.errors.slice(),
         panes: chart ? chart.panes().map(function (p) { return { visible: p.visible(), height: p.getHeight(), stretch: p.getStretchFactor(), series: p.getSeries().length }; }) : [],
-        mainBars: S.main ? S.main.data().length : 0,
+        mainBars: S.main ? S.main.data().filter(function (b) { return typeof b.close === 'number'; }).length : 0,
+        mainTotal: S.main ? S.main.data().length : 0,
         subIds: Object.keys(subEntries),
         overlayIds: overlayEntries.map(function (g) { return g.id; })
       };

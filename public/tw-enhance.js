@@ -501,12 +501,31 @@
   }
 
   // ================= 模擬交易 =================
+  // 推薦交易所（真實交易開戶；連結與智圖一致，含推薦碼）
+  var PAPER_EXCHANGES = [
+    { id: 'binance', name: '幣安 Binance', url: 'https://www.binance.com/en/register?ref=RA1H0KB2&registerChannel=user_center' },
+    { id: 'pionex', name: 'Pionex 派網', url: 'https://accounts.pionex.com/zh-TW/signUp?r=0y6ySFSJUJe' },
+    { id: 'mitrade', name: 'Mitrade', url: 'https://i.miactivitys.com/zephyr/invitations-landing?activityId=invite_Q4_500&inviteCode=VX3SU&shareType=line&position=invite_v2_footer&campaign=invitation&t=1797802004786', note: 'CFD 差價合約' }
+  ];
+  function paperExchangeLinksHtml() {
+    return PAPER_EXCHANGES.map(function (ex) {
+      var title = '到' + ex.name + '開戶' + (ex.note ? '（' + ex.note + '，會開啟新分頁）' : '（會開啟新分頁）');
+      return '<a class="twe-live-link" href="' + esc(ex.url) + '" target="_blank" rel="noopener noreferrer" data-exchange="' + esc(ex.id) + '" title="' + esc(title) + '">' +
+        '<span class="twe-live-name">' + esc(ex.name) + '</span>' +
+        (ex.note ? '<span class="twe-live-note">' + esc(ex.note) + '</span>' : '') +
+        '<span class="twe-live-arrow" aria-hidden="true">↗</span></a>';
+    }).join('');
+  }
   function setHtml(el, html) { if (el && el.__tweHtml !== html) { el.innerHTML = html; el.__tweHtml = html; } }
   function renderPaperFrame() {
     var panel = document.getElementById('tw-enhance-panel'); if (!panel) return;
     panel.innerHTML = panelHead('模擬交易（Paper Trading）') +
       '<div class="twe-ctx" id="twe-paper-ctx">' + esc(ctxLabel()) + '</div>' +
       '<div class="twe-muted" style="margin-bottom:8px">全額現金、無槓桿，所有成交僅在本機模擬，不會送出任何真實委託。</div>' +
+      '<div class="twe-section" id="twe-paper-exchanges" style="margin-top:0;padding-top:0;border-top:0">' +
+      '<div class="twe-section-title">推薦交易所 <span class="twe-muted">真實交易開戶</span></div>' +
+      '<div class="twe-muted" style="margin-bottom:6px">想用真實資金下單？選一間交易所開戶（連結含推薦碼，會開啟新分頁；不影響本機模擬交易）。</div>' +
+      '<div class="twe-live-links">' + paperExchangeLinksHtml() + '</div></div>' +
       '<div id="twe-paper-summary"></div>' +
       '<canvas class="twe-canvas" id="twe-paper-equity" height="72" style="display:none"></canvas>' +
       '<div class="twe-section"><div class="twe-section-title">下單</div>' +
