@@ -132,7 +132,7 @@ export function createAgentService({ dataDir }) {
       body: JSON.stringify({ model: config.model, messages: [{ role: 'system', content: system }].concat(messages), max_tokens: 900, temperature: 0.3 }),
       signal: AbortSignal.timeout(45000)
     });
-    if (!res.ok) throw httpError(res.status);
+    if (!res.ok) throw await httpError(res);
     var data = await res.json();
     var text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
     if (Array.isArray(text)) text = text.map(function (p) { return p && p.text ? p.text : ''; }).join('');
@@ -146,16 +146,35 @@ export function createAgentService({ dataDir }) {
       body: JSON.stringify({ model: config.model, max_tokens: 900, system: system, messages: messages }),
       signal: AbortSignal.timeout(45000)
     });
-    if (!res.ok) throw httpError(res.status);
+    if (!res.ok) throw await httpError(res);
     var data = await res.json();
     var parts = data && Array.isArray(data.content) ? data.content : [];
     return parts.map(function (p) { return p && p.type === 'text' ? p.text : ''; }).join('');
   }
-  function httpError(status) {
-    if (status === 401 || status === 403) return new MarketError('AI 模型金鑰無效或權限不足（HTTP ' + status + '）。', 502);
-    if (status === 429) return new MarketError('AI 模型請求過於頻繁或額度不足（HTTP 429），請稍後再試。', 502);
-    if (status === 404) return new MarketError('AI 模型端點或模型名稱不存在（HTTP 404），請檢查設定。', 502);
-    return new MarketError('AI 模型回應失敗（HTTP ' + status + '）。', 502);
+  async function upstreamDetail(res) {
+    var raw = '';
+    try { raw = await res.text(); } catch (error) { return ''; }
+    var detail = '';
+    try {
+      var j = JSON.parse(raw);
+      var e = j && j.error !== undefined ? j.error : j;
+      if (typeof e === 'string') detail = e;
+      else if (e && typeof e === 'object') detail = String(e.message || e.msg || e.detail || '');
+      if (!detail && j && typeof j.message === 'string') detail = j.message;
+    } catch (error) { detail = raw; }
+    detail = String(detail || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+    if (detail && config.apiKey && detail.indexOf(config.apiKey) >= 0) detail = detail.split(config.apiKey).join('***');
+    return detail ? '（上游訊息：' + detail + '）' : '';
+  }
+  async function httpError(res) {
+    var status = res.status;
+    var tail = '';
+    try { tail = await upstreamDetail(res); } catch (error) {}
+    if (status === 402) return new MarketError('AI 模型額度或餘額不足（HTTP 402）：此站點要求加值或付費方案，請改用免費模型（例如 OpenRouter 的 :free、Google Gemini、Groq 或本機 Ollama），或到該站點加值後再試。' + tail, 502);
+    if (status === 401 || status === 403) return new MarketError('AI 模型金鑰無效或權限不足（HTTP ' + status + '）。' + tail, 502);
+    if (status === 429) return new MarketError('AI 模型請求過於頻繁或額度不足（HTTP 429），請稍後再試。' + tail, 502);
+    if (status === 404) return new MarketError('AI 模型端點或模型名稱不存在（HTTP 404），請檢查設定。' + tail, 502);
+    return new MarketError('AI 模型回應失敗（HTTP ' + status + '）；請檢查模型名稱、端點與帳號方案。' + tail, 502);
   }
   async function chat(body) {
     if (!config.apiKey) throw new MarketError('尚未設定 AI 模型金鑰；可使用本機分析模式，或先在智能體設定填入金鑰。', 400);

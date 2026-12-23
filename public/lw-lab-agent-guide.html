@@ -302,6 +302,7 @@
         <tbody>
           <tr><td>金鑰無效或權限不足（HTTP 401／403）</td><td>金鑰打錯、含空白、已刪除，或站點方案未啟用</td><td>重新複製金鑰再存一次；到站點後台確認金鑰狀態與方案</td></tr>
           <tr><td>端點或模型名稱不存在（HTTP 404）</td><td>端點少了 <code>/v1</code>、填錯站點，或免費模型已改名／下架</td><td>對照上方站點卡片的端點；到站點模型列表複製最新模型 ID（OpenRouter 找 <code>:free</code>）</td></tr>
+          <tr><td>額度或餘額不足（HTTP 402）</td><td>此站點或模型需要付費額度（例如 OpenRouter 選到非 :free 模型、免費額度用完，或帳號餘額為 0）</td><td>改用免費模型（OpenRouter 選 <code>:free</code> 模型、Google Gemini 免費額度、Groq 或本機 Ollama），或到站點加值後再試</td></tr>
           <tr><td>請求過於頻繁或額度不足（HTTP 429）</td><td>免費層每分鐘／每日上限已到</td><td>稍等再試、換一個模型，或改用其他免費站點／本機 Ollama</td></tr>
           <tr><td>無法連線 AI 模型端點／回應逾時</td><td>網路不通、站點暫時異常，或本機 Ollama 沒啟動</td><td>檢查網路與站點狀態；Ollama 使用者確認服務執行中（<code>ollama list</code>）</td></tr>
           <tr><td>模型沒有回覆內容</td><td>模型拒答或回傳空白</td><td>重試一次、換模型，或把問題問更具體</td></tr>
