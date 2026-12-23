@@ -54,6 +54,10 @@ check('MSI 建立桌面與開始功能表捷徑', /DesktopFolder/.test(wxs) && /
 check('MSI 清除舊版未簽章安裝器殘留', /RemoveLegacyLauncherExe/.test(wxs) && /RemoveLegacyUninstallerExe/.test(wxs));
 check('MSI 清除舊版解除安裝登錄項（避免「已安裝的應用程式」出現重複項目）',
   /RemoveLegacyUninstallEntry/.test(wxs) && /TrendTradingWorkbench/.test(wxs));
+check('MSI 明確宣告 runtime 目錄，讓舊版多層殘留有可指向的目錄 ID',
+  /Id="RuntimeFolder"/.test(wxs) && /Id="LegacyNestedRuntimeDir"/.test(wxs));
+check('MSI 清除舊版留下的多層 runtime\\runtime\\node.exe（約 91MB 重複執行環境）',
+  /RemoveLegacyNestedRuntime/.test(wxs) && /RemoveLegacyNestedRuntimeFolder/.test(wxs));
 check('MSI 定義檔未出現 powershell.exe', !/powershell\.exe|powershell\s+-/i.test(wxs));
 check('MSI 定義檔未引用自撰執行檔（無 Binary／File SourceFile 指向 .exe）', !/SourceFile="[^"]*\.exe"/i.test(wxs));
 check('建置腳本改用 WiX 打包', /wix build/.test(buildScript));

@@ -34,6 +34,11 @@
   UpgradeCode 固定，並啟用 `AllowSameVersionUpgrades`，因此跨版本與同版本重建都會由 MajorUpgrade
   覆蓋安裝，不會在「新增或移除程式」裡並存兩個項目；安裝時會移除舊版 .NET 安裝器留下的
   `啟動.exe`／`卸載.exe`（這兩個未簽章 PE 會被防毒軟體刪除）。
+- **舊版殘留清除**：MSI 在安裝時會移除舊 .NET 安裝器留下的 `啟動.exe`／`卸載.exe`、
+  `README.md`／`FEATURES.md`／`.gitignore`、失效的解除安裝登錄項，以及多一層的
+  `runtime\runtime\node.exe`（約 91MB 的重複執行環境）與其空目錄。
+  要指向多層路徑必須明確宣告 `runtime` 目錄（WiX v6 的 `Files` 收割會自動產生目錄 ID、無法引用），
+  因此載荷改用 `Files` + `Exclude` 子元素分組收割，把 `runtime` 單獨收進 RuntimeFolder。
 - **建置工具鏈**：WiX v6 改以 NuGet 官方的 dotnet tool 套件取得（純檔案下載，不需 msiexec 行政解壓），
   避免 CI runner 上 `msiexec /a` 以 1603 失敗；建置腳本仍保留 MSI 解壓作為後備路線。
 - **node.exe 隨附**：安裝包內含 runtime/node.exe，離線也能安裝，不需連線下載。

@@ -30,6 +30,11 @@
       <Directory Id="ProgramsFolder" Name="Programs">
         <Directory Id="INSTALLFOLDER" Name="趨勢交易分析工具">
           <Directory Id="DataFolder" Name="data" />
+          <!-- 隨附的 Node 執行環境（離線也能安裝）。明確宣告才能取得已知 ID，
+               進而指向舊版 .NET 安裝器留下的多一層空目錄 runtime\runtime。 -->
+          <Directory Id="RuntimeFolder" Name="runtime">
+            <Directory Id="LegacyNestedRuntimeDir" Name="runtime" />
+          </Directory>
         </Directory>
       </Directory>
     </StandardDirectory>
@@ -38,9 +43,15 @@
     </StandardDirectory>
     <StandardDirectory Id="DesktopFolder" />
 
-    <!-- 應用程式檔案（node.exe、腳本、前端資源） -->
+    <!-- 應用程式檔案（node.exe、腳本、前端資源）。runtime 子目錄另外收割到明確宣告的
+         RuntimeFolder，讓「舊版留下的 runtime\runtime」有可指向的目錄 ID。 -->
     <ComponentGroup Id="AppPayload" Directory="INSTALLFOLDER">
-      <Files Include="$(PayloadDir)\**" />
+      <Files Include="$(PayloadDir)\**">
+        <Exclude Files="$(PayloadDir)\runtime\**" />
+      </Files>
+    </ComponentGroup>
+    <ComponentGroup Id="RuntimePayload" Directory="RuntimeFolder">
+      <Files Include="$(PayloadDir)\runtime\**" />
     </ComponentGroup>
 
     <!-- 清掉舊版（未簽章 .NET）安裝器留下的可執行檔，避免被防毒軟體誤刪；
@@ -54,6 +65,9 @@
       <RemoveFile Id="RemoveLegacyFeatures" Name="FEATURES.md" On="install" />
       <RemoveFile Id="RemoveLegacyGitignore" Name=".gitignore" On="install" />
       <RemoveRegistryKey Id="RemoveLegacyUninstallEntry" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\TrendTradingWorkbench" Action="removeOnInstall" />
+      <!-- 舊版 .NET 安裝器留下的 runtime\runtime\node.exe（約 91MB 的重複執行環境） -->
+      <RemoveFile Id="RemoveLegacyNestedRuntime" Name="node.exe" Directory="LegacyNestedRuntimeDir" On="install" />
+      <RemoveFolder Id="RemoveLegacyNestedRuntimeFolder" Directory="LegacyNestedRuntimeDir" On="install" />
       <RegistryValue Root="HKCU" Key="Software\趨勢交易分析工具" Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
     </Component>
 
