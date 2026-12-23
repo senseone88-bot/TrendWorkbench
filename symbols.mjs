@@ -8,6 +8,8 @@ import http from 'node:http';
 import https from 'node:https';
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+// 快取格式版本：清單內容規則變更（例如移除權證）時遞增，舊快取立即失效重抓。
+const CACHE_SCHEMA = 2;
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36', Accept: 'application/json,text/plain,*/*' };
 const SUPPORTED = ['tw', 'us', 'crypto'];
 const LABEL = { tw: '台股（上市＋上櫃）', us: '美股', crypto: '加密貨幣' };
@@ -43,6 +45,16 @@ async function fetchText(url) {
 }
 async function fetchJson(url) { return JSON.parse(await fetchText(url)); }
 
+// 台股權證：上櫃權證代碼為 7xxxxx，名稱多以「購01／賣02／牛／熊」結尾
+const TW_WARRANT_CODE = /^7\d{5}$/;
+const TW_WARRANT_NAME = /[購賣]\d{1,2}$|[牛熊]$/;
+function isTaiwanWarrant(code, name) {
+  const c = String(code || '').trim();
+  if (TW_WARRANT_CODE.test(c)) return true;
+  if (c.length !== 6) return false;
+  return TW_WARRANT_NAME.test(String(name || '').trim());
+}
+
 function cleanName(name) {
   return String(name || '').replace(/,?\s*(Common Stock|Class [A-Z] Common Stock|Ordinary Shares?|Class [A-Z] Ordinary Shares?|Common Shares?|Class [A-Z] Shares?|American Depositary Shares?|Depositary Shares?)\s*$/i, '').trim();
 }
@@ -67,17 +79,20 @@ async function fetchTaiwan() {
   for (const r of listed) {
     const code = String((r && r.Code) || '').trim();
     if (!/^\d{4,6}[A-Z]?$/.test(code)) continue;
+    if (isTaiwanWarrant(code, r && r.Name)) continue;
     rows.push({ symbol: code + '.TW', name: cleanName(r.Name), exchange: 'TWSE' });
   }
   const otc = new Map();
   for (const r of otcRatio) {
     const code = String((r && r.SecuritiesCompanyCode) || '').trim();
     if (!/^\d{4,6}[A-Z]?$/.test(code)) continue;
+    if (isTaiwanWarrant(code, r && r.CompanyName)) continue;
     otc.set(code, { symbol: code + '.TWO', name: cleanName(r.CompanyName), exchange: 'TPEx' });
   }
   for (const r of otcQuotes) {
     const code = String((r && r.SecuritiesCompanyCode) || '').trim();
     if (!/^\d{4,6}[A-Z]?$/.test(code)) continue;
+    if (isTaiwanWarrant(code, r && r.CompanyName)) continue;
     if (!otc.has(code)) otc.set(code, { symbol: code + '.TWO', name: cleanName(r.CompanyName), exchange: 'TPEx' });
   }
   rows.push(...otc.values());
@@ -97,7 +112,7 @@ function parseNasdaqFile(text, isOther) {
     const testField = isOther ? String(f[6] || '').trim() : String(f[3] || '').trim();
     if (testField.toUpperCase() === 'Y') continue;
     if (!/^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol)) continue;
-    if (/Warrant|Preferred|\bUnit\b|\bRight\b/i.test(name)) continue;
+    if (/Warrant|Preferred|\bUnits?\b|\bRights?\b/i.test(name)) continue;
     const exch = isOther ? ({ N: 'NYSE', A: 'AMEX', P: 'NYSE Arca', Z: 'Cboe BZX', V: 'IEX' }[String(f[2] || '').trim()] || 'NYSE') : 'NASDAQ';
     rows.push({ symbol, name: cleanName(name), exchange: exch });
   }
@@ -144,7 +159,7 @@ export function createSymbolDirectory({ dataDir, now = () => Date.now() }) {
     const hit = mem.get(key);
     if (hit && now() - hit.at < CACHE_TTL_MS) return { ...hit.payload, cached: true };
     const cached = await readCache(key);
-    if (cached && Array.isArray(cached.symbols) && cached.symbols.length && now() - Number(cached.updatedAt || 0) < CACHE_TTL_MS) {
+    if (cached && cached.schema === CACHE_SCHEMA && Array.isArray(cached.symbols) && cached.symbols.length && now() - Number(cached.updatedAt || 0) < CACHE_TTL_MS) {
       const payload = { market: key, label: LABEL[key], source: cached.source, updatedAt: cached.updatedAt, symbols: cached.symbols };
       mem.set(key, { at: now(), payload });
       return { ...payload, cached: true };
@@ -152,7 +167,7 @@ export function createSymbolDirectory({ dataDir, now = () => Date.now() }) {
     let fetched;
     try { fetched = await FETCHERS[key](); }
     catch (e) {
-      if (cached && Array.isArray(cached.symbols) && cached.symbols.length) {
+      if (cached && cached.schema === CACHE_SCHEMA && Array.isArray(cached.symbols) && cached.symbols.length) {
         const payload = { market: key, label: LABEL[key], source: String(cached.source || '') + '（來源暫時無法連線，使用快取）', updatedAt: cached.updatedAt, symbols: cached.symbols };
         mem.set(key, { at: now(), payload });
         return { ...payload, cached: true, warning: '完整清單來源暫時無法連線，已使用本機快取。' };
@@ -164,7 +179,7 @@ export function createSymbolDirectory({ dataDir, now = () => Date.now() }) {
     const symbols = dedupe(fetched.rows).sort((a, b) => a.symbol.localeCompare(b.symbol));
     const payload = { market: key, label: LABEL[key], source: fetched.source, updatedAt: now(), symbols };
     mem.set(key, { at: now(), payload });
-    await writeCache(key, payload);
+    await writeCache(key, { schema: CACHE_SCHEMA, ...payload });
     return { ...payload, cached: false };
   }
   return { list, supported: () => SUPPORTED.slice() };
