@@ -146,8 +146,8 @@
     loading: false, token: 0, errors: [], lastLoadedAt: null,
     liveTimer: null, liveBusy: false, liveInfo: null, symbols: {},
     show: defaultShow(), indPanelOpen: false,
-    news: { open: false, loading: false, seq: 0, keyword: '', items: [], sources: [], fetchedAt: '', cached: false, stale: false, timer: null },
-    agent: { open: false, busy: false, settingsOpen: false, bannerExpanded: false, messages: [], config: null, configLoaded: false }
+    news: { open: false, loading: false, seq: 0, keyword: '', items: [], sources: [], fetchedAt: '', cached: false, stale: false, staleReason: '', timer: null },
+    agent: { open: false, busy: false, settingsOpen: false, bannerExpanded: false, messages: [], config: null, configLoaded: false, configError: '', reqSeq: 0 }
   };
 
   // ---------- 偏好設定 ----------
@@ -766,8 +766,9 @@
   }
 
   // ---------- 載入 K 線 ----------
-  function getJson(url) {
-    return fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store' }).then(function (r) {
+  function isTimeoutError(e) { return !!(e && (e.name === 'TimeoutError' || e.name === 'AbortError')); }
+  function getJson(url, timeoutMs) {
+    return fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs || 60000) }).then(function (r) {
       return r.text().then(function (text) {
         var data = {};
         if (text) { try { data = JSON.parse(text); } catch (e) { if (r.ok) throw new Error('伺服器回應格式無效'); } }
@@ -775,10 +776,10 @@
         if (!data || typeof data !== 'object') throw new Error('伺服器回應格式無效');
         return data;
       });
-    });
+    }).catch(function (e) { if (isTimeoutError(e)) throw new Error('請求逾時，請稍後再試。'); throw e; });
   }
-  function postJson(url, body) {
-    return fetch(url, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), cache: 'no-store' }).then(function (r) {
+  function postJson(url, body, timeoutMs) {
+    return fetch(url, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), cache: 'no-store', signal: AbortSignal.timeout(timeoutMs || 60000) }).then(function (r) {
       return r.text().then(function (text) {
         var data = {};
         if (text) { try { data = JSON.parse(text); } catch (e) { if (r.ok) throw new Error('伺服器回應格式無效'); } }
@@ -786,7 +787,7 @@
         if (!data || typeof data !== 'object') throw new Error('伺服器回應格式無效');
         return data;
       });
-    });
+    }).catch(function (e) { if (isTimeoutError(e)) throw new Error('請求逾時，請稍後再試。'); throw e; });
   }
 
   // ---------- 右側抽屜共用（新聞／智能體） ----------
@@ -837,6 +838,7 @@
     state.news.fetchedAt = data.fetchedAt || '';
     state.news.cached = !!data.cached;
     state.news.stale = !!data.stale;
+    state.news.staleReason = data.staleReason || '';
     if (!items.length) {
       var empty = document.createElement('div'); empty.className = 'lab-news-empty';
       empty.textContent = state.news.keyword ? ('目前沒有找到「' + state.news.keyword + '」的相關新聞，可按右上角重新整理再試一次。') : '目前沒有找到此標的的相關新聞，可按右上角重新整理再試一次。';
@@ -867,9 +869,9 @@
       if (Number.isFinite(ft)) {
         var d = new Date(ft);
         function p2(x) { return String(x).padStart(2, '0'); }
-        parts.push('更新 ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()));
+        parts.push('更新 ' + (d.getMonth() + 1) + '/' + d.getDate() + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()));
       }
-      if (state.news.stale) parts.push('離線快取（來源暫時無法連線）');
+      if (state.news.stale) parts.push(state.news.staleReason ? ('上次結果（' + state.news.staleReason + '）') : '離線快取（來源暫時無法連線）');
       else if (state.news.cached) parts.push('伺服器快取（3 分鐘內）');
       foot.textContent = parts.join(' · ');
     }
@@ -886,14 +888,19 @@
       url = '/api/news?symbol=' + encodeURIComponent(m.symbol || state.symbol || '') + '&market=' + encodeURIComponent(m.market || state.market || '') + '&name=' + encodeURIComponent(m.name || '') + '&limit=30';
     }
     if (refresh) url += '&refresh=1';
-    getJson(url).then(function (data) {
+    getJson(url, 90000).then(function (data) {
       if (token !== state.news.seq) return;
       state.news.loading = false; if (btn) btn.disabled = false;
-      setNewsStatus('', '');
       renderNews(data);
+      if (data && data.stale && refresh && data.warning) setNewsStatus(data.warning, 'error');
+      else if (data && data.partial && Array.isArray(data.warnings) && data.warnings.length && data.items && data.items.length) setNewsStatus('部分新聞來源失敗：' + data.warnings.join('；').slice(0, 160), 'error');
+      else setNewsStatus('', '');
     }).catch(function (e) {
       if (token !== state.news.seq) return;
       state.news.loading = false; if (btn) btn.disabled = false;
+      state.news.items = []; state.news.sources = []; state.news.fetchedAt = ''; state.news.cached = false; state.news.stale = false; state.news.staleReason = '';
+      var list = $('lab-news-list'); if (list) list.textContent = '';
+      var foot = $('lab-news-foot'); if (foot) foot.textContent = '';
       setNewsStatus('新聞載入失敗：' + (e && e.message ? e.message : e), 'error');
     });
   }
@@ -937,6 +944,8 @@
     if (btn) btn.setAttribute('aria-expanded', 'false');
     if (state.news.timer) { clearInterval(state.news.timer); state.news.timer = null; }
     state.news.seq++;
+    state.news.loading = false;
+    var rb = $('lab-news-refresh'); if (rb) rb.disabled = false;
   }
   function bindNewsEvents() {
     var btn = $('lab-news-toggle'); if (btn) btn.addEventListener('click', function () { if (state.news.open) closeNews(); else openNews(); });
@@ -976,6 +985,7 @@
       var p = (c.providers || []).filter(function (x) { return x.id === c.provider; })[0];
       return 'AI 模型：' + (p ? p.label : c.provider) + ' · ' + c.model + '（金鑰 ' + c.keyMasked + '）';
     }
+    if (state.agent.configError) return '無法讀取 AI 設定，暫以本機技術分析模式 · 內容僅供參考，不構成投資建議';
     return '本機技術分析模式 · 內容僅供參考，不構成投資建議';
   }
   function updateAgentFoot() { var el = $('lab-agent-foot'); if (el) el.textContent = agentModeText(); }
@@ -998,10 +1008,11 @@
     host.textContent = '';
     var cfg = state.agent.config;
     var has = !!(cfg && cfg.hasKey);
+    var configError = !has && !!state.agent.configError;
     if (!has) state.agent.bannerExpanded = false;
     var expanded = has && !!state.agent.bannerExpanded;
     var compact = has && !expanded;
-    host.className = 'lab-agent-banner' + (has ? ' ai' : '') + (compact ? ' compact' : '');
+    host.className = 'lab-agent-banner' + (has ? ' ai' : '') + (compact ? ' compact' : '') + (configError ? ' err' : '');
     var p = (has && cfg.providers) ? cfg.providers.filter(function (x) { return x.id === cfg.provider; })[0] : null;
     var label = p ? p.label : (has ? cfg.provider : '');
     if (compact) {
@@ -1026,14 +1037,18 @@
       main.textContent = 'AI 模型已啟用：' + label + ' · ' + cfg.model;
       text.appendChild(main);
       var sub = document.createElement('small'); sub.textContent = '金鑰 ' + cfg.keyMasked + '（只存本機）；對話會送到此站點。'; text.appendChild(sub);
+    } else if (configError) {
+      main.textContent = '無法讀取 AI 設定：' + state.agent.configError;
+      text.appendChild(main);
+      var subErr = document.createElement('small'); subErr.textContent = '目前暫以本機技術分析模式回覆；請確認本機服務正常後重試。'; text.appendChild(subErr);
     } else {
       main.textContent = '目前使用本機技術分析模式（未設定 AI 金鑰）';
       text.appendChild(main);
       var sub2 = document.createElement('small'); sub2.textContent = '想改用生成式 AI 對話？可從 Gemini／Groq／OpenRouter／本機 Ollama 免費站點申請金鑰。'; text.appendChild(sub2);
     }
     host.appendChild(text);
-    var b = document.createElement('button'); b.type = 'button'; b.className = 'lab-btn lab-small' + (has ? '' : ' lab-primary'); b.id = 'lab-agent-banner-btn'; b.textContent = has ? '變更設定' : '立即設定 AI 模型';
-    b.addEventListener('click', function () { setAgentView(true); });
+    var b = document.createElement('button'); b.type = 'button'; b.className = 'lab-btn lab-small' + (has ? '' : ' lab-primary'); b.id = 'lab-agent-banner-btn'; b.textContent = has ? '變更設定' : configError ? '重試讀取' : '立即設定 AI 模型';
+    b.addEventListener('click', function () { if (configError) { setAgentConfigMsg('讀取中…', false); loadAgentConfig(); } else setAgentView(true); });
     host.appendChild(b);
     var a = document.createElement('a'); a.href = '/lw-lab-agent-guide.html'; a.target = '_blank'; a.rel = 'noopener'; a.id = 'lab-agent-banner-guide'; a.textContent = '免費 API 站點與教學 ↗';
     host.appendChild(a);
@@ -1062,16 +1077,23 @@
     updateProviderHint();
     updateAgentFoot();
     updateAgentBanner();
+    if (cfg.configWarning) setAgentConfigMsg(cfg.configWarning + '；儲存時會先將原檔備份為 agent.json.bak。', true);
+    else setAgentConfigMsg('', false);
   }
   function loadAgentConfig() {
-    return getJson('/api/agent/config').then(function (cfg) {
-      state.agent.config = cfg; state.agent.configLoaded = true; applyAgentConfigUI(); return cfg;
+    return getJson('/api/agent/config', 15000).then(function (cfg) {
+      state.agent.config = cfg; state.agent.configLoaded = true; state.agent.configError = '';
+      applyAgentConfigUI(); return cfg;
     }).catch(function (e) {
-      state.agent.configLoaded = false; setAgentConfigMsg('讀取設定失敗：' + (e && e.message ? e.message : e), true); return null;
+      var msg = (e && e.message ? e.message : String(e));
+      state.agent.configLoaded = false; state.agent.configError = msg;
+      setAgentConfigMsg('讀取設定失敗：' + msg, true);
+      updateAgentFoot(); updateAgentBanner();
+      return null;
     });
   }
   function saveAgentConfig(clearKey) {
-    var cfg = state.agent.config; if (!cfg) { loadAgentConfig(); return; }
+    var cfg = state.agent.config; if (!cfg) { setAgentConfigMsg(clearKey ? '尚未成功讀取 AI 設定，金鑰未清除；請返回聊天檢視按「重試讀取」後再試。' : '尚未成功讀取 AI 設定，請返回聊天檢視按「重試讀取」後再試。', true); return; }
     var sel = $('lab-agent-provider'), base = $('lab-agent-base'), model = $('lab-agent-model'), key = $('lab-agent-key');
     var body = { provider: sel ? sel.value : cfg.provider, baseUrl: base ? base.value.trim() : cfg.baseUrl, model: model ? model.value.trim() : cfg.model };
     if (clearKey) body.clearKey = true;
@@ -1119,9 +1141,12 @@
     });
     if (report.disclaimer) bubble.appendChild(el('div', 'lab-report-note', report.disclaimer));
   }
+  var localSnapshotError = '';
   function localSnapshot() {
-    if (!window.LWLabAgent || !state.candles.length || !state.indicators) return null;
-    try { return window.LWLabAgent.buildSnapshot(state.candles, state.indicators, state.meta || {}, state.interval); } catch (e) { recordSeriesError('agent', e); return null; }
+    localSnapshotError = '';
+    if (!window.LWLabAgent) { localSnapshotError = '本機分析模組尚未載入，請重新整理頁面後再試。'; return null; }
+    if (!state.candles.length || !state.indicators) return null;
+    try { return window.LWLabAgent.buildSnapshot(state.candles, state.indicators, state.meta || {}, state.interval); } catch (e) { recordSeriesError('agent', e); localSnapshotError = '本機分析失敗：' + (e && e.message ? e.message : String(e)); return null; }
   }
   function localReportText(snapshot) {
     if (!snapshot) return '目前尚未載入可分析的 K 線資料。';
@@ -1140,13 +1165,13 @@
     if (input) input.disabled = !!state.agent.busy;
   }
   function welcomeAgent() {
-    state.agent.messages = [{ role: 'assistant', text: AGENT_WELCOME, report: null }];
+    state.agent.messages = [{ role: 'assistant', text: AGENT_WELCOME, report: null, welcome: true }];
     renderAgentMessages();
   }
   function runQuickAnalysis() {
     if (state.agent.busy) return;
     var snap = localSnapshot();
-    if (!snap) { appendAgent('error', '目前尚未載入 K 線資料，請先載入標的。'); return; }
+    if (!snap) { appendAgent('error', localSnapshotError || '目前尚未載入 K 線資料，請先載入標的。'); return; }
     appendAgent('user', '快速分析');
     appendAgent('assistant', '', window.LWLabAgent.buildReport(snap));
   }
@@ -1156,17 +1181,18 @@
     var snap = localSnapshot();
     appendAgent('user', q);
     var input = $('lab-agent-input'); if (input) input.value = '';
-    if (!snap) { appendAgent('error', '目前尚未載入 K 線資料，請先載入標的後再問我。'); return; }
+    if (!snap) { appendAgent('error', localSnapshotError || '目前尚未載入 K 線資料，請先載入標的後再問我。'); return; }
     var cfg = state.agent.config;
     if (!(cfg && cfg.hasKey)) {
+      if (state.agent.configError) appendAgent('error', '無法讀取 AI 設定：' + state.agent.configError + '；本次改用本機分析回覆。');
       appendAgent('assistant', window.LWLabAgent.answerQuestion(q, snap));
       return;
     }
     state.agent.busy = true; updateAgentBusy();
     appendAgent('pending', '智能體思考中…');
-    var pendingIdx = state.agent.messages.length - 1;
+    var pendingMsg = state.agent.messages[state.agent.messages.length - 1];
     var history = state.agent.messages.slice(0, -1).filter(function (m) {
-      return (m.role === 'user' || m.role === 'assistant') && m.text;
+      return (m.role === 'user' || m.role === 'assistant') && m.text && !m.welcome;
     }).slice(-10).map(function (m) { return { role: m.role, content: m.text }; });
     var firstC = state.candles[0], lastC = state.candles[state.candles.length - 1];
     var context = {
@@ -1177,12 +1203,19 @@
       recentBars: window.LWLabAgent.recentBarsText ? window.LWLabAgent.recentBarsText(state.candles, 40) : '',
       summary: localReportText(snap)
     };
-    postJson('/api/agent/chat', { messages: history, context: context }).then(function (res) {
-      state.agent.messages[pendingIdx] = { role: 'assistant', text: String(res.reply || ''), report: null };
+    var seq = ++state.agent.reqSeq;
+    postJson('/api/agent/chat', { messages: history, context: context }, 60000).then(function (res) {
+      if (seq !== state.agent.reqSeq) return;
+      var reply = { role: 'assistant', text: String(res.reply || ''), report: null };
+      var idx = state.agent.messages.indexOf(pendingMsg);
+      if (idx >= 0) state.agent.messages[idx] = reply; else state.agent.messages.push(reply);
       state.agent.busy = false; updateAgentBusy(); renderAgentMessages();
     }).catch(function (e) {
+      if (seq !== state.agent.reqSeq) return;
       var msg = e && e.message ? e.message : String(e);
-      state.agent.messages[pendingIdx] = { role: 'error', text: 'AI 模型回覆失敗：' + msg, report: null };
+      var errMsg = { role: 'error', text: 'AI 模型回覆失敗：' + msg, report: null };
+      var idx = state.agent.messages.indexOf(pendingMsg);
+      if (idx >= 0) state.agent.messages[idx] = errMsg; else state.agent.messages.push(errMsg);
       state.agent.busy = false; updateAgentBusy(); renderAgentMessages();
       appendAgent('assistant', '（改以本機分析回覆）\n' + window.LWLabAgent.answerQuestion(q, snap));
     });
@@ -1209,7 +1242,7 @@
     setAgentView(false);
   }
   function newAgentChat() {
-    state.agent.busy = false; updateAgentBusy(); setAgentConfigMsg('', false); setAgentView(false); welcomeAgent();
+    state.agent.reqSeq++; state.agent.busy = false; updateAgentBusy(); setAgentConfigMsg('', false); setAgentView(false); welcomeAgent();
   }
   function bindAgentEvents() {
     var btn = $('lab-agent-toggle'); if (btn) btn.addEventListener('click', function () { if (state.agent.open) closeAgent(); else openAgent(); });
@@ -1223,7 +1256,7 @@
     });
     var sel = $('lab-agent-provider');
     if (sel) sel.addEventListener('change', function () {
-      var cfg = state.agent.config; if (!cfg) return;
+      var cfg = state.agent.config; if (!cfg) { setAgentConfigMsg('尚未成功讀取 AI 設定，請返回聊天檢視按「重試讀取」後再試。', true); return; }
       var p = (cfg.providers || []).filter(function (x) { return x.id === sel.value; })[0]; if (!p) return;
       var base = $('lab-agent-base'), model = $('lab-agent-model');
       if (base) base.value = p.defaultBaseUrl || '';

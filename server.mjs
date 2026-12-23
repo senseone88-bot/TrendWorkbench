@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import { fork } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, resolve, relative, extname } from 'node:path';
@@ -98,6 +99,13 @@ async function shutdown(){
 }
 function scheduleExit(ms){clearTimeout(exitTimer);exitTimer=setTimeout(shutdown,ms);}
 
+function cspFor(html){
+  const hashes=[];
+  const re=/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
+  let m;
+  while((m=re.exec(html))){ if(m[1].trim()) hashes.push("'sha256-"+createHash('sha256').update(m[1],'utf8').digest('base64')+"'"); }
+  return ["default-src 'self'","script-src 'self'"+(hashes.length?' '+hashes.join(' '):''),"style-src 'self' 'unsafe-inline'","img-src 'self' data: blob:","connect-src 'self'","font-src 'self' data:","base-uri 'none'","object-src 'none'","frame-ancestors 'none'","form-action 'self'"].join('; ');
+}
 const server=http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','no-referrer');
@@ -114,7 +122,7 @@ const server=http.createServer(async(req,res)=>{
   }
   try{
     const url=new URL(req.url||'/',origin);
-    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.3.6',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
+    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.3.7',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
     if(url.pathname==='/session'){
       if(req.method!=='GET')return json(res,405,{error:'GET required'});
       const fetchSite=req.headers['sec-fetch-site'];
@@ -141,7 +149,11 @@ const server=http.createServer(async(req,res)=>{
       return json(res,200,await marketRequest(()=>searchInstruments(market,q)));
     }
     if(url.pathname==='/api/live-quote')return json(res,200,await marketRequest(()=>getWorkbenchLiveQuote(url.searchParams)));
-    if(url.pathname==='/api/news')return json(res,200,await marketRequest(()=>getNews(url.searchParams)));
+    if(url.pathname==='/api/news'){
+      const fetchSite=req.headers['sec-fetch-site'];
+      if(fetchSite&&!['same-origin','none'].includes(fetchSite))return json(res,403,{error:'Local origin only'});
+      return json(res,200,await marketRequest(()=>getNews(url.searchParams)));
+    }
     if(url.pathname==='/api/battle'){
       try{return json(res,200,await marketRequest(()=>getBattleTape(url.searchParams)));}
       catch(error){if(error instanceof RangeError)throw new MarketError(error.message,400);throw error;}
@@ -250,8 +262,11 @@ const server=http.createServer(async(req,res)=>{
     if(!info.isFile())return json(res,404,{error:'Not found'});
     const type=mime[extname(asset)];
     if(!type)return json(res,404,{error:'Not found'});
-    res.writeHead(200,{'Content-Type':type,'Content-Length':info.size,'Cache-Control':'no-cache'});
-    res.end(req.method==='HEAD'?undefined:await readFile(asset));
+    const body=await readFile(asset);
+    const headers={'Content-Type':type,'Content-Length':info.size,'Cache-Control':'no-cache'};
+    if(type.startsWith('text/html'))headers['Content-Security-Policy']=cspFor(body.toString('utf8'));
+    res.writeHead(200,headers);
+    res.end(req.method==='HEAD'?undefined:body);
   }catch(error){
     if(error?.code==='ENOENT')return json(res,404,{error:'Not found'});
     const status=error instanceof MarketError?error.status:502;

@@ -1,6 +1,6 @@
 // agent.mjs：圖表智能體的 AI 模型設定與代理呼叫（OpenAI 相容／Anthropic）
 // 未設定金鑰時由前端改用本機規則分析；金鑰只存在本機 data/agent.json，回應一律遮罩。
-import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, unlinkSync, chmodSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MarketError } from './market-data.mjs';
 
@@ -23,11 +23,11 @@ const SYSTEM_PROMPT = [
 
 function maskKey(key) {
   if (!key) return '';
-  if (key.length <= 8) return '••••';
+  if (key.length < 16) return '••••';
   return key.slice(0, 4) + '…' + key.slice(-4);
 }
 function normalize(saved) {
-  var provider = saved && PROVIDERS[saved.provider] ? saved.provider : 'openai';
+  var provider = saved && Object.prototype.hasOwnProperty.call(PROVIDERS, saved.provider) ? saved.provider : 'openai';
   var def = PROVIDERS[provider];
   return {
     provider: provider,
@@ -36,30 +36,52 @@ function normalize(saved) {
     apiKey: String((saved && saved.apiKey) || '')
   };
 }
-function isHttpUrl(value) {
-  try { var u = new URL(value); return u.protocol === 'http:' || u.protocol === 'https:'; } catch (error) { return false; }
+function baseUrlError(value) {
+  var u;
+  try { u = new URL(value); } catch (error) { return 'API 端點必須是有效的 http(s) 網址。'; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return 'API 端點必須是有效的 http(s) 網址。';
+  var host = u.hostname.toLowerCase();
+  var loopback = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  if (!loopback && u.protocol !== 'https:') return 'API 端點除了本機（localhost／127.0.0.1）以外必須使用 https。';
+  var blocked = /^169\.254\./.test(host) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) || /^fe80:/i.test(host) ||
+    host === '0.0.0.0' || host === '[::]' || host === 'metadata.google.internal' || host === 'instance-data' || /^metadata[.-]/i.test(host);
+  if (!loopback && blocked) return 'API 端點不可指向 link-local 或中繼資料位址。';
+  return '';
 }
 
 export function createAgentService({ dataDir }) {
   var file = join(dataDir, 'agent.json');
+  var loadWarning = '';
   var config = load();
   function load() {
     try {
       if (existsSync(file)) {
         var raw = JSON.parse(readFileSync(file, 'utf8'));
         if (raw && typeof raw === 'object') return normalize(raw);
+        loadWarning = 'agent.json 內容無效，已改用預設值（尚未覆寫原檔）';
       }
-    } catch (error) {}
+    } catch (error) {
+      if (!(error && error.code === 'ENOENT')) {
+        loadWarning = '無法讀取 agent.json' + (error && error.code ? '（' + error.code + '）' : '') + '，已改用預設值（尚未覆寫原檔）';
+      }
+    }
     return normalize({});
   }
-  function persist() {
+  function persist(next) {
+    var tmp = file + '.tmp';
     try {
-      mkdirSync(dataDir, { recursive: true });
-      var tmp = file + '.tmp';
-      writeFileSync(tmp, JSON.stringify(config), { encoding: 'utf8', mode: 0o600 });
+      mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+      try { unlinkSync(tmp); } catch (error) {}
+      writeFileSync(tmp, JSON.stringify(next), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       renameSync(tmp, file);
+      if (process.platform !== 'win32') {
+        try { chmodSync(dataDir, 0o700); } catch (error) {}
+        try { chmodSync(file, 0o600); } catch (error) {}
+      }
     } catch (error) {
-      throw new MarketError('無法儲存智能體設定，請檢查 data 目錄權限。', 500);
+      try { unlinkSync(tmp); } catch (e2) {}
+      var code = error && error.code ? '（' + error.code + '）' : '';
+      throw new MarketError('無法儲存智能體設定' + code + '，請檢查 data 目錄權限。', 500);
     }
   }
   function view() {
@@ -69,6 +91,7 @@ export function createAgentService({ dataDir }) {
       model: config.model,
       hasKey: !!config.apiKey,
       keyMasked: maskKey(config.apiKey),
+      configWarning: loadWarning || '',
       providers: Object.keys(PROVIDERS).map(function (id) {
         return { id: id, label: PROVIDERS[id].label, defaultBaseUrl: PROVIDERS[id].baseUrl, defaultModel: PROVIDERS[id].model };
       })
@@ -76,13 +99,17 @@ export function createAgentService({ dataDir }) {
   }
   function save(body) {
     body = body && typeof body === 'object' ? body : {};
-    var provider = typeof body.provider === 'string' && PROVIDERS[body.provider] ? body.provider : config.provider;
+    var provider;
+    if (body.provider !== undefined && body.provider !== null && body.provider !== '') {
+      if (typeof body.provider !== 'string' || !Object.prototype.hasOwnProperty.call(PROVIDERS, body.provider)) throw new MarketError('不支援的 AI 供應商。', 400);
+      provider = body.provider;
+    } else provider = config.provider;
     var def = PROVIDERS[provider];
     var switched = provider !== config.provider;
     var baseUrl = body.baseUrl !== undefined ? String(body.baseUrl || '').trim() : (switched ? def.baseUrl : config.baseUrl);
     var model = body.model !== undefined ? String(body.model || '').trim() : (switched ? def.model : config.model);
     baseUrl = baseUrl.replace(/\/+$/, '');
-    if (baseUrl && !isHttpUrl(baseUrl)) throw new MarketError('API 端點必須是有效的 http(s) 網址。', 400);
+    if (baseUrl) { var urlError = baseUrlError(baseUrl); if (urlError) throw new MarketError(urlError, 400); }
     if (baseUrl.length > 300) throw new MarketError('API 端點過長。', 400);
     if (model.length > 120) throw new MarketError('模型名稱過長。', 400);
     if (!baseUrl) baseUrl = def.baseUrl;
@@ -95,8 +122,11 @@ export function createAgentService({ dataDir }) {
       if (apiKey.length > 400) throw new MarketError('API 金鑰過長。', 400);
       if (/\s/.test(apiKey)) throw new MarketError('API 金鑰格式無效。', 400);
     }
-    config = { provider: provider, baseUrl: baseUrl, model: model, apiKey: apiKey };
-    persist();
+    var next = { provider: provider, baseUrl: baseUrl, model: model, apiKey: apiKey };
+    if (loadWarning && existsSync(file)) { try { copyFileSync(file, file + '.bak'); } catch (error) {} }
+    persist(next);
+    config = next;
+    loadWarning = '';
     return view();
   }
   function cleanMessages(list) {
@@ -106,6 +136,7 @@ export function createAgentService({ dataDir }) {
       var content = String(item.content || '').trim().slice(0, 4000);
       return content ? { role: item.role, content: content } : null;
     }).filter(Boolean);
+    while (out.length && out[0].role !== 'user') out.shift();
     return out;
   }
   function buildContextText(ctx) {
@@ -124,16 +155,35 @@ export function createAgentService({ dataDir }) {
     if (recent) lines.push('最近 K 線（由舊到新，格式：日期 時間 O H L C V）：\n' + recent);
     return lines.join('\n');
   }
+  async function readLimitedText(res, maxBytes) {
+    if (!res || !res.body) return '';
+    var reader = res.body.getReader(), chunks = [], size = 0;
+    try {
+      while (true) {
+        var part = await reader.read();
+        if (part.done) break;
+        chunks.push(part.value); size += part.value.length;
+        if (size > maxBytes) { try { await reader.cancel(); } catch (error) {} break; }
+      }
+    } finally { try { reader.releaseLock(); } catch (error) {} }
+    return Buffer.concat(chunks.map(function (c) { return Buffer.from(c); })).toString('utf8').slice(0, maxBytes);
+  }
+  async function parseJsonResponse(res) {
+    var raw = await readLimitedText(res, 1024 * 1024);
+    try { return JSON.parse(raw); } catch (error) {
+      throw new MarketError('AI 模型回應格式無效（非 JSON），請確認端點路徑與模型是否正確。', 502);
+    }
+  }
   async function callOpenAI(system, messages) {
     var url = config.baseUrl + '/chat/completions';
     var res = await fetch(url, {
-      method: 'POST',
+      method: 'POST', redirect: 'error',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + config.apiKey },
       body: JSON.stringify({ model: config.model, messages: [{ role: 'system', content: system }].concat(messages), max_tokens: 900, temperature: 0.3 }),
       signal: AbortSignal.timeout(45000)
     });
     if (!res.ok) throw await httpError(res);
-    var data = await res.json();
+    var data = await parseJsonResponse(res);
     var text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
     if (Array.isArray(text)) text = text.map(function (p) { return p && p.text ? p.text : ''; }).join('');
     return String(text || '');
@@ -141,19 +191,19 @@ export function createAgentService({ dataDir }) {
   async function callAnthropic(system, messages) {
     var url = config.baseUrl + '/v1/messages';
     var res = await fetch(url, {
-      method: 'POST',
+      method: 'POST', redirect: 'error',
       headers: { 'Content-Type': 'application/json', 'x-api-key': config.apiKey, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({ model: config.model, max_tokens: 900, system: system, messages: messages }),
       signal: AbortSignal.timeout(45000)
     });
     if (!res.ok) throw await httpError(res);
-    var data = await res.json();
+    var data = await parseJsonResponse(res);
     var parts = data && Array.isArray(data.content) ? data.content : [];
     return parts.map(function (p) { return p && p.type === 'text' ? p.text : ''; }).join('');
   }
   async function upstreamDetail(res) {
     var raw = '';
-    try { raw = await res.text(); } catch (error) { return ''; }
+    try { raw = await readLimitedText(res, 8192); } catch (error) { return ''; }
     var detail = '';
     try {
       var j = JSON.parse(raw);
@@ -185,12 +235,13 @@ export function createAgentService({ dataDir }) {
     var system = SYSTEM_PROMPT + (body.context ? '\n\n=== 目前圖表摘要 ===\n' + buildContextText(body.context) : '');
     var text;
     try {
-      var def = PROVIDERS[config.provider] || PROVIDERS.custom;
+      var def = Object.prototype.hasOwnProperty.call(PROVIDERS, config.provider) ? PROVIDERS[config.provider] : PROVIDERS.custom;
       text = def.protocol === 'anthropic' ? await callAnthropic(system, messages) : await callOpenAI(system, messages);
     } catch (error) {
       if (error instanceof MarketError) throw error;
       if (error && (error.name === 'TimeoutError' || error.name === 'AbortError')) throw new MarketError('AI 模型回應逾時，請稍後再試或改用本機分析。', 504);
-      throw new MarketError('無法連線 AI 模型端點，請檢查網路或設定。', 502);
+      var why = error && error.cause && (error.cause.code || error.cause.message) ? String(error.cause.code || error.cause.message) : (error && error.message ? String(error.message) : '');
+      throw new MarketError('無法連線 AI 模型端點，請檢查網路或設定。' + (why ? '（' + why.slice(0, 100) + '）' : ''), 502);
     }
     text = String(text || '').trim().slice(0, 6000);
     if (!text) throw new MarketError('AI 模型沒有回覆內容，請再試一次。', 502);

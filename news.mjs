@@ -6,15 +6,22 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const RSS_HEADERS = { 'User-Agent': UA, 'Accept': 'application/rss+xml,application/xml,text/xml,*/*', 'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.6' };
 const JSON_HEADERS = { 'User-Agent': UA, 'Accept': 'application/json,text/plain,*/*', 'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.6' };
 const TTL = 3 * 60 * 1000;
+const STALE_MAX = 30 * 60 * 1000;
 const MAX_CACHE = 80;
+const MAX_BODY = 1024 * 1024;
 const cache = new Map();
+
+function decodeCodePoint(cp) {
+  if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return '';
+  try { return String.fromCodePoint(cp); } catch (error) { return ''; }
+}
 
 function decodeEntities(s) {
   return String(s == null ? '' : s)
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
     .replace(/&#0*39;|&apos;/g, "'").replace(/&nbsp;/g, ' ')
-    .replace(/&#x([0-9a-fA-F]+);/g, function (m, h) { return String.fromCharCode(parseInt(h, 16)); })
-    .replace(/&#(\d+);/g, function (m, d) { return String.fromCharCode(Number(d)); })
+    .replace(/&#x([0-9a-fA-F]+);/g, function (m, h) { return decodeCodePoint(parseInt(h, 16)); })
+    .replace(/&#(\d+);/g, function (m, d) { return decodeCodePoint(Number(d)); })
     .replace(/&amp;/g, '&');
 }
 function cleanText(value, max) {
@@ -30,6 +37,7 @@ function tagValue(block, name) {
   return m ? m[1] : '';
 }
 function parseRss(xml, limit) {
+  if (!/<rss[\s>]/i.test(xml) && !/<feed[\s>]/i.test(xml)) throw new Error('RSS 格式無效');
   var items = [], re = /<item>([\s\S]*?)<\/item>/gi, m;
   while ((m = re.exec(xml)) && items.length < limit) {
     var block = m[1];
@@ -95,14 +103,29 @@ function googleQuery(name, symbol) {
   if (n && s && n.toUpperCase() !== s.toUpperCase()) return '"' + n + '" OR "' + s + '"';
   return n || s;
 }
-function asyncFetch(url, headers) {
-  return fetch(url, { headers: headers, redirect: 'follow', signal: AbortSignal.timeout(9000) }).then(function (res) {
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    return res;
-  });
+async function asyncFetch(url, headers) {
+  var res = await fetch(url, { headers: headers, redirect: 'follow', signal: AbortSignal.timeout(9000) });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res;
 }
-async function fetchText(url, headers) { return (await asyncFetch(url, headers)).text(); }
-async function fetchJson(url, headers) { return (await asyncFetch(url, headers)).json(); }
+async function readLimited(res, maxBytes) {
+  if (!res.body) return '';
+  var reader = res.body.getReader(), chunks = [], size = 0;
+  try {
+    while (true) {
+      var part = await reader.read();
+      if (part.done) break;
+      chunks.push(part.value); size += part.value.length;
+      if (size > maxBytes) { try { await reader.cancel(); } catch (error) {} break; }
+    }
+  } finally { try { reader.releaseLock(); } catch (error) {} }
+  return Buffer.concat(chunks.map(function (c) { return Buffer.from(c); })).toString('utf8').slice(0, maxBytes);
+}
+async function fetchText(url, headers) { return readLimited(await asyncFetch(url, headers), MAX_BODY); }
+async function fetchJson(url, headers) {
+  var text = await readLimited(await asyncFetch(url, headers), MAX_BODY);
+  try { return JSON.parse(text); } catch (error) { throw new Error('JSON 格式無效'); }
+}
 
 async function byGoogleNews(q, limit) {
   var url = 'https://news.google.com/rss/search?q=' + encodeURIComponent(q) + '&hl=zh-TW&gl=TW&ceid=TW:zh-Hant';
@@ -119,38 +142,38 @@ async function byYahooSearch(q, limit) {
 }
 
 async function fetchByQuery(q, limit) {
-  var failures = 0, first = null, result = { items: [], sources: [] };
+  var first = null, result = { items: [], sources: [] }, failed = [];
   var sources = [
-    function () { return byGoogleNews(q, limit); },
-    function () { return byYahooSearch(q, limit); }
+    { name: 'Google News', run: function () { return byGoogleNews(q, limit); } },
+    { name: 'Yahoo 搜尋', run: function () { return byYahooSearch(q, limit); } }
   ];
   for (var i = 0; i < sources.length; i++) {
     try {
-      result = await sources[i]();
-      if (result.items.length) return result;
-    } catch (error) { failures++; if (!first) first = error; }
+      result = await sources[i].run();
+      if (result.items.length) return { items: result.items, sources: result.sources, failed: failed };
+    } catch (error) { failed.push({ source: sources[i].name, reason: String(error && error.message || error).slice(0, 80) }); if (!first) first = error; }
   }
-  if (failures === sources.length) throw first || new Error('news unavailable');
-  return result;
+  if (failed.length >= sources.length) throw first || new Error('news unavailable');
+  return { items: result.items || [], sources: result.sources || [], failed: failed };
 }
 async function fetchBySymbol(market, symbol, name, limit) {
-  var failures = 0, first = null, result = { items: [], sources: [] };
+  var first = null, result = { items: [], sources: [] }, failed = [];
   var tasks = [
-    function () { return byGoogleNews(googleQuery(name, symbol), limit); },
-    function () { return byYahooRss(market, symbol, limit); },
-    function () { return byYahooSearch(name || symbol, limit); }
+    { name: 'Google News', run: function () { return byGoogleNews(googleQuery(name, symbol), limit); } },
+    { name: 'Yahoo Finance RSS', run: function () { return byYahooRss(market, symbol, limit); } },
+    { name: 'Yahoo 搜尋', run: function () { return byYahooSearch(name || symbol, limit); } }
   ];
   for (var i = 0; i < tasks.length; i++) {
     try {
-      result = await tasks[i]();
-      if (result.items.length) return result;
-    } catch (error) { failures++; if (!first) first = error; }
+      result = await tasks[i].run();
+      if (result.items.length) return { items: result.items, sources: result.sources, failed: failed };
+    } catch (error) { failed.push({ source: tasks[i].name, reason: String(error && error.message || error).slice(0, 80) }); if (!first) first = error; }
   }
-  if (failures === tasks.length) throw first || new Error('news unavailable');
-  return result;
+  if (failed.length >= tasks.length) throw first || new Error('news unavailable');
+  return { items: result.items || [], sources: result.sources || [], failed: failed };
 }
 function remember(key, value) {
-  cache.set(key, { expires: Date.now() + TTL, value: value });
+  cache.set(key, { expires: Date.now() + TTL, at: Date.now(), value: value });
   while (cache.size > MAX_CACHE) cache.delete(cache.keys().next().value);
 }
 
@@ -171,19 +194,34 @@ export async function getNews(params) {
   if (!refresh && hit && hit.expires > now) return Object.assign({}, hit.value, { cached: true, stale: false });
   try {
     var result = q ? await fetchByQuery(q, limit) : await fetchBySymbol(market, symbol, name, limit);
+    var failed = result.failed || [];
+    var warnings = failed.map(function (f) { return f.source + ' 失敗：' + f.reason; });
     if (!result.items.length && !q && name) {
-      var alt = await fetchByQuery(name, limit);
-      if (alt.items.length) result = alt;
+      try {
+        var alt = await fetchByQuery(name, limit);
+        if (alt.items.length) {
+          result = alt; failed = alt.failed || [];
+          warnings = failed.map(function (f) { return f.source + ' 失敗：' + f.reason; });
+        }
+      } catch (altError) { warnings.push('關鍵字備援查詢失敗：' + String(altError && altError.message || altError).slice(0, 80)); }
     }
+    var empty = !result.items.length;
+    if (empty) warnings.push('所有新聞來源目前都回傳 0 筆結果');
     var value = Object.assign(
       q ? { query: q } : { symbol: symbol, market: market, name: name },
-      { items: result.items, sources: result.sources, fetchedAt: new Date().toISOString() }
+      { items: result.items, sources: result.sources, fetchedAt: new Date().toISOString(), partial: failed.length > 0, empty: empty, warnings: warnings }
     );
-    remember(key, value);
+    if (!empty) remember(key, value);
     return Object.assign({}, value, { cached: false, stale: false });
   } catch (error) {
-    if (hit && hit.value) return Object.assign({}, hit.value, { stale: true, cached: true });
+    var reason = String(error && error.message || error || '未知錯誤').replace(/\s+/g, ' ').slice(0, 120);
+    if (hit && hit.value && hit.at && (Date.now() - hit.at) <= STALE_MAX) {
+      return Object.assign({}, hit.value, {
+        stale: true, cached: true, staleReason: reason,
+        warning: (refresh ? '重新整理失敗，顯示上次結果' : '來源暫時無法取得，顯示上次結果') + '（' + reason + '）'
+      });
+    }
     if (error instanceof MarketError) throw error;
-    throw new MarketError('新聞來源暫時無法連線，請稍後再試。', 502);
+    throw new MarketError('新聞來源暫時無法連線（' + reason + '），請稍後再試。', 502);
   }
 }

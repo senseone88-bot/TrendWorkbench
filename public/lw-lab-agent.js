@@ -102,6 +102,7 @@
     var agreement = absSum > 0 ? Math.round(Math.abs(raw) / absSum * 100) : 0;
     var bias = score >= 45 ? '強多' : score >= 15 ? '偏多' : score > -15 ? '中性' : score > -45 ? '偏空' : '強空';
     var confidence = agreement >= 65 ? '高' : agreement >= 40 ? '中' : '低';
+    if (signals.length < 5 || n < 60) { bias = '資料不足'; confidence = '低'; }
 
     // ---- 關鍵價位 ----
     var candidates = [];
@@ -193,6 +194,7 @@
     else levelItems.push('壓力：目前收盤附近沒有明顯的技術壓力價位。');
     sections.push({ title: '關鍵價位', items: levelItems });
 
+    if (n < 200) risks.unshift('目前樣本僅 ' + n + ' 根 K 線（少於 200 根），統計代表性較低，解讀請保守。');
     sections.push({ title: '風險提醒', items: risks.slice() });
 
     function fmtSampleTime(sec) {
@@ -203,7 +205,6 @@
     var sampleFrom = candles[0].time, sampleTo = c.time;
     var sampleLabel = '分析樣本：' + n + ' 根 K 線（' + fmtSampleTime(sampleFrom) + ' ~ ' + fmtSampleTime(sampleTo) + '）';
     volaItems.unshift(sampleLabel);
-    if (n < 200) risks.unshift('目前樣本僅 ' + n + ' 根 K 線（少於 200 根），統計代表性較低，解讀請保守。');
     var nameLabel = (meta.name && meta.name !== meta.symbol ? meta.name + ' ' : '') + (meta.symbol || '');
     var label = (nameLabel || '目前標的') + (intervalKey ? '（' + intervalKey + '）' : '');
     var supText = supports.length ? supports.map(function (x) { return fmt(x.price, 2); }).join('、') : '—';
@@ -246,7 +247,7 @@
     return (s.length ? s.join('\n') : '・目前收盤下方沒有明顯技術支撐') + '\n' + (r.length ? r.join('\n') : '・目前收盤上方沒有明顯技術壓力');
   }
 
-  function answerQuestion(question, snapshot) {
+  function answerQuestionCore(question, snapshot) {
     if (!snapshot) return '目前尚未載入可分析的 K 線資料，請先載入標的後再問我。';
     var q = String(question || '').trim().toLowerCase();
     if (!q) return '請輸入問題，例如「目前趨勢？」「支撐壓力在哪裡？」「有什麼風險？」';
@@ -280,6 +281,15 @@
       return '你好！我是獨立圖表的圖表智能體，可以依目前載入的技術指標回答：趨勢方向、支撐壓力、指標訊號、風險提醒、量能表現。也可以點「快速分析」直接產生完整報告。';
     }
     return '我目前是規則式本機分析，先提供目前數據摘要：\n' + snapshot.summary + '\n\n你可以問我：目前趨勢、支撐壓力、指標訊號、風險提醒、量能，或點「快速分析」看完整報告。';
+  }
+
+  function sampleWarning(snapshot) {
+    var s = snapshot && snapshot.sample;
+    if (!s || !(s.bars < 200)) return '';
+    return '（注意：分析樣本僅 ' + s.bars + ' 根 K 線，統計代表性較低，以下僅供參考。）\n';
+  }
+  function answerQuestion(question, snapshot) {
+    return sampleWarning(snapshot) + answerQuestionCore(question, snapshot);
   }
 
   function recentBarsText(candles, count) {
