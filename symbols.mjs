@@ -1,6 +1,6 @@
 // 完整標的清單目錄：依交易所公開來源抓取，落地 data/symbols-<market>.json 快取（24 小時 TTL）。
 // 台股：證交所上市（STOCK_DAY_ALL）＋ 櫃買中心上櫃（tpex_mainboard_peratio_analysis／daily_close_quotes）
-// 美股：NasdaqTrader nasdaqlisted.txt ＋ otherlisted.txt
+// 美股：Nasdaq screener API（NASDAQ＋NYSE＋AMEX＋ETF）為主，NasdaqTrader SymDir 文字檔為後備
 // 加密貨幣：Binance exchangeInfo（USDT 計價、TRADING）
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -9,7 +9,7 @@ import https from 'node:https';
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 // 快取格式版本：清單內容規則變更（例如移除權證）時遞增，舊快取立即失效重抓。
-const CACHE_SCHEMA = 3;
+export const CACHE_SCHEMA = 5;
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36', Accept: 'application/json,text/plain,*/*' };
 const SUPPORTED = ['tw', 'us', 'crypto'];
 const LABEL = { tw: '台股（上市＋上櫃）', us: '美股', crypto: '加密貨幣' };
@@ -99,13 +99,54 @@ async function fetchTaiwan() {
   return { rows, source: '證交所上市＋櫃買中心上櫃' };
 }
 
+// 美股清單來源：Nasdaq screener API。
+// 舊的 NasdaqTrader SymDir 文字檔在部分地區已被上游改成 HTML 阻擋頁（Akamai），
+// 因此以 screener 為主、舊來源為後備；任一來源不足 3,000 檔就視為失敗（不回傳空清單）。
+// 排除權證、優先股、單位（Units）與權利（Rights）等非普通股標的
+const US_SECURITY_NAME_BLOCK = /Warrant|Preferred|\bUnits?\b|\bRights?\b/i;
+const US_SCREENER_LISTS = [
+  { url: 'https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=10000&offset=0&exchange=nasdaq', exchange: 'NASDAQ', nameKey: 'name' },
+  { url: 'https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=10000&offset=0&exchange=nyse', exchange: 'NYSE', nameKey: 'name' },
+  { url: 'https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=10000&offset=0&exchange=amex', exchange: 'AMEX', nameKey: 'name' },
+  { url: 'https://api.nasdaq.com/api/screener/etf?tableonly=true&limit=10000&download=true', exchange: 'NYSE Arca', nameKey: 'companyName', nameFix: cleanEtfName }
+];
+
+function screenerRows(payload) {
+  const d = payload && payload.data;
+  if (!d) return [];
+  if (Array.isArray(d.rows)) return d.rows;
+  if (d.table && Array.isArray(d.table.rows)) return d.table.rows;
+  if (d.data && Array.isArray(d.data.rows)) return d.data.rows;
+  if (d.records && d.records.data && Array.isArray(d.records.data.rows)) return d.records.data.rows;
+  return [];
+}
+function normalizeUsSymbol(sym) { return String(sym || '').trim().toUpperCase().replace(/\//g, '-'); }
+// Nasdaq screener 的 ETF 名稱常以「Trust Unit」結尾（例如 SPY、DIA），去掉尾綴保留正式名稱
+function cleanEtfName(name) { return String(name || '').replace(/\s+Unit$/i, '').trim(); }
+function isUsSymbolOk(symbol, name) {
+  if (!symbol || !name) return false;
+  if (!/^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol)) return false;
+  if (US_SECURITY_NAME_BLOCK.test(name)) return false;
+  return true;
+}
+async function fetchUsScreener() {
+  const lists = await Promise.all(US_SCREENER_LISTS.map(async (l) => {
+    const rows = screenerRows(await fetchJson(l.url));
+    return rows.map((r) => {
+      const raw = cleanName(r[l.nameKey]);
+      return { symbol: normalizeUsSymbol(r.symbol), name: l.nameFix ? l.nameFix(raw) : raw, exchange: l.exchange };
+    }).filter((r) => isUsSymbolOk(r.symbol, r.name));
+  }));
+  return { rows: lists.flat(), source: 'Nasdaq screener（NASDAQ＋NYSE＋AMEX＋ETF）' };
+}
+
 function parseNasdaqFile(text, isOther) {
   const rows = [];
   for (const line of text.split(/\r?\n/)) {
     if (!line || line.startsWith('File Creation Time') || line.startsWith('Symbol|') || line.startsWith('ACT Symbol|')) continue;
     const f = line.split('|');
     if (f.length < 3) continue;
-    const symbol = String(f[0] || '').trim();
+    const symbol = normalizeUsSymbol(f[0]);
     const name = String(f[1] || '').trim();
     if (!symbol || !name) continue;
     if (symbol.includes('$') || symbol.includes('^')) continue;
@@ -120,12 +161,27 @@ function parseNasdaqFile(text, isOther) {
 }
 
 async function fetchUs() {
-  const [nasdaqText, otherText] = await Promise.all([
-    fetchText('https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt'),
-    fetchText('https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt')
-  ]);
-  const rows = [...parseNasdaqFile(nasdaqText, false), ...parseNasdaqFile(otherText, true)];
-  return { rows, source: 'NasdaqTrader（NASDAQ＋NYSE＋AMEX）' };
+  const problems = [];
+  try {
+    const screener = await fetchUsScreener();
+    if (screener.rows.length > 3000) return screener;
+    problems.push('Nasdaq screener 檔數不足（' + screener.rows.length + '）');
+  } catch (e) {
+    problems.push('Nasdaq screener：' + (e && e.message ? e.message : '來源未回應'));
+  }
+  try {
+    const [nasdaqText, otherText] = await Promise.all([
+      fetchText('https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt'),
+      fetchText('https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt')
+    ]);
+    const rows = [...parseNasdaqFile(nasdaqText, false), ...parseNasdaqFile(otherText, true)];
+    if (rows.length > 3000) return { rows, source: 'NasdaqTrader（NASDAQ＋NYSE＋AMEX）' };
+    problems.push('NasdaqTrader 檔數不足（' + rows.length + '）');
+  } catch (e) {
+    problems.push('NasdaqTrader：' + (e && e.message ? e.message : '來源未回應'));
+  }
+  // 兩個來源都失敗時明確回報錯誤，不回傳空清單（否則使用者會以為沒有標的可選）
+  throw new Error('美股完整清單來源暫時無法取得（' + problems.join('；') + '）。');
 }
 
 // Binance 公開行情端點：data-api.binance.vision 不做地區封鎖（與取價同一來源），

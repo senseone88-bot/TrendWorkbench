@@ -193,7 +193,7 @@ node tests/browser_lw_lab.mjs
 
 | 工作 | 觸發 | 內容 |
 |---|---|---|
-| 回歸測試 | push / PR / 手動 | Windows + Node 24 執行 `node tests/run-regression.mjs`（22 個測試檔）。失敗時會自動重試一次（外部行情來源可能暫時性失敗），**任一次全部通過即視為通過**，並上傳 `regression.log` 為 artifact（失敗時會列出所有失敗斷言） |
+| 回歸測試 | push / PR / 手動 | Windows + Node 24 執行 `node tests/run-regression.mjs`（22 個測試檔）。失敗時最多重試 3 輪，**第 2／3 輪只重跑失敗的測試檔**（外部行情來源可能暫時性失敗），**任一輪全部通過即視為通過**，並上傳 `regression.log` 為 artifact（失敗時會列出所有失敗斷言） |
 | 安裝檔建置 | push / PR / 手動 | 下載與隨附版本一致的 Node 執行環境（僅取 `node.exe`）後建置 Windows 安裝檔，並驗證 **小於 35,000,000 bytes**，產物以 artifact 上傳 |
 | 建立 Release 並附上安裝檔 | 僅 `v*` 標籤 | 與測試工作並行，**安裝檔建置成功且通過大小守門後**立即執行：把產物改名為 `TrendWorkbench-<版本>-Setup-x64.exe` 並自動建立 GitHub Release（Release 已存在則改為覆蓋附件） |
 
@@ -330,7 +330,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\趨勢交易分析工
 
 ## 測試套件
 
-`tests/run-regression.mjs` 會逐一執行下列測試並彙整結果（目前 **21 個檔案全綠**）。
+`tests/run-regression.mjs` 會逐一執行下列測試並彙整結果（目前 **22 個檔案全綠**）。
 
 | 測試檔 | 覆蓋內容 |
 |---|---|
@@ -416,7 +416,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\趨勢交易分析工
 
 | 版本 | 重點 |
 |---|---|
-| 3.11.6 | 主介面圖表右鍵選單：新增「一鍵清除全部畫線」與「只清除〈標的〉的畫線」，清除後可一鍵復原。CI 韌性：Yahoo 取價序列化與限流重試、上游逾時放寬、獨立圖表切換市場不再重複載入、教學頁返回改為確定性導覽、CI 失敗時自動重試一次 |
+| 3.11.6 | 主介面圖表右鍵選單：新增「一鍵清除全部畫線」與「只清除〈標的〉的畫線」，清除後可一鍵復原。CI 韌性：Yahoo 取價序列化與限流重試、上游逾時放寬、獨立圖表切換市場不再重複載入、教學頁返回改為確定性導覽、切換市場時舊回應不再覆蓋新選擇、服務改以最後活動時間判斷閒置結束、美股完整清單改用 Nasdaq screener API（上游文字檔已改回 HTML 阻擋頁）、CI 失敗時最多重試 3 輪且後續輪次只重跑失敗檔 |
 | 3.11.5 | 新增 Dependabot 依賴更新；`v*` 標籤推送時由 CI 自動建置安裝檔並建立 Release（附 `TrendWorkbench-<版本>-Setup-x64.exe`）；加密清單改用 `data-api.binance.vision` 公開行情端點並加多端點後備（`api.binance.com` 會被地區封鎖） |
 | 3.11.3 | 移除獨立圖表標題列的 lightweight-charts 徽章 |
 | 3.11.2 | 移除獨立圖表頁的 lightweight-charts 版本字號 |

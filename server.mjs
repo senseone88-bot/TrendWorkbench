@@ -93,7 +93,16 @@ function openRadar(){
   radar={child,ready};
   return ready;
 }
-let exitTimer;
+let exitTimer, lastActivity = Date.now(), inflight = 0;
+// 閒置結束：最後一次活動後 90 秒，且沒有工作台視窗、沒有進行中的請求才結束服務
+// （與原本的 90 秒自動結束一致；重點是頁面切換的空檔不再立刻結束服務）
+const IDLE_EXIT_MS = 90000;
+function touchActivity(){ lastActivity = Date.now(); }
+function scheduleIdleExit(){
+  clearTimeout(exitTimer);
+  const wait = Math.max(1000, IDLE_EXIT_MS - (Date.now() - lastActivity));
+  exitTimer = setTimeout(function(){ if(windows.size||inflight){ scheduleIdleExit(); return; } shutdown(); }, wait);
+}
 async function shutdown(){
   // 仍有工作台視窗連線時不結束服務（例如由主介面切換到獨立圖表）
   if(windows.size)return;
@@ -106,7 +115,6 @@ async function shutdown(){
   server.close(()=>process.exit(0));
   setTimeout(()=>process.exit(0),1000).unref();
 }
-function scheduleExit(ms){clearTimeout(exitTimer);exitTimer=setTimeout(shutdown,ms);}
 
 function cspFor(html){
   const hashes=[];
@@ -119,6 +127,9 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('X-Frame-Options','DENY');
+  // 追蹤進行中的請求：上游行情逾時重試可能長於閒置時限，請求進行中不可結束服務
+  inflight++;
+  res.on('close',()=>{ inflight--; touchActivity(); scheduleIdleExit(); });
   // Loopback binding and an exact Host/Origin prevent unrelated web pages from
   // using the desktop service and its locally configured data feeds.
   if(![`127.0.0.1:${port}`,`localhost:${port}`].includes(req.headers.host||''))return json(res,403,{error:'Local host only'});
@@ -131,19 +142,20 @@ const server=http.createServer(async(req,res)=>{
   }
   try{
     const url=new URL(req.url||'/',origin);
-    // 仍有 API 使用者時延長自動結束計時（/health 由啟動器輪詢，不列入）
-    if(url.pathname!=='/health'&&!windows.size)scheduleExit(90000);
+    // 記錄活動時間：頁面切換的空檔不應讓服務結束（/health 由啟動器輪詢，不列入）
+    if(url.pathname!=='/health'){ touchActivity(); scheduleIdleExit(); }
     if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.11.6',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
     if(url.pathname==='/session'){
       if(req.method!=='GET')return json(res,405,{error:'GET required'});
       const fetchSite=req.headers['sec-fetch-site'];
       if(fetchSite&&!['same-origin','none'].includes(fetchSite))return json(res,403,{error:'Local origin only'});
-      clearTimeout(exitTimer);
+      touchActivity();
+      scheduleIdleExit();
       windows.add(res);
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','Connection':'keep-alive','X-Accel-Buffering':'no'});
       res.write('event: connected\ndata: local-workbench\n\n');
       const heartbeat=setInterval(()=>res.write(': keepalive\n\n'),15000);
-      res.on('close',()=>{clearInterval(heartbeat);windows.delete(res);if(!windows.size)scheduleExit(5000);});
+      res.on('close',()=>{clearInterval(heartbeat);windows.delete(res);touchActivity();scheduleIdleExit();});
       return;
     }
     if(url.pathname==='/api/meme-radar'){
@@ -316,6 +328,8 @@ server.listen(requestedPort,'127.0.0.1',()=>{
   origin=`http://127.0.0.1:${port}`;
   if(process.argv.includes('--announce-ready'))console.log(`TREND_WORKBENCH_READY ${port}`);
   console.log(`Trend Trading Analysis Tool ${origin} · pid ${process.pid}`);
-  scheduleExit(90000);
+  // 啟動後 90 秒內沒有任何活動才結束服務
+  lastActivity = Date.now();
+  scheduleIdleExit();
 });
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,shutdown);

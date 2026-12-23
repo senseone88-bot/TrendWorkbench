@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { CACHE_SCHEMA } from '../symbols.mjs';
 const ROOT = process.env.TW_ROOT || process.cwd();
 const NODE = process.env.TW_NODE || process.execPath, PORT = 43893, base = 'http://127.0.0.1:' + PORT;
 const dataDir = mkdtempSync(join(tmpdir(), 'tw-symbols-api-'));
@@ -33,7 +34,7 @@ try {
   check('tw list keeps ETFs (0050.TW)', !!twHasEtf, JSON.stringify(twHasEtf || null));
   check('tw cache file written', existsSync(join(dataDir, 'symbols-tw.json')), 'dataDir=' + dataDir);
   const cacheRaw = JSON.parse(readFileSync(join(dataDir, 'symbols-tw.json'), 'utf8'));
-  check('tw cache file carries schema 3', cacheRaw.schema === 3, 'schema=' + cacheRaw.schema + ' n=' + (cacheRaw.symbols || []).length);
+  check('tw cache file carries current schema', cacheRaw.schema === CACHE_SCHEMA, 'schema=' + cacheRaw.schema + ' expect=' + CACHE_SCHEMA + ' n=' + (cacheRaw.symbols || []).length);
   r = await get('/api/symbols?market=tw');
   check('second call served from cache', r.status === 200 && r.data.cached === true && (r.data.symbols || []).length === tw.length, 'cached=' + r.data.cached);
   r = await get('/api/symbols?market=us');

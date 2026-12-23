@@ -1613,11 +1613,15 @@
   }
   function loadPopular(market) {
     return getJson('/api/search?market=' + encodeURIComponent(market) + '&q=').then(function (data) {
+      // 切換市場後不套用舊市場的回應，否則舊清單會覆蓋新選擇
+      if (state.market !== market) return [];
       var results = Array.isArray(data.results) ? data.results : [];
       state.symbolPopular = results;
       fillDatalist(results);
       return results;
     }).catch(function () {
+      // 切換市場後不動新市場的清單狀態
+      if (state.market !== market) return [];
       // 搜尋失敗時保留既有清單，避免整份標的清單被清空而無法選取
       state.symbolPopular = [];
       var dl = $('lab-symbols');
@@ -1630,6 +1634,8 @@
     if (['tw', 'us', 'crypto'].indexOf(market) < 0) return Promise.resolve([]);
     var url = '/api/symbols?market=' + encodeURIComponent(market);
     return getJson(url, 50000).catch(function () { return getJson(url, 50000); }).then(function (data) {
+      // 切換市場後不套用舊市場的回應，否則舊清單會覆蓋新選擇
+      if (state.market !== market) return [];
       var rows = Array.isArray(data && data.symbols) ? data.symbols : [];
       if (!rows.length) return [];
       state.symbolDirectory = mergeRows(rows, state.symbolPopular);
@@ -2372,6 +2378,9 @@
     });
     if (ms) ms.addEventListener('change', function () {
       state.market = ms.value;
+      // 切換市場時讓先前的載入回應失效，否則舊市場的資料會覆蓋新選擇
+      state.token++;
+      state.loadIntent = 'market:' + ms.value;
       state.symbolDirectory = [];
       var hintBox = $('lab-symbol-count'); if (hintBox) hintBox.textContent = '';
       savePrefs();
