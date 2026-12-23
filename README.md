@@ -410,7 +410,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\趨勢交易分析工
 
 | 版本 | 重點 |
 |---|---|
-| 3.11.5 | 新增 Dependabot 依賴更新；`v*` 標籤推送時由 CI 自動建置安裝檔並建立 Release（附 `TrendWorkbench-<版本>-Setup-x64.exe`） |
+| 3.11.5 | 新增 Dependabot 依賴更新；`v*` 標籤推送時由 CI 自動建置安裝檔並建立 Release（附 `TrendWorkbench-<版本>-Setup-x64.exe`）；加密清單改用 `data-api.binance.vision` 公開行情端點並加多端點後備（`api.binance.com` 會被地區封鎖） |
 | 3.11.3 | 移除獨立圖表標題列的 lightweight-charts 徽章 |
 | 3.11.2 | 移除獨立圖表頁的 lightweight-charts 版本字號 |
 | 3.11.1 | 完整標的清單移除權證（台股 15,176 → 2,829；快取 schema 升版使舊清單立即失效） |
