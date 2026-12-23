@@ -40,6 +40,7 @@
     { id: 'hkf', label: '港股期貨' },
     { id: 'perp', label: '永續合約' },
     { id: 'fx', label: '外匯與美元指數' },
+    { id: 'index', label: '各國指數' },
     { id: 'crypto', label: '加密貨幣' }
   ];
   var INTERVAL_LABEL = {
@@ -53,7 +54,7 @@
   var POLL_MS = 8000;
   var LS_RED_UP = 'tw-enhance:red-up';
   var LS_PREFS = 'lw-lab:prefs';
-  var DEFAULT_SYMBOLS = { tw: '2330.TW', us: 'AAPL', hk: '0700.HK' };
+  var DEFAULT_SYMBOLS = { tw: '2330.TW', us: 'AAPL', hk: '0700.HK', index: '^TWII' };
 
   // 指標登記表：主圖疊加（34 組）與副圖窗格（22 組），id 對齊智圖目錄
   var OVERLAYS = [

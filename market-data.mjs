@@ -33,6 +33,7 @@ var marketNames = {
   tw: ["\u53F0\u80A1", "Taiwan equities"],
   commodity: ["\u5927\u5B97\u5546\u54C1", "Commodities"],
   fx: ["外匯", "Forex"],
+  index: ["各國指數", "Global indices"],
   cnf: ["\u570B\u5167\u671F\u8CA8", "Mainland futures"],
   hkf: ["\u9999\u6E2F\u80A1\u6307\u671F\u8CA8", "HK index futures"],
   usf: ["\u7F8E\u570B\u80A1\u6307\u671F\u8CA8", "US index futures"],
@@ -3954,6 +3955,7 @@ var AVAILABLE_INTERVALS = {
   hk: ALL_INTERVALS,
   tw: ALL_INTERVALS,
   fx: ALL_INTERVALS,
+  index: ALL_INTERVALS,
   usf: ALL_INTERVALS,
   perp: ALL_INTERVALS,
   cnf: asianFutureIntervals("cnf"),
@@ -4171,6 +4173,134 @@ async function fxCandles(symbol, interval, limit, archive) {
   };
 }
 
+// lib/index-market.ts（各國主要指數；Yahoo Finance 指數行情）
+var INDEX_ROWS = [
+  ["^TWII", "台灣加權指數", "TWSE", "TWD", ["台股加權", "加權指數", "台指", "台灣加權", "twii", "taiwan weighted", "taiex"]],
+  ["^N225", "日經225指數", "Osaka", "JPY", ["日經", "日經平均", "日經指數", "nikkei", "nikkei 225", "n225"]],
+  ["^KS11", "韓國 KOSPI 指數", "KRX", "KRW", ["kospi", "韓國綜合", "韓股", "ks11"]],
+  ["000001.SS", "上證綜合指數", "SSE", "CNY", ["上證", "上證指數", "上證綜合", "shanghai composite", "shcomp", "sse", "000001.ss"]],
+  ["399001.SZ", "深證成份指數", "SZSE", "CNY", ["深證", "深證成指", "深證指數", "szse", "399001.sz"]],
+  ["^HSI", "香港恆生指數", "HKEX", "HKD", ["恆生", "恒生", "恆指", "恒指", "hsi", "hang seng"]],
+  ["^HSCE", "國企指數 H 股指數", "HKEX", "HKD", ["國企", "國企指數", "H股", "國企指數 h", "hsce"]],
+  ["^DJI", "道瓊工業指數", "DJI", "USD", ["道瓊", "道瓊指數", "dow", "dow jones", "dji"]],
+  ["^GSPC", "標普 500 指數", "SNP", "USD", ["標普", "標普500", "s&p 500", "sp500", "gspc", "s&p500"]],
+  ["^IXIC", "納斯達克綜合指數", "NMS", "USD", ["納斯達克", "那斯達克", "nasdaq", "ixic"]],
+  ["^NDX", "納斯達克 100 指數", "NMS", "USD", ["納斯達克100", "納指100", "nasdaq 100", "ndx"]],
+  ["^SOX", "費城半導體指數", "SOX", "USD", ["費半", "費城半導體", "phlx semiconductor", "sox"]],
+  ["^RUT", "羅素 2000 指數", "RUT", "USD", ["羅素", "羅素2000", "russell 2000", "rut"]],
+  ["^GDAXI", "德國 DAX 指數", "XETRA", "EUR", ["德國", "dax", "德股", "gdaxi"]],
+  ["^FCHI", "法國 CAC 40 指數", "CAC", "EUR", ["法國", "cac", "cac40", "法股", "fchi"]],
+  ["^FTSE", "英國 FTSE 100 指數", "FTSE", "GBP", ["英國", "富時", "ftse", "ftse 100"]],
+  ["^STOXX50E", "歐洲 STOXX 50 指數", "STOXX", "EUR", ["歐洲", "stoxx", "stoxx50", "stoxx50e"]],
+  ["^AXJO", "澳洲 ASX 200 指數", "ASX", "AUD", ["澳洲", "axjo", "asx 200", "asx200"]],
+  ["^BSESN", "印度 SENSEX 指數", "BSE", "INR", ["印度", "sensex", "bsesn"]],
+  ["^NSEI", "印度 NIFTY 50 指數", "NSE", "INR", ["印度", "nifty", "nifty 50", "nsei"]],
+  ["^STI", "新加坡海峽時報指數", "SGX", "SGD", ["新加坡", "海峽時報", "sti"]],
+  ["^BVSP", "巴西 Bovespa 指數", "B3", "BRL", ["巴西", "bovespa", "bvsp"]]
+];
+var INDEX_INSTRUMENTS = INDEX_ROWS.map(([symbol, name, exchange, currency]) => instrument3("index", symbol, name, exchange, currency));
+function indexRow(symbol) {
+  return INDEX_ROWS.find((r) => r[0] === symbol);
+}
+function indexName(symbol) {
+  const row = indexRow(symbol);
+  return row ? row[1] : symbol;
+}
+function indexCurrency(symbol) {
+  const row = indexRow(symbol);
+  return row ? row[3] : "USD";
+}
+function normalizeIndexSymbol(input) {
+  const raw = String(input || "").trim().toUpperCase();
+  if (!raw) return null;
+  const compact = raw.replace(/\s+/g, "");
+  const strip = compact.replace(/^\^/, "");
+  const exact = INDEX_ROWS.find((row) => row[0].toUpperCase() === compact || row[0].toUpperCase().replace(/^\^/, "") === strip);
+  if (exact) return exact[0];
+  const lower = raw.toLowerCase().replace(/\s+/g, "");
+  const found = INDEX_ROWS.find((row) => [row[0], row[1], ...(row[4] || [])].some((alias) => {
+    const key2 = alias.toLowerCase().replace(/\s+/g, "");
+    return key2 === lower || key2.includes(lower);
+  }));
+  return found ? found[0] : null;
+}
+function searchIndex(query) {
+  const raw = String(query || "").trim().toLowerCase();
+  if (!raw) return INDEX_INSTRUMENTS.slice();
+  const exact = normalizeIndexSymbol(query);
+  return INDEX_INSTRUMENTS.filter((item, i) => {
+    if (exact && item.symbol === exact) return true;
+    const row = INDEX_ROWS[i];
+    const compact = raw.replace(/\s+/g, "");
+    return [item.symbol, item.name, item.exchange, ...(row[4] || [])].some((alias) => {
+      const text = alias.toLowerCase();
+      return text.includes(raw) || text.replace(/\s+/g, "").includes(compact);
+    });
+  });
+}
+async function indexCandles(symbol, interval, limit, archive) {
+  if (archive) throw new HistoryBoundary("unsupported");
+  const now = Date.now() / 1e3;
+  const native = interval === "4h" || interval === "1h" ? "60m" : interval === "1w" ? "1wk" : interval === "1M" ? "1mo" : interval;
+  const ranges = { "1m": "7d", "5m": "1mo", "15m": "1mo", "30m": "1mo", "1h": "3mo", "4h": "3mo", "1d": "5y" };
+  const params = new URLSearchParams({ interval: native, includePrePost: "false" });
+  if (interval === "1w" || interval === "1M") {
+    params.set("period1", String(EARLIEST_HISTORY_TIME));
+    params.set("period2", String(Math.floor(now) + 86400));
+  } else params.set("range", ranges[interval] || "1mo");
+  const allowed = { "1m": ["1m"], "5m": ["5m"], "15m": ["15m"], "30m": ["30m"], "1h": ["60m", "1h"], "4h": ["60m", "1h"], "1d": ["1d"], "1w": ["1wk"], "1M": ["1mo"] };
+  let result, host, lastError;
+  for (const candidate of ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]) {
+    try {
+      const payload = await json2("https://" + candidate + "/v8/finance/chart/" + encodeURIComponent(symbol) + "?" + params);
+      const res = payload?.chart?.result?.[0];
+      if (!res || payload.chart?.error) throw new MarketError("查無指數行情資料。", 404);
+      const checkMeta = res.meta || {};
+      if (checkMeta.symbol !== symbol || checkMeta.instrumentType !== "INDEX") throw new MarketError("指數代碼或類型無法核對。");
+      if (!allowed[interval].includes(checkMeta.dataGranularity)) throw new MarketError("指數行情返回的週期與請求不符。");
+      result = res; host = candidate; break;
+    } catch (error) {
+      lastError = error;
+      if (error instanceof MarketError && error.status === 404) throw error;
+    }
+  }
+  if (!result) throw lastError || new MarketError("指數行情暫時不可用。");
+  const meta = result.meta || {};
+  const q = result.indicators?.quote?.[0], times = result.timestamp;
+  if (!Array.isArray(times) || !q || ![q.open, q.high, q.low, q.close].every(Array.isArray)) throw new MarketError("指數行情缺少完整 OHLC。");
+  const rows = new Map();
+  for (let i = 0; i < times.length; i++) {
+    const rawTime = times[i], open = Number(q.open?.[i]), high = Number(q.high?.[i]), low = Number(q.low?.[i]), close = Number(q.close?.[i]);
+    let volume = Number(q.volume?.[i]);
+    if (!Number.isFinite(volume) || volume < 0) volume = 0;
+    if (!Number.isFinite(rawTime) || rawTime <= 0 || rawTime > now + 120 || ![open, high, low, close].every(Number.isFinite) || low <= 0 || high < Math.max(open, close) || low > Math.min(open, close)) continue;
+    const bucket = fxBarStart(rawTime, interval);
+    if (bucket > now + 60) continue;
+    const existing = rows.get(bucket);
+    if (!existing) rows.set(bucket, { time: bucket, open, high, low, close, volume });
+    else {
+      existing.high = Math.max(existing.high, high);
+      existing.low = Math.min(existing.low, low);
+      existing.close = close;
+      existing.volume += volume;
+    }
+  }
+  const candles = [...rows.values()].sort((a, b) => a.time - b.time).map((row) => ({ ...row, closed: fxBarEnd(row.time, interval) <= now })).slice(-Math.max(1, limit));
+  if (!candles.length) throw new MarketError("暫無有效指數 K 線。", 404);
+  const row = indexRow(symbol);
+  return {
+    instrument: instrument3("index", symbol, indexName(symbol) || meta.longName || meta.shortName || symbol, row ? row[2] : (meta.exchangeName || "INDEX"), indexCurrency(symbol)),
+    interval, candles,
+    source: "Yahoo Finance 指數行情 · " + host,
+    asOf: new Date(now * 1e3).toISOString(),
+    delayNotice: "各國主要指數依當地交易時段；公開行情可能延遲；K線為 UTC 週期起點",
+    adjustment: "來源OHLC（未使用調整收盤價）；成交量為來源值（指數多為 0）",
+    warnings: ["各國主要指數依當地交易時段交易；K線為 UTC 週期起點。"],
+    availableIntervals: AVAILABLE_INTERVALS.index
+  };
+}
+
+
 var popularRows = {
   crypto: [["BTCUSDT", "\u6BD4\u7279\u5E63 Bitcoin", "Binance", "USDT"], ["ETHUSDT", "\u4EE5\u592A\u574A Ethereum", "Binance", "USDT"], ["SOLUSDT", "Solana", "Binance", "USDT"], ["BNBUSDT", "BNB", "Binance", "USDT"], ["XRPUSDT", "XRP", "Binance", "USDT"], ["DOGEUSDT", "Dogecoin", "Binance", "USDT"], ["ADAUSDT", "Cardano", "Binance", "USDT"], ["AVAXUSDT", "Avalanche", "Binance", "USDT"], ["LINKUSDT", "Chainlink", "Binance", "USDT"], ["SUIUSDT", "Sui", "Binance", "USDT"], ["LTCUSDT", "Litecoin", "Binance", "USDT"], ["DOTUSDT", "Polkadot", "Binance", "USDT"]],
   us: [["AAPL", "蘋果 Apple", "NASDAQ", "USD"],["MSFT", "微軟 Microsoft", "NASDAQ", "USD"],["NVDA", "輝達 NVIDIA", "NASDAQ", "USD"],["TSLA", "特斯拉 Tesla", "NASDAQ", "USD"],["AMZN", "亞馬遜 Amazon", "NASDAQ", "USD"],["GOOGL", "谷歌 Alphabet", "NASDAQ", "USD"],["META", "Meta Platforms", "NASDAQ", "USD"],["AMD", "超微 AMD", "NASDAQ", "USD"],["AVGO", "博通 Broadcom", "NASDAQ", "USD"],["TSM", "台積電 ADR TSMC", "NYSE", "USD"],["NFLX", "網飛 Netflix", "NASDAQ", "USD"],["PLTR", "Palantir", "NASDAQ", "USD"],["INTC", "英特爾 Intel", "NASDAQ", "USD"],["MU", "美光 Micron", "NASDAQ", "USD"],["ORCL", "甲骨文 Oracle", "NYSE", "USD"],["CRM", "Salesforce", "NYSE", "USD"],["ADBE", "Adobe", "NASDAQ", "USD"],["QCOM", "高通 Qualcomm", "NASDAQ", "USD"],["TXN", "德州儀器 Texas Instruments", "NASDAQ", "USD"],["ASML", "艾司摩爾 ASML", "NASDAQ", "USD"],["ARM", "Arm Holdings", "NASDAQ", "USD"],["COIN", "Coinbase", "NASDAQ", "USD"],["MSTR", "Strategy MicroStrategy", "NASDAQ", "USD"],["HOOD", "Robinhood", "NASDAQ", "USD"],["JPM", "摩根大通 JPMorgan", "NYSE", "USD"],["BAC", "美國銀行 Bank of America", "NYSE", "USD"],["V", "Visa", "NYSE", "USD"],["MA", "萬事達 Mastercard", "NYSE", "USD"],["WMT", "沃爾瑪 Walmart", "NYSE", "USD"],["COST", "好市多 Costco", "NASDAQ", "USD"],["XOM", "埃克森美孚 Exxon Mobil", "NYSE", "USD"],["CVX", "雪佛龍 Chevron", "NYSE", "USD"],["LLY", "禮來 Eli Lilly", "NYSE", "USD"],["UNH", "聯合健康 UnitedHealth", "NYSE", "USD"],["JNJ", "嬌生 Johnson & Johnson", "NYSE", "USD"],["PFE", "輝瑞 Pfizer", "NYSE", "USD"],["KO", "可口可樂 Coca-Cola", "NYSE", "USD"],["PEP", "百事 PepsiCo", "NASDAQ", "USD"],["DIS", "迪士尼 Disney", "NYSE", "USD"],["BA", "波音 Boeing", "NYSE", "USD"],["CAT", "開拓重工 Caterpillar", "NYSE", "USD"],["GE", "奇異 GE Aerospace", "NYSE", "USD"],["NKE", "耐吉 Nike", "NYSE", "USD"],["MCD", "麥當勞 McDonald's", "NYSE", "USD"],["SBUX", "星巴克 Starbucks", "NASDAQ", "USD"],["BABA", "阿里巴巴 Alibaba", "NYSE", "USD"],["SPY", "標普500 ETF", "NYSE Arca", "USD"],["QQQ", "納斯達克100 ETF", "NASDAQ", "USD"],["IWM", "羅素2000 ETF", "NYSE Arca", "USD"],["DIA", "道瓊 ETF", "NYSE Arca", "USD"],["SMH", "半導體 ETF", "NASDAQ", "USD"],["SOXL", "半導體3倍做多", "NYSE Arca", "USD"],["TQQQ", "納斯達克3倍做多", "NASDAQ", "USD"],["ARKK", "ARK 創新 ETF", "NYSE Arca", "USD"],["MARA", "MARA Holdings", "NASDAQ", "USD"],["RIOT", "Riot Platforms", "NASDAQ", "USD"],["GS", "高盛 Goldman Sachs", "NYSE", "USD"],["MS", "摩根士丹利 Morgan Stanley", "NYSE", "USD"],["C", "花旗集團 Citigroup", "NYSE", "USD"],["WFC", "富國銀行 Wells Fargo", "NYSE", "USD"],["SCHW", "嘉信理財 Charles Schwab", "NYSE", "USD"],["BLK", "貝萊德 BlackRock", "NYSE", "USD"],["AXP", "美國運通 American Express", "NYSE", "USD"],["COF", "第一資本 Capital One", "NYSE", "USD"],["CSCO", "思科 Cisco", "NASDAQ", "USD"],["IBM", "IBM", "NYSE", "USD"],["NOW", "ServiceNow", "NYSE", "USD"],["INTU", "Intuit", "NASDAQ", "USD"],["AMAT", "應用材料 Applied Materials", "NASDAQ", "USD"],["LRCX", "科林研發 Lam Research", "NASDAQ", "USD"],["KLAC", "科磊 KLA", "NASDAQ", "USD"],["SNPS", "新思科技 Synopsys", "NASDAQ", "USD"],["CDNS", "益華電腦 Cadence", "NASDAQ", "USD"],["MRVL", "邁威爾科技 Marvell", "NASDAQ", "USD"],["CRWD", "CrowdStrike", "NASDAQ", "USD"],["PANW", "Palo Alto Networks", "NASDAQ", "USD"],["FTNT", "Fortinet", "NASDAQ", "USD"],["SNOW", "Snowflake", "NYSE", "USD"],["SHOP", "Shopify", "NYSE", "USD"],["UBER", "Uber", "NYSE", "USD"],["ABNB", "Airbnb", "NASDAQ", "USD"],["BKNG", "Booking Holdings", "NASDAQ", "USD"],["ABT", "亞培 Abbott", "NYSE", "USD"],["TMO", "賽默飛世爾 Thermo Fisher", "NYSE", "USD"],["DHR", "丹納赫 Danaher", "NYSE", "USD"],["ABBV", "艾伯維 AbbVie", "NYSE", "USD"],["MRK", "默沙東 Merck", "NYSE", "USD"],["AMGN", "安進 Amgen", "NASDAQ", "USD"],["GILD", "吉利德科學 Gilead", "NASDAQ", "USD"],["MRNA", "Moderna", "NASDAQ", "USD"],["MDT", "美敦力 Medtronic", "NYSE", "USD"],["LIN", "林德 Linde", "NYSE", "USD"],["HON", "漢威聯合 Honeywell", "NASDAQ", "USD"],["UPS", "聯合包裹 UPS", "NYSE", "USD"],["FDX", "聯邦快遞 FedEx", "NYSE", "USD"],["LOW", "勞氏 Lowe's", "NYSE", "USD"],["HD", "家得寶 Home Depot", "NYSE", "USD"],["TGT", "目標百貨 Target", "NYSE", "USD"],["CMG", "Chipotle", "NYSE", "USD"],["YUM", "百勝餐飲 Yum Brands", "NYSE", "USD"],["LULU", "Lululemon", "NASDAQ", "USD"],["COP", "康菲石油 ConocoPhillips", "NYSE", "USD"],["SLB", "斯倫貝謝 SLB", "NYSE", "USD"],["EOG", "EOG Resources", "NYSE", "USD"],["OXY", "西方石油 Occidental", "NYSE", "USD"],["DE", "迪爾 Deere", "NYSE", "USD"],["LMT", "洛克希德馬丁 Lockheed Martin", "NYSE", "USD"],["RTX", "RTX", "NYSE", "USD"],["NOC", "諾斯洛普格拉曼 Northrop Grumman", "NYSE", "USD"],["GD", "通用動力 General Dynamics", "NYSE", "USD"],["MMM", "3M", "NYSE", "USD"],["VOO", "Vanguard S&P 500 ETF", "NYSE Arca", "USD"],["VTI", "Vanguard Total Stock Market ETF", "NYSE Arca", "USD"],["SCHD", "Schwab US Dividend Equity ETF", "NYSE Arca", "USD"],["XLF", "金融類股 SPDR ETF", "NYSE Arca", "USD"],["XLK", "科技類股 SPDR ETF", "NYSE Arca", "USD"],["XLE", "能源類股 SPDR ETF", "NYSE Arca", "USD"],["TLT", "iShares 20年期以上美國公債 ETF", "NASDAQ", "USD"],["HYG", "iShares 高收益公司債 ETF", "NYSE Arca", "USD"],["GLD", "SPDR 黃金 ETF", "NYSE Arca", "USD"],["SLV", "iShares 白銀信託", "NYSE Arca", "USD"]],
@@ -4182,6 +4312,7 @@ function popular(market, q) {
   if (market === "hk") return searchHongKong(q);
   if (market === "tw") return searchTaiwan(q);
   if (market === "fx") return searchFx(q);
+  if (market === "index") return searchIndex(q);
   if (market === "commodity") return searchCommodities(q);
   const key2 = q.toLowerCase().replace(/[\s/]/g, "");
   return popularRows[market].filter((row) => !key2 || row.slice(0, 2).join("").toLowerCase().replace(/\s/g, "").includes(key2)).map((row) => instrument3(market, row[0], market === "cn" ? row[1].split(" ")[0] : row[1], row[2], row[3]));
@@ -4191,7 +4322,7 @@ function unique(rows4) {
   for (const row of rows4) if (!found.has(row.id)) found.set(row.id, row);
   return [...found.values()].slice(0, 60);
 }
-var SEARCH_MARKETS = ["crypto", "commodity", "fx", "us", "hk", "tw", "cnf", "hkf", "usf", "perp"];
+var SEARCH_MARKETS = ["crypto", "commodity", "fx", "index", "us", "hk", "tw", "cnf", "hkf", "usf", "perp"];
 function parseSearchMarket(value) {
   return !value || value === "all" ? "all" : value === "stock-products" ? value : parseMarket(value);
 }
@@ -4224,6 +4355,11 @@ function normalizeSymbol(market, input) {
   if (market === "tw") {
     const code2 = taiwanSymbol(value);
     if (!code2) throw new MarketError("請輸入台股代碼，例如 2330、2330.TW（上市）或 6488.TWO（上櫃）。", 400);
+    return code2;
+  }
+  if (market === "index") {
+    const code2 = normalizeIndexSymbol(value);
+    if (!code2) throw new MarketError("請選擇已接入的各國主要指數（例如 ^TWII、^GSPC、^N225、^HSI、000001.SS）。", 400);
     return code2;
   }
   if (market === "commodity") {
@@ -4262,6 +4398,7 @@ async function getWorkbenchLiveQuote(params) {
   const identity = { market, symbol, interval };
   if (market === "hkf") return { ...identity, status: "unconfigured" };
   if (market === "fx") return { ...identity, status: "unconfigured" };
+  if (market === "index") return { ...identity, status: "unconfigured" };
   if (market === "cnf") return cached(JSON.stringify(["cnf-quote", symbol, interval, source, adjustment]), 2500, async () => ({ ...identity, ...await getChinaFuturesQuote(symbol, { interval, source, adjustment }) }));
   const seconds3 = Math.floor(Date.now() / 1e3);
   let open;
@@ -4300,6 +4437,7 @@ async function getOlderHistory(params) {
   if (!params.has("before") || !params.get("before")?.trim() || !isHistoryTime(before) || before > now + 86400 || !Number.isInteger(limit) || limit < 1 || limit > 1e3 || !source || source.length > 200 || !adjustment || adjustment.length > 200) throw new MarketError("\u6B77\u53F2K\u7DDA\u904A\u6A19\u3001\u4F86\u6E90\u6216\u6578\u91CF\u7121\u6548\u3002", 400);
   const response = (status, candles2 = []) => ({ market, symbol, interval, source, adjustment, ...contract && { contract }, status, candles: candles2 });
   if (market === "fx") return response("unsupported");
+  if (market === "index") return response("unsupported");
   if (isAsiaFuture(market) || market === "hk" || market === "tw") {
     try {
       const data2 = isAsiaFuture(market) ? await getAsianFutureCandles(market, symbol, interval, limit, { before, source, adjustment }) : market === "tw" ? await twCandles(symbol, interval, limit, { before, source, adjustment }) : await hkCandles(symbol, interval, limit, { before, source, adjustment });
@@ -4459,6 +4597,7 @@ async function searchSingleMarket(market, query) {
   if (hasFuturesMenu(market) || market === "commodity") return { results: popular(market, q) };
   if (!q) return { results: popular(market, ""), warning: "\u5E38\u7528\u6A19\u7684\uFF1B\u8F38\u5165\u4EE3\u78BC\u6216\u540D\u7A31\u641C\u5C0B\u66F4\u591A\u3002" };
   const local = popular(market, q);
+  if (market === "index") return { results: local };
   if (market === "hk") {
     if (hongKongSymbol(q) && local.length) return { results: local };
     if (/^(?:SH|SZ|BJ)?\d{6}(?:\.(?:SH|SZ|BJ|SS))?$/i.test(q)) return { results: [] };
@@ -4531,7 +4670,7 @@ async function getCandles(market, rawSymbol, interval, requestedLimit = 800) {
   const withinMinute = Date.now() % 6e4;
   const ttl = tradesContinuously(market) ? Math.min(3e4, (withinMinute < 3e3 ? 3e3 : 6e4) - withinMinute) : 3e4;
   return cached(`candles:${market}:${symbol}:${interval}:${limit}`, ttl, async () => {
-    const data = market === "perp" ? await getPerpCandles(symbol, interval, limit) : isAsiaFuture(market) ? await getAsianFutureCandles(market, symbol, interval, limit) : market === "usf" ? await getUsFuturesCandles(symbol, interval, limit) : market === "fx" ? await fxCandles(symbol, interval, limit) : market === "crypto" ? isStockTokenSymbol(symbol) ? await getStockTokenCandles(symbol, interval, limit) : await cryptoCandles(symbol, interval, limit) : market === "commodity" ? await getCommodityCandles(symbol, interval, limit) : market === "hk" ? await hkCandles(symbol, interval, limit) : market === "tw" ? await twCandles(symbol, interval, limit) : interval === "4h" ? await equityFourHourCandles(market, symbol, limit) : market === "us" ? await usCandles(symbol, interval, limit) : await cnCandles(symbol, interval, limit);
+    const data = market === "perp" ? await getPerpCandles(symbol, interval, limit) : isAsiaFuture(market) ? await getAsianFutureCandles(market, symbol, interval, limit) : market === "usf" ? await getUsFuturesCandles(symbol, interval, limit) : market === "fx" ? await fxCandles(symbol, interval, limit) : market === "index" ? await indexCandles(symbol, interval, limit) : market === "crypto" ? isStockTokenSymbol(symbol) ? await getStockTokenCandles(symbol, interval, limit) : await cryptoCandles(symbol, interval, limit) : market === "commodity" ? await getCommodityCandles(symbol, interval, limit) : market === "hk" ? await hkCandles(symbol, interval, limit) : market === "tw" ? await twCandles(symbol, interval, limit) : interval === "4h" ? await equityFourHourCandles(market, symbol, limit) : market === "us" ? await usCandles(symbol, interval, limit) : await cnCandles(symbol, interval, limit);
     return withHistoryCoverage(data, limit);
   });
 }
