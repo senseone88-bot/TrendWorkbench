@@ -174,25 +174,25 @@ function parseNasdaqFile(text, isOther) {
   return rows;
 }
 
+// 兩個來源同時取得：任一成功即可用，最壞時間由相加縮短為取最大值。
+// （screener 在部分地區可用、NasdaqTrader 文字檔在另一些地區可用，互補。）
+async function fetchUsLegacy() {
+  const [nasdaqText, otherText] = await Promise.all([
+    fetchText('https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt'),
+    fetchText('https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt')
+  ]);
+  const rows = [...parseNasdaqFile(nasdaqText, false), ...parseNasdaqFile(otherText, true)];
+  return { rows, source: 'NasdaqTrader（NASDAQ＋NYSE＋AMEX）' };
+}
 async function fetchUs() {
+  const settled = await Promise.allSettled([fetchUsScreener(), fetchUsLegacy()]);
   const problems = [];
-  try {
-    const screener = await fetchUsScreener();
-    if (screener.rows.length > 3000) return screener;
-    problems.push('Nasdaq screener 檔數不足（' + screener.rows.length + '）');
-  } catch (e) {
-    problems.push('Nasdaq screener：' + (e && e.message ? e.message : '來源未回應'));
-  }
-  try {
-    const [nasdaqText, otherText] = await Promise.all([
-      fetchText('https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt'),
-      fetchText('https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt')
-    ]);
-    const rows = [...parseNasdaqFile(nasdaqText, false), ...parseNasdaqFile(otherText, true)];
-    if (rows.length > 3000) return { rows, source: 'NasdaqTrader（NASDAQ＋NYSE＋AMEX）' };
-    problems.push('NasdaqTrader 檔數不足（' + rows.length + '）');
-  } catch (e) {
-    problems.push('NasdaqTrader：' + (e && e.message ? e.message : '來源未回應'));
+  for (let i = 0; i < settled.length; i++) {
+    const name = i === 0 ? 'Nasdaq screener' : 'NasdaqTrader';
+    const s = settled[i];
+    if (s.status === 'rejected') { problems.push(name + '：' + (s.reason && s.reason.message ? s.reason.message : '來源未回應')); continue; }
+    if (s.value.rows.length > 3000) return s.value;
+    problems.push(name + ' 檔數不足（' + s.value.rows.length + '）');
   }
   // 兩個來源都失敗時明確回報錯誤，不回傳空清單（否則使用者會以為沒有標的可選）
   const detail = problems.join('；');

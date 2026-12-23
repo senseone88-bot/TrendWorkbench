@@ -19,7 +19,7 @@
   var LS = { redUp: 'tw-enhance:red-up', ind: 'tw-enhance:ind-toggles' };
   var state = {
     context: null, panel: null, indicator: null, indToken: 0,
-    alerts: null, lastSeq: null, paper: null,
+    alerts: null, lastSeq: null, paper: null, agent: { log: [], busy: false },
     alertTimer: null, paperTimer: null, alertBusy: false, alertPollError: null,
     paperEpoch: 0, paperPointer: false, paperPendingRefresh: false, paperError: null, paperEdit: null,
     indToggles: readJson(LS.ind, { ema20: true, ema60: true, boll: true, rsi: true, kdj: true, atr: true })
@@ -167,7 +167,7 @@
   function ensureUI() {
     if (document.getElementById('tw-enhance-dock')) return;
     var dock = document.createElement('div'); dock.id = 'tw-enhance-dock';
-    dock.innerHTML = '<button type="button" class="twe-dock-btn" data-panel="indicators">技術指標</button><button type="button" class="twe-dock-btn" data-panel="alerts">警示</button><button type="button" class="twe-dock-btn" data-panel="paper">模擬交易</button><a class="twe-dock-btn twe-dock-link" href="/lw-lab.html" target="_blank" rel="noopener" aria-label="獨立圖表（另開新視窗）" title="獨立圖表：lightweight-charts 簡潔看盤模式（另開新視窗）">獨立圖表</a>';
+    dock.innerHTML = '<button type="button" class="twe-dock-btn" data-panel="indicators">技術指標</button><button type="button" class="twe-dock-btn" data-panel="agent">AI 智能體</button><button type="button" class="twe-dock-btn" data-panel="alerts">警示</button><button type="button" class="twe-dock-btn" data-panel="paper">模擬交易</button><a class="twe-dock-btn twe-dock-link" href="/lw-lab.html" target="_blank" rel="noopener" aria-label="獨立圖表（另開新視窗）" title="獨立圖表：lightweight-charts 簡潔看盤模式（另開新視窗）">獨立圖表</a>';
     document.body.appendChild(dock);
     var panel = document.createElement('div'); panel.id = 'tw-enhance-panel'; panel.hidden = true; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'false'); panel.setAttribute('aria-label', '擴充功能面板'); document.body.appendChild(panel);
     var toasts = document.createElement('div'); toasts.id = 'tw-enhance-toasts'; toasts.setAttribute('aria-live', 'polite'); document.body.appendChild(toasts);
@@ -188,10 +188,11 @@
     var panel = document.getElementById('tw-enhance-panel'); if (!panel) return;
     if (!name) { panel.hidden = true; panel.innerHTML = ''; stopPaperTimer(); return; }
     panel.hidden = false; panel.scrollTop = 0;
-    panel.setAttribute('aria-label', name === 'indicators' ? '技術指標' : name === 'alerts' ? '價格與指標警示' : '模擬交易');
+    panel.setAttribute('aria-label', name === 'indicators' ? '技術指標' : name === 'agent' ? '圖表智能體' : name === 'alerts' ? '價格與指標警示' : '模擬交易');
     if (name === 'indicators') renderIndicatorsFrame();
     else if (name === 'alerts') { renderAlertsFrame(); refreshAlerts(true); }
     else if (name === 'paper') renderPaperFrame();
+    else if (name === 'agent') renderAgentFrame();
   }
   function panelHead(title) { return '<div class="twe-head"><div class="twe-title">' + esc(title) + '</div><button type="button" class="twe-close" id="twe-close" aria-label="關閉">×</button></div>'; }
   function bindClose() { var b = document.getElementById('twe-close'); if (b) b.onclick = function () { openPanel(null); }; }
@@ -819,6 +820,138 @@
     api('/api/paper/cancel', { method: 'POST', body: { id: btn.getAttribute('data-order-cancel') } }).then(function (res) { if (!res || !res.snapshot) throw new Error('伺服器回應格式無效'); applyPaperSnapshot(res.snapshot); toast('已取消委託'); }).catch(function (err) { msg('twe-p-msg', err.message, 'err'); });
   }
 
+  // ---------- 圖表智能體（主介面右鍵選單） ----------
+  // 本機分析沿用獨立圖表的技術分析引擎（lw-lab-ind.js／lw-lab-agent.js 為頁面無關的模組），
+  // 外部 AI 則走 /api/agent/chat；未設定金鑰或連線失敗時自動改用本機規則回覆。
+  var AGENT_CUSTOM_QUESTIONS = [
+    { label: '用三句話總結目前走勢', question: '請用三句話總結目前走勢與主要依據。' },
+    { label: '風險與停損參考', question: '目前有哪些風險需要注意？停損參考價在哪裡？' },
+    { label: '多空情境與關鍵價位', question: '目前偏多與偏空的情境分別是什麼？關鍵價位在哪裡？' },
+    { label: '量價與動能是否配合', question: '成交量與動能指標是否互相配合？' }
+  ];
+  var AGENT_INTRADAY = { '1m': 1, '5m': 1, '15m': 1, '30m': 1, '1h': 1, '4h': 1 };
+  function agentCandles() {
+    var ctx = state.context;
+    if (!ctx || !Array.isArray(ctx.candles)) return [];
+    return ctx.candles.filter(function (c) { return c && [c.open, c.high, c.low, c.close].every(Number.isFinite); });
+  }
+  function agentSnapshot() {
+    if (!window.LWLabInd || !window.LWLabAgent) return null;
+    var candles = agentCandles();
+    if (candles.length < 2) return null;
+    try {
+      var ctx = state.context;
+      var ind = window.LWLabInd.computeIndicators(candles, { intraday: !!AGENT_INTRADAY[ctx.interval] });
+      return window.LWLabAgent.buildSnapshot(candles, ind, { market: ctx.market, symbol: ctx.symbol, name: ctx.name, exchange: ctx.exchange, currency: ctx.currency }, ctx.interval);
+    } catch (e) { return null; }
+  }
+  function agentContext() {
+    var ctx = state.context; if (!ctx) return null;
+    var candles = agentCandles();
+    var out = { symbol: ctx.symbol, name: ctx.name, market: ctx.market, interval: ctx.interval, bars: candles.length };
+    try { var snap = agentSnapshot(); if (snap && snap.summary) out.summary = snap.summary; } catch (e) {}
+    try { if (window.LWLabAgent && window.LWLabAgent.recentBarsText) out.recentBars = window.LWLabAgent.recentBarsText(candles, 40); } catch (e) {}
+    return out;
+  }
+  function agentAppend(role, text) {
+    state.agent.log.push({ role: role, text: String(text || '') });
+    renderAgentLog();
+  }
+  function renderAgentLog() {
+    var box = document.getElementById('twe-agent-log'); if (!box) return;
+    box.textContent = '';
+    state.agent.log.forEach(function (m) {
+      var el = document.createElement('div');
+      el.className = 'twe-agent-msg ' + (m.role === 'user' ? 'twe-agent-user' : 'twe-agent-bot');
+      el.textContent = m.text;
+      box.appendChild(el);
+    });
+    box.scrollTop = box.scrollHeight;
+  }
+  function agentLocalAnswer(question) {
+    if (!window.LWLabAgent || !window.LWLabAgent.answerQuestion) return '本機分析模組尚未載入，請重新整理頁面後再試。';
+    try { return window.LWLabAgent.answerQuestion(question, agentSnapshot()); }
+    catch (e) { return '本機分析失敗：' + (e && e.message ? e.message : e); }
+  }
+  function agentQuickReport() {
+    if (!window.LWLabAgent || !window.LWLabAgent.buildReport) return '本機分析模組尚未載入，請重新整理頁面後再試。';
+    var rep = window.LWLabAgent.buildReport(agentSnapshot());
+    if (!rep) return '目前尚未載入可分析的 K 線資料，請先載入標的後再試。';
+    var out = [];
+    if (rep.title) out.push('【' + rep.title + '】');
+    if (rep.biasLine) out.push(rep.biasLine);
+    if (rep.summary) out.push(rep.summary);
+    (rep.sections || []).forEach(function (sec) { if (sec.title === '風險提醒') return; out.push(''); out.push('【' + sec.title + '】'); out.push((sec.items || []).join('\n')); });
+    if (rep.levels) {
+      out.push(''); out.push('【關鍵價位】');
+      var sup = (rep.levels.supports || []).map(function (x) { return '・支撐 ' + x.price + '（' + x.label + '）'; });
+      var res = (rep.levels.resistances || []).map(function (x) { return '・壓力 ' + x.price + '（' + x.label + '）'; });
+      out.push(sup.length ? sup.join('\n') : '・目前收盤下方沒有明顯技術支撐');
+      out.push(res.length ? res.join('\n') : '・目前收盤上方沒有明顯技術壓力');
+    }
+    if (rep.risks && rep.risks.length) { out.push(''); out.push('【風險提醒】'); out.push(rep.risks.join('\n')); }
+    if (rep.disclaimer) { out.push(''); out.push(rep.disclaimer); }
+    return out.join('\n');
+  }
+  function agentSend(question) {
+    var text = String(question || '').trim();
+    if (!text || state.agent.busy) return;
+    agentAppend('user', text);
+    state.agent.busy = true;
+    var msgEl = document.getElementById('twe-agent-msg');
+    if (msgEl) { msgEl.textContent = '智能體思考中…'; msgEl.className = 'twe-msg'; }
+    var ctx = agentContext();
+    var messages = state.agent.log.slice(-8).map(function (m) { return { role: m.role === 'user' ? 'user' : 'assistant', content: m.text }; });
+    api('/api/agent/chat', { method: 'POST', body: { messages: messages, context: ctx || {} } })
+      .then(function (res) {
+        if (res && res.reply) agentAppend('assistant', res.reply);
+        else agentAppend('assistant', agentLocalAnswer(text));
+      })
+      .catch(function (err) {
+        var why = err && err.message ? err.message : '';
+        var note = /金鑰|api key/i.test(why) ? '（尚未設定 AI 模型金鑰，改以本機分析回覆）' : '（改以本機分析回覆）';
+        agentAppend('assistant', note + '\n' + agentLocalAnswer(text));
+      })
+      .then(function () { state.agent.busy = false; if (msgEl) msgEl.textContent = ''; });
+  }
+  function agentOpen() {
+    openPanel('agent');
+    setTimeout(function () { var i = document.getElementById('twe-agent-input'); if (i) { try { i.focus(); } catch (e) {} } }, 60);
+  }
+  function agentQuickAction() {
+    openPanel('agent');
+    agentAppend('assistant', agentQuickReport());
+  }
+  function renderAgentFrame() {
+    var panel = document.getElementById('tw-enhance-panel'); if (!panel) return;
+    var quicks = (window.LWLabAgent && window.LWLabAgent.QUICK_QUESTIONS) || [];
+    var quickHtml = quicks.map(function (q, i) { return '<button type="button" class="twe-btn twe-small" data-agent-quick="' + i + '">' + esc(q.label) + '</button>'; }).join('');
+    panel.innerHTML = panelHead('圖表智能體') +
+      '<div class="twe-ctx" id="twe-agent-ctx">' + esc(ctxLabel()) + '</div>' +
+      '<div class="twe-row" id="twe-agent-quick">' + quickHtml + '</div>' +
+      '<div class="twe-agent-log" id="twe-agent-log" aria-live="polite"></div>' +
+      '<div class="twe-agent-input"><input type="text" id="twe-agent-input" placeholder="向智能體提問…" aria-label="向智能體提問"><button type="button" class="twe-btn" id="twe-agent-send">送出</button></div>' +
+      '<div class="twe-msg" id="twe-agent-msg"></div>' +
+      '<div class="twe-muted">僅供技術面參考，不構成投資建議。未設定 AI 模型時以本機規則分析回覆。</div>';
+    bindClose();
+    var input = document.getElementById('twe-agent-input');
+    var send = document.getElementById('twe-agent-send');
+    if (send) send.onclick = function () { var t = input ? input.value : ''; if (input) input.value = ''; agentSend(t); };
+    if (input) input.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      var t = input.value; input.value = ''; agentSend(t);
+    });
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-agent-quick]'), function (b) {
+      b.onclick = function () {
+        var item = quicks[Number(b.getAttribute('data-agent-quick'))];
+        if (!item) return;
+        if (item.question === '__analyze__') agentQuickAction();
+        else { openPanel('agent'); agentSend(item.question); }
+      };
+    });
+    renderAgentLog();
+  }
   // ---------- 主介面圖表右鍵選單（一鍵清除畫線） ----------
   // 主程式把畫線存在 localStorage（鍵前綴 trend-chart-drawings-v1:，內容含市場／標的／週期），
   // 並以 workbench-drawings-changed 事件通知重繪，因此可由外部清空並讓主程式即時更新。
@@ -861,30 +994,111 @@
     snapshot.forEach(function (pair) { try { localStorage.setItem(pair[0], pair[1]); } catch (e) {} });
     try { window.dispatchEvent(new Event(DRAWINGS_EVENT)); } catch (e) {}
   }
-  var ctxEl = null, ctxIsOpen = false;
+  var ctxEl = null, ctxSubEl = null, ctxIsOpen = false;
   function ctxEnsure() {
     if (ctxEl) return;
     ctxEl = document.createElement('div');
     ctxEl.id = 'tw-enhance-ctx-menu'; ctxEl.className = 'twe-ctx-menu';
     ctxEl.setAttribute('role', 'menu'); ctxEl.setAttribute('aria-label', '圖表右鍵選單'); ctxEl.hidden = true;
-    document.body.appendChild(ctxEl);
+    ctxSubEl = document.createElement('div');
+    ctxSubEl.id = 'tw-enhance-ctx-sub'; ctxSubEl.className = 'twe-ctx-menu';
+    ctxSubEl.setAttribute('role', 'menu'); ctxSubEl.setAttribute('aria-label', '子選單'); ctxSubEl.hidden = true;
+    document.body.appendChild(ctxEl); document.body.appendChild(ctxSubEl);
     document.addEventListener('mousedown', function (e) {
       if (!ctxIsOpen) return;
-      if (e.target && ctxEl.contains(e.target)) return;
+      var t = e.target;
+      if (t && ((ctxEl && ctxEl.contains(t)) || (ctxSubEl && ctxSubEl.contains(t)))) return;
       ctxClose();
     }, true);
     window.addEventListener('blur', function () { ctxClose(); });
     window.addEventListener('resize', function () { ctxClose(); });
     document.addEventListener('scroll', function () { if (ctxIsOpen) ctxClose(); }, true);
   }
-  function ctxClose() { if (!ctxEl) return; ctxEl.hidden = true; ctxIsOpen = false; }
+  function ctxCloseSub() {
+    if (ctxSubEl) ctxSubEl.hidden = true;
+    if (ctxEl) { var open = ctxEl.querySelectorAll('.twe-ctx-item.open'); Array.prototype.forEach.call(open, function (x) { x.classList.remove('open'); }); }
+  }
+  function ctxClose() { if (!ctxEl) return; ctxCloseSub(); ctxEl.hidden = true; ctxIsOpen = false; }
+  // 主程式（app.js）自帶的畫線工具：對齊工具代碼與名稱，點選後直接委派給主程式執行
+  var DRAW_TOOL_GROUPS = [
+    { id: 'line', label: '線條' },
+    { id: 'channel', label: '通道' },
+    { id: 'measure', label: '矩形與測量' }
+  ];
+  var DRAW_TOOLS = [
+    { id: 'trend', label: '趨勢線', group: 'line', shortcut: 'Alt+T' },
+    { id: 'ray', label: '射線', group: 'line' },
+    { id: 'info', label: '資訊線', group: 'line' },
+    { id: 'extended', label: '延長線', group: 'line' },
+    { id: 'trendAngle', label: '趨勢角度', group: 'line' },
+    { id: 'horizontal', label: '水平線', group: 'line', shortcut: 'Alt+H' },
+    { id: 'hray', label: '水平射線', group: 'line', shortcut: 'Alt+J' },
+    { id: 'vertical', label: '垂直線', group: 'line', shortcut: 'Alt+V' },
+    { id: 'cross', label: '橫線', group: 'line', shortcut: 'Alt+C' },
+    { id: 'parallel', label: '平行通道', group: 'channel' },
+    { id: 'regress', label: '迴歸趨勢', group: 'channel' },
+    { id: 'flat', label: '平頂/平底', group: 'channel' },
+    { id: 'disjoint', label: '不相交通道', group: 'channel' },
+    { id: 'box', label: '矩形區間', group: 'measure' },
+    { id: 'measure', label: '區間測量', group: 'measure' }
+  ];
+  // 委派給主程式的畫線工具選單：主程式用自己的工具選單與畫線邏輯，此處只負責開啟並選取
+  function openMainDrawTool(toolId) {
+    var picker = document.querySelector('.draw-picker');
+    if (!picker) { toast('找不到主程式的畫線工具，請稍後再試', 'err'); return; }
+    if (picker.disabled) { toast('畫線工具尚未就緒，請稍後再試', 'err'); return; }
+    try { picker.click(); } catch (e) { toast('無法開啟畫線工具', 'err'); return; }
+    // 主程式的工具選單是渲染後才出現，改為輪詢等待再點選
+    var tries = 0;
+    function pick() {
+      var btn = document.querySelector('button[data-tool="' + toolId + '"]');
+      if (btn) { try { btn.click(); } catch (e) { toast('無法選取畫線工具', 'err'); } return; }
+      if (++tries > 25) { toast('找不到畫線工具：' + toolId, 'err'); return; }
+      setTimeout(pick, 100);
+    }
+    setTimeout(pick, 60);
+  }
+  function ctxDrawRows() {
+    var rows = [];
+    DRAW_TOOL_GROUPS.forEach(function (g) {
+      rows.push({ type: 'subtitle', text: g.label });
+      DRAW_TOOLS.forEach(function (def) {
+        if (def.group !== g.id) return;
+        rows.push({ type: 'item', label: def.label + (def.shortcut ? '（' + def.shortcut + '）' : ''), action: function () { openMainDrawTool(def.id); } });
+      });
+    });
+    return rows;
+  }
+  function ctxAgentRows() {
+    var quicks = (window.LWLabAgent && window.LWLabAgent.QUICK_QUESTIONS) || [];
+    var quickRows = quicks.map(function (item) {
+      return { type: 'item', label: item.label, action: function () {
+        if (item.question === '__analyze__') agentQuickAction();
+        else { openPanel('agent'); agentSend(item.question); }
+      } };
+    });
+    if (!quickRows.length) quickRows = [{ type: 'item', label: '快速分析報告', action: function () { agentQuickAction(); } }];
+    var customRows = [{ type: 'item', label: '輸入自訂問題…', action: function () { agentOpen(); } }, { type: 'sep' }];
+    AGENT_CUSTOM_QUESTIONS.forEach(function (q) {
+      customRows.push({ type: 'item', label: q.label, action: function () { openPanel('agent'); agentSend(q.question); } });
+    });
+    return { quickRows: quickRows, customRows: customRows };
+  }
   function ctxRows() {
     var total = drawingCount();
     var symbol = state.context && state.context.symbol ? state.context.symbol : '';
     var rows = [];
+    var agent = ctxAgentRows();
+    rows.push({ type: 'title', text: 'AI 智能體' });
+    rows.push({ type: 'item', icon: '✦', label: '問 AI 智能體...', action: function () { agentOpen(); } });
+    rows.push({ type: 'item', icon: '✦', label: 'AI 快速分析', sub: agent.quickRows });
+    rows.push({ type: 'item', icon: '✦', label: '自訂提問', sub: agent.customRows });
+    rows.push({ type: 'sep' });
+    rows.push({ type: 'item', icon: '✎', label: '新增畫線', sub: ctxDrawRows() });
+    rows.push({ type: 'item', icon: '＋', label: '新增指標...', action: function () { openPanel('indicators'); } });
+    rows.push({ type: 'sep' });
     rows.push({ type: 'title', text: '圖表畫線' });
     rows.push({ type: 'subtitle', text: total ? ('目前共 ' + total + ' 筆畫線') : '目前沒有畫線' });
-    rows.push({ type: 'sep' });
     rows.push({ type: 'item', label: '一鍵清除全部畫線', disabled: !total, action: function () { doClearDrawings(''); } });
     if (symbol) {
       var symCount = drawingCount(symbol);
@@ -900,26 +1114,54 @@
     var scope = scopeSymbol ? ('（' + scopeSymbol + '）') : '';
     toast('已清除 ' + n + ' 筆畫線' + scope, 'sticky', { label: '復原', fn: function () { restoreDrawings(snapshot); toast('已復原 ' + n + ' 筆畫線' + scope); } });
   }
-  function ctxBuild(rows) {
-    ctxEl.textContent = '';
+  function ctxBuild(rows, host, isSub) {
+    host.textContent = '';
     rows.forEach(function (row) {
-      if (row.type === 'title') { var t = document.createElement('div'); t.className = 'twe-ctx-title'; t.textContent = row.text; ctxEl.appendChild(t); return; }
-      if (row.type === 'subtitle') { var st = document.createElement('div'); st.className = 'twe-ctx-subtitle'; st.textContent = row.text; ctxEl.appendChild(st); return; }
-      if (row.type === 'sep') { var sep = document.createElement('div'); sep.className = 'twe-ctx-sep'; sep.setAttribute('role', 'separator'); ctxEl.appendChild(sep); return; }
+      if (row.type === 'title') { var t = document.createElement('div'); t.className = 'twe-ctx-title'; t.textContent = row.text; host.appendChild(t); return; }
+      if (row.type === 'subtitle') { var st = document.createElement('div'); st.className = 'twe-ctx-subtitle'; st.textContent = row.text; host.appendChild(st); return; }
+      if (row.type === 'sep') { var sep = document.createElement('div'); sep.className = 'twe-ctx-sep'; sep.setAttribute('role', 'separator'); host.appendChild(sep); return; }
       var b = document.createElement('button'); b.type = 'button'; b.className = 'twe-ctx-item'; b.setAttribute('role', 'menuitem');
       if (row.disabled) { b.disabled = true; b.setAttribute('aria-disabled', 'true'); }
+      if (row.icon) { var ico = document.createElement('span'); ico.className = 'twe-ctx-ico'; ico.setAttribute('aria-hidden', 'true'); ico.textContent = row.icon; b.appendChild(ico); }
       var lb = document.createElement('span'); lb.className = 'twe-ctx-label'; lb.textContent = row.label; b.appendChild(lb);
-      b.addEventListener('click', function (e) {
-        e.stopPropagation();
-        ctxClose();
-        if (row.action) { try { row.action(); } catch (err) { toast('選單動作失敗：' + (err && err.message ? err.message : err), 'err'); } }
-      });
-      ctxEl.appendChild(b);
+      if (row.sub) {
+        var ar = document.createElement('span'); ar.className = 'twe-ctx-arrow'; ar.setAttribute('aria-hidden', 'true'); ar.textContent = '›'; b.appendChild(ar);
+        b.setAttribute('aria-haspopup', 'menu');
+        b.addEventListener('mouseenter', function () { ctxOpenSub(row, b); });
+        b.addEventListener('focus', function () { ctxOpenSub(row, b); });
+        b.addEventListener('click', function (e) { e.stopPropagation(); ctxOpenSub(row, b); });
+      } else {
+        b.addEventListener('mouseenter', function () { if (!isSub) ctxCloseSub(); });
+        b.addEventListener('click', function (e) {
+          e.stopPropagation();
+          ctxClose();
+          if (row.action) { try { row.action(); } catch (err) { toast('選單動作失敗：' + (err && err.message ? err.message : err), 'err'); } }
+        });
+      }
+      host.appendChild(b);
     });
+  }
+  function ctxOpenSub(row, ownerBtn) {
+    var items = typeof row.sub === 'function' ? row.sub() : row.sub;
+    if (!items || !items.length) return;
+    ctxBuild(items, ctxSubEl, true);
+    ctxSubEl.hidden = false;
+    var open = ctxEl.querySelectorAll('.twe-ctx-item.open');
+    Array.prototype.forEach.call(open, function (x) { if (x !== ownerBtn) x.classList.remove('open'); });
+    ownerBtn.classList.add('open');
+    var r = ownerBtn.getBoundingClientRect();
+    var sw = ctxSubEl.offsetWidth, sh = ctxSubEl.offsetHeight;
+    var left = r.right + 2;
+    if (left + sw > window.innerWidth - 8) left = Math.max(8, r.left - sw - 2);
+    var top = r.top - 6;
+    if (top + sh > window.innerHeight - 8) top = Math.max(8, window.innerHeight - 8 - sh);
+    ctxSubEl.style.left = Math.round(left) + 'px';
+    ctxSubEl.style.top = Math.round(top) + 'px';
   }
   function ctxOpenAt(x, y) {
     ctxEnsure();
-    ctxBuild(ctxRows());
+    ctxBuild(ctxRows(), ctxEl, false);
+    ctxCloseSub();
     ctxEl.hidden = false;
     var mw = ctxEl.offsetWidth, mh = ctxEl.offsetHeight;
     var left = Math.min(Math.max(8, x), Math.max(8, window.innerWidth - mw - 8));

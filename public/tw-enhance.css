@@ -173,3 +173,15 @@ html.tw-red-up .twe-badge-short { background: rgba(15, 177, 123, .2); color: #2b
 .twe-toast-action { display: flex; align-items: center; gap: 10px; }
 .twe-toast-btn { appearance: none; flex: none; border: 1px solid var(--primary, #52e5ff); background: transparent; color: var(--primary, #52e5ff); border-radius: 6px; padding: 2px 9px; font: inherit; font-size: 12px; cursor: pointer; }
 .twe-toast-btn:hover { background: rgba(82, 229, 255, .16); }
+/* 右鍵選單：圖示、箭頭與子選單狀態 */
+.twe-ctx-ico { flex: 0 0 auto; width: 16px; text-align: center; opacity: .85; font-size: 13px; }
+.twe-ctx-arrow { flex: 0 0 auto; opacity: .6; font-size: 15px; }
+.twe-ctx-item.open { background: rgba(82, 229, 255, .12); border-color: rgba(82, 229, 255, .4); color: var(--primary, #52e5ff); }
+/* 圖表智能體面板 */
+.twe-agent-log { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow-y: auto; margin: 8px 0; padding: 8px; border-radius: 10px; background: rgba(127, 145, 175, .1); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; }
+.twe-agent-msg { padding: 7px 9px; border-radius: 9px; max-width: 94%; }
+.twe-agent-user { align-self: flex-end; background: rgba(82, 229, 255, .16); border: 1px solid rgba(82, 229, 255, .3); }
+.twe-agent-bot { align-self: flex-start; background: rgba(127, 145, 175, .16); border: 1px solid var(--border, rgba(140, 165, 200, .28)); }
+.twe-agent-input { display: flex; gap: 6px; margin-top: 6px; }
+.twe-agent-input input { flex: 1 1 auto; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border, rgba(140, 165, 200, .35)); background: rgba(10, 18, 32, .55); color: inherit; font: inherit; font-size: 13px; }
+.twe-agent-input input:focus { outline: 2px solid rgba(82, 229, 255, .5); outline-offset: 1px; }

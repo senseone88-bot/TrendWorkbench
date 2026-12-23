@@ -28,7 +28,7 @@
   .back { display: inline-flex; align-items: center; gap: 4px; padding: 5px 11px; border: 1px solid var(--border-strong); border-radius: 6px; background: rgba(13, 27, 48, .94); color: var(--text); text-decoration: none; font-size: 12.5px; font-weight: 600; }
   .back:hover { border-color: var(--primary); color: var(--primary); }
   .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .back-secondary { cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--primary-bright); border-color: rgba(82, 229, 255, .5); background: rgba(82, 229, 255, .12); }
+  .back-secondary { cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--primary-bright); border-color: rgba(82, 229, 255, .5); background: rgba(82, 229, 255, .12); min-height: 28px; }
   .back-secondary:hover { background: rgba(82, 229, 255, .22); border-color: var(--primary); color: #e6fcff; }
   .wrap { max-width: 1000px; margin: 0 auto; padding: 18px 18px 48px; }
   .hero h1 { font-size: 24px; margin: 6px 0 6px; letter-spacing: .01em; }
@@ -81,7 +81,7 @@
   <div class="brand">圖表智能體 <span>· 設定引導教學</span></div>
   <div class="top-actions">
     <a class="back" href="/lw-lab.html">← 返回獨立圖表</a>
-    <button class="back back-secondary" id="guide-back" type="button">← 返回上一頁</button>
+    <a class="back back-secondary" id="guide-back" href="/lw-lab.html" aria-label="返回上一頁">← 返回上一頁</a>
   </div>
 </header>
 <main class="wrap">
@@ -332,15 +332,5 @@
     <span><a class="back" href="/lw-lab.html">← 返回獨立圖表</a></span>
   </footer>
 </main>
-<script>
-  (function () {
-    var btn = document.getElementById('guide-back');
-    if (btn) btn.addEventListener('click', function () {
-      // 直接回到獨立圖表，不依賴瀏覽紀錄：
-      // 上一頁可能是外部頁面，或同源連線忙碌時 history.back() 會停滯在教學頁。
-      window.location.assign('/lw-lab.html');
-    });
-  })();
-</script>
 </body>
 </html>

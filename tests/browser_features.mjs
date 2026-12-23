@@ -23,7 +23,7 @@ try{
   await send('Runtime.enable'); await send('Page.enable'); await send('Page.navigate',{url:base+'/'}); await delay(4500);
   const ev=async e=>{const r=await send('Runtime.evaluate',{expression:e,returnByValue:true,awaitPromise:true}); if(r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text); return r.result?.value;};
   const dock=await ev('!!document.getElementById("tw-enhance-dock") && document.querySelectorAll("#tw-enhance-dock .twe-dock-btn").length');
-  check('enhance dock injected (4 buttons incl. lab link)', dock===4, 'count='+dock);
+  check('enhance dock injected (5 buttons incl. lab link)', dock===5, 'count='+dock);
   // switch to TW tab and open 2330
   await ev('(()=>{const el=Array.from(document.querySelectorAll("button,[role=button]")).find(b=>(b.innerText||"").includes("台股")); if(el) el.click(); })()');
   await delay(1500);
