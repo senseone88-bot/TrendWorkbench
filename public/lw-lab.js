@@ -147,7 +147,7 @@
     liveTimer: null, liveBusy: false, liveInfo: null, symbols: {},
     show: defaultShow(), indPanelOpen: false,
     news: { open: false, loading: false, seq: 0, keyword: '', items: [], sources: [], fetchedAt: '', cached: false, stale: false, timer: null },
-    agent: { open: false, busy: false, settingsOpen: false, messages: [], config: null, configLoaded: false }
+    agent: { open: false, busy: false, settingsOpen: false, bannerExpanded: false, messages: [], config: null, configLoaded: false }
   };
 
   // ---------- 偏好設定 ----------
@@ -998,12 +998,32 @@
     host.textContent = '';
     var cfg = state.agent.config;
     var has = !!(cfg && cfg.hasKey);
-    host.className = 'lab-agent-banner' + (has ? ' ai' : '');
+    if (!has) state.agent.bannerExpanded = false;
+    var expanded = has && !!state.agent.bannerExpanded;
+    var compact = has && !expanded;
+    host.className = 'lab-agent-banner' + (has ? ' ai' : '') + (compact ? ' compact' : '');
+    var p = (has && cfg.providers) ? cfg.providers.filter(function (x) { return x.id === cfg.provider; })[0] : null;
+    var label = p ? p.label : (has ? cfg.provider : '');
+    if (compact) {
+      var toggle = document.createElement('button');
+      toggle.type = 'button'; toggle.id = 'lab-agent-banner-toggle'; toggle.className = 'lab-agent-banner-chip';
+      toggle.title = 'AI 模型已啟用：' + label + ' · ' + cfg.model + '（金鑰 ' + cfg.keyMasked + '，只存本機）｜點擊展開詳細';
+      toggle.setAttribute('aria-expanded', 'false');
+      var dot = document.createElement('span'); dot.className = 'lab-agent-banner-dot'; dot.setAttribute('aria-hidden', 'true'); dot.textContent = '●';
+      toggle.appendChild(dot);
+      var chipText = document.createElement('span'); chipText.className = 'lab-agent-banner-chip-text';
+      chipText.textContent = 'AI 已啟用 · ' + label + ' · ' + cfg.model;
+      toggle.appendChild(chipText);
+      var caret = document.createElement('span'); caret.className = 'lab-agent-banner-caret'; caret.setAttribute('aria-hidden', 'true'); caret.textContent = '▾';
+      toggle.appendChild(caret);
+      toggle.addEventListener('click', function () { state.agent.bannerExpanded = true; updateAgentBanner(); });
+      host.appendChild(toggle);
+      return;
+    }
     var text = document.createElement('div'); text.className = 'lab-agent-banner-text';
     var main = document.createElement('span');
     if (has) {
-      var p = (cfg.providers || []).filter(function (x) { return x.id === cfg.provider; })[0];
-      main.textContent = 'AI 模型已啟用：' + (p ? p.label : cfg.provider) + ' · ' + cfg.model;
+      main.textContent = 'AI 模型已啟用：' + label + ' · ' + cfg.model;
       text.appendChild(main);
       var sub = document.createElement('small'); sub.textContent = '金鑰 ' + cfg.keyMasked + '（只存本機）；對話會送到此站點。'; text.appendChild(sub);
     } else {
@@ -1017,6 +1037,11 @@
     host.appendChild(b);
     var a = document.createElement('a'); a.href = '/lw-lab-agent-guide.html'; a.target = '_blank'; a.rel = 'noopener'; a.id = 'lab-agent-banner-guide'; a.textContent = '免費 API 站點與教學 ↗';
     host.appendChild(a);
+    if (has) {
+      var col = document.createElement('button'); col.type = 'button'; col.id = 'lab-agent-banner-collapse'; col.className = 'lab-btn lab-small lab-agent-banner-collapse'; col.title = '收合提示'; col.textContent = '收合 ▴';
+      col.addEventListener('click', function () { state.agent.bannerExpanded = false; updateAgentBanner(); });
+      host.appendChild(col);
+    }
   }
   function setAgentConfigMsg(text, isErr) {
     var el = $('lab-agent-config-msg'); if (!el) return;
@@ -1054,6 +1079,7 @@
     setAgentConfigMsg('儲存中…', false);
     postJson('/api/agent/config', body).then(function (res) {
       state.agent.config = res.config || res;
+      state.agent.bannerExpanded = false;
       applyAgentConfigUI();
       setAgentConfigMsg(clearKey ? '已清除金鑰。' : (state.agent.config.hasKey ? ('已儲存設定（金鑰 ' + state.agent.config.keyMasked + '）。') : '已儲存設定。'), false);
       if (state.agent.settingsOpen) setAgentView(false);
@@ -1481,6 +1507,7 @@
       if (state.indPanelOpen) setIndicatorPanel(false);
       else if (state.news.open) closeNews();
       else if (state.agent.open && state.agent.settingsOpen) setAgentView(false);
+      else if (state.agent.open && state.agent.bannerExpanded) { state.agent.bannerExpanded = false; updateAgentBanner(); }
       else if (state.agent.open) closeAgent();
     });
     bindNewsEvents();
