@@ -193,7 +193,7 @@ node tests/browser_lw_lab.mjs
 |---|---|---|
 | 回歸測試 | push / PR / 手動 | Windows + Node 24 執行 `node tests/run-regression.mjs`（21 個測試檔）。首次失敗會自動重試一次（外部行情來源可能暫時性失敗），並上傳 `regression.log` 為 artifact |
 | 安裝檔建置 | push / PR / 手動 | 下載與隨附版本一致的 Node 執行環境（僅取 `node.exe`）後建置 Windows 安裝檔，並驗證 **小於 35,000,000 bytes**，產物以 artifact 上傳 |
-| 建立 Release 並附上安裝檔 | 僅 `v*` 標籤 | 前兩項都通過後才執行：把產物改名為 `TrendWorkbench-<版本>-Setup-x64.exe` 並自動建立 GitHub Release（Release 已存在則改為覆蓋附件） |
+| 建立 Release 並附上安裝檔 | 僅 `v*` 標籤 | 與測試工作並行，**安裝檔建置成功且通過大小守門後**立即執行：把產物改名為 `TrendWorkbench-<版本>-Setup-x64.exe` 並自動建立 GitHub Release（Release 已存在則改為覆蓋附件） |
 
 手動觸發：
 
@@ -216,7 +216,7 @@ git push origin v3.11.5
 
 > Release 附件檔名為 `TrendWorkbench-<版本>-Setup-x64.exe`，同樣受 **35,000,000 bytes** 守門保護。
 >
-> 自動發佈的**硬性關卡是「安裝檔建置成功且通過大小守門」**。回歸測試在 GitHub runner 上常因外部行情來源（Yahoo／證交所／Nasdaq）可用性不足而失敗（與本機執行結果不同），因此測試結果只在 CI 頁面呈現、不阻擋發佈；本機回歸仍應跑過後再打標籤。
+> 自動發佈的**硬性關卡是「安裝檔建置成功且通過大小守門」**，發佈工作只依賴建置工作、不等待回歸測試（否則會被外部行情來源的網路失敗卡住約 30 分鐘）。回歸測試在 GitHub runner 上常因外部行情來源（Yahoo／證交所／Nasdaq）可用性不足而失敗（與本機執行結果不同），其結果仍會呈現於同一個 CI 頁面；本機回歸仍應跑過後再打標籤。
 
 ### 依賴自動更新（Dependabot）
 

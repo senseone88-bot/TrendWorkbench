@@ -117,9 +117,9 @@ jobs:
 
   release:
     name: 建立 Release 並附上安裝檔
-    needs: [tests, installer]
-    # 外部行情來源（Yahoo／證交所／Nasdaq）在 GitHub runner 上可用性不穩，回歸測試常因網路失敗；
-    # 因此自動發佈的硬性關卡是「安裝檔建置成功且通過 35MB 大小守門」，測試結果仍完整呈現於 CI 頁面。
+    needs: [installer]
+    # 外部行情來源（Yahoo／證交所／Nasdaq）在 GitHub runner 上可用性不穩，回歸測試常因網路失敗，
+    # 因此自動發佈只以「安裝檔建置成功且通過 35MB 大小守門」為硬性關卡；測試工作仍並行執行，結果呈現於同一個 CI 頁面。
     if: startsWith(github.ref, 'refs/tags/v') && needs.installer.result == 'success'
     runs-on: windows-latest
     timeout-minutes: 20
