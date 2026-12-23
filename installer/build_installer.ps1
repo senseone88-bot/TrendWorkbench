@@ -58,7 +58,7 @@ $stampedInfo = Join-Path $build 'build-info.json'
 if (Test-Path -LiteralPath $build) { Remove-Item -LiteralPath $build -Recurse -Force }
 [void][IO.Directory]::CreateDirectory($staging)
 
-$excluded = @('data', 'logs', '安裝檔', '圖', '.git', 'tests', 'installer')
+$excluded = @('data', 'logs', '安裝檔', '圖', '.git', '.github', 'tests', 'installer')
 Get-ChildItem -LiteralPath $ProjectRoot -Force | ForEach-Object {
     if ($excluded -notcontains $_.Name.ToLowerInvariant()) {
         Copy-Item -LiteralPath $_.FullName -Destination $staging -Recurse -Force

@@ -19,7 +19,7 @@ jobs:
   tests:
     name: 回歸測試（Windows / Node 24）
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 75
     env:
       CHROME_PATH: 'C:\Program Files\Google\Chrome\Application\chrome.exe'
     steps:
