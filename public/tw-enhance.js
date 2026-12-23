@@ -824,9 +824,9 @@
   // 本機分析沿用獨立圖表的技術分析引擎（lw-lab-ind.js／lw-lab-agent.js 為頁面無關的模組），
   // 外部 AI 則走 /api/agent/chat；未設定金鑰或連線失敗時自動改用本機規則回覆。
   var AGENT_CUSTOM_QUESTIONS = [
-    { label: '用三句話總結目前走勢', question: '請用三句話總結目前走勢與主要依據。' },
-    { label: '風險與停損參考', question: '目前有哪些風險需要注意？停損參考價在哪裡？' },
-    { label: '多空情境與關鍵價位', question: '目前偏多與偏空的情境分別是什麼？關鍵價位在哪裡？' },
+    { label: '用三句話整理盤面事實', question: '請用三句話整理目前的均線位置、動能與量能。' },
+    { label: '波動與風險因子', question: '目前的波動幅度與風險因子有哪些？' },
+    { label: '近期高低點區', question: '近期低點區與高點區在哪裡？' },
     { label: '量價與動能是否配合', question: '成交量與動能指標是否互相配合？' }
   ];
   var AGENT_INTRADAY = { '1m': 1, '5m': 1, '15m': 1, '30m': 1, '1h': 1, '4h': 1 };
@@ -882,13 +882,7 @@
     if (rep.biasLine) out.push(rep.biasLine);
     if (rep.summary) out.push(rep.summary);
     (rep.sections || []).forEach(function (sec) { if (sec.title === '風險提醒') return; out.push(''); out.push('【' + sec.title + '】'); out.push((sec.items || []).join('\n')); });
-    if (rep.levels) {
-      out.push(''); out.push('【關鍵價位】');
-      var sup = (rep.levels.supports || []).map(function (x) { return '・支撐 ' + x.price + '（' + x.label + '）'; });
-      var res = (rep.levels.resistances || []).map(function (x) { return '・壓力 ' + x.price + '（' + x.label + '）'; });
-      out.push(sup.length ? sup.join('\n') : '・目前收盤下方沒有明顯技術支撐');
-      out.push(res.length ? res.join('\n') : '・目前收盤上方沒有明顯技術壓力');
-    }
+    // 近期高低點區已列在報告章節中，不另重複輸出價位清單
     if (rep.risks && rep.risks.length) { out.push(''); out.push('【風險提醒】'); out.push(rep.risks.join('\n')); }
     if (rep.disclaimer) { out.push(''); out.push(rep.disclaimer); }
     return out.join('\n');

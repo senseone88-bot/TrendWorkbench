@@ -192,7 +192,7 @@ try {
   let c = await menuItemCenter('lab-ctx-menu', 'AI 快速分析');
   await moveTo(c); await delay(200);
   const sub1 = await ev(`(()=>{ const s=document.getElementById("lab-ctx-sub"); return {hidden:s.hidden, labels:[...s.querySelectorAll(".lab-ctx-item .lab-ctx-label")].map(x=>x.textContent), left:parseFloat(s.style.left), top:parseFloat(s.style.top), w:s.offsetWidth}; })()`);
-  check('AI 快速分析 submenu lists quick analysis + quick questions', sub1 && sub1.hidden === false && sub1.labels.join(',') === '快速分析,目前趨勢,支撐壓力,指標訊號,風險提醒,量能', JSON.stringify(sub1));
+  check('AI 快速分析 submenu lists quick analysis + quick questions', sub1 && sub1.hidden === false && sub1.labels.join(',') === '快速分析,均線結構,高低點區,指標數值,波動與風險,量能', JSON.stringify(sub1));
   c = await menuItemCenter('lab-ctx-sub', '快速分析');
   await clickAt(c);
   await delay(350);
@@ -203,11 +203,11 @@ try {
   c = await menuItemCenter('lab-ctx-menu', '自訂提問');
   await moveTo(c); await delay(200);
   const sub2 = await ev(`(()=>{ const s=document.getElementById("lab-ctx-sub"); return {hidden:s.hidden, labels:[...s.querySelectorAll(".lab-ctx-item .lab-ctx-label")].map(x=>x.textContent)}; })()`);
-  check('自訂提問 submenu offers free input + 4 custom question templates', sub2 && sub2.hidden === false && sub2.labels[0] === '輸入自訂問題…' && sub2.labels.length === 5 && sub2.labels.indexOf('風險與停損參考') >= 0, JSON.stringify(sub2));
-  c = await menuItemCenter('lab-ctx-sub', '風險與停損參考');
+  check('自訂提問 submenu offers free input + 4 custom question templates', sub2 && sub2.hidden === false && sub2.labels[0] === '輸入自訂問題…' && sub2.labels.length === 5 && sub2.labels.indexOf('波動與風險因子') >= 0, JSON.stringify(sub2));
+  c = await menuItemCenter('lab-ctx-sub', '波動與風險因子');
   await clickAt(c);
   await delay(450);
-  const cq = await ev(`(()=>{ const st=window.__lwLab.state.agent; const msgs=st.messages||[]; const users=msgs.filter(m=>m.role==="user").map(m=>m.text); const last=msgs[msgs.length-1]; return { panelHidden:document.getElementById("lab-agent-panel").hidden, menuHidden:document.getElementById("lab-ctx-menu").hidden, asked: users.some(t=>t.indexOf("停損參考價")>=0), lastRole:last&&last.role, lastText:(last&&last.text||"").slice(0,40), busy:st.busy }; })()`);
+  const cq = await ev(`(()=>{ const st=window.__lwLab.state.agent; const msgs=st.messages||[]; const users=msgs.filter(m=>m.role==="user").map(m=>m.text); const last=msgs[msgs.length-1]; return { panelHidden:document.getElementById("lab-agent-panel").hidden, menuHidden:document.getElementById("lab-ctx-menu").hidden, asked: users.some(t=>t.indexOf("目前的波動幅度與風險因子有哪些？")>=0), lastRole:last&&last.role, lastText:(last&&last.text||"").slice(0,40), busy:st.busy }; })()`);
   check('clicking a custom question sends it to the agent (local answer when no key)', cq && cq.panelHidden === false && cq.menuHidden === true && cq.asked === true && cq.lastRole === 'assistant' && cq.lastText.length > 0 && cq.busy === false, JSON.stringify(cq));
 
   await rightClick(rc);

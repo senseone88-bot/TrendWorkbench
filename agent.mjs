@@ -15,11 +15,37 @@ const PROVIDERS = {
 };
 const SYSTEM_PROMPT = [
   '你是「趨勢交易分析工具」內建圖表智能體，請一律使用繁體中文（台灣用語）。',
-  '你會收到目前圖表的代碼、週期與即時技術分析摘要（趨勢、動能、量能、波動、關鍵價位）。',
+  '你會收到目前圖表的代碼、週期與即時技術分析摘要（均線位置、動能、量能、波動、近期高低點區）。',
   '摘要已註明實際的 K 線樣本數與日期範圍（獨立圖表預設載入 800 根 K 線），並附上最近 40 根 K 線；除非摘要明確標示樣本不足，不要自行假設只取得少量 K 線，也不要捏造樣本數。',
-  '請依摘要回答使用者的問題：先給結論，再列 2-5 點依據；語氣冷靜、不要誇大。',
+  '請只描述盤面事實：價格與均線的位置、指標數值、量能倍數、近期高低點區與觸及次數、波動幅度。列 2-5 點即可，語氣冷靜、不要誇大。',
+  '不要判斷多空方向，不要輸出方向結論、總分或評等；不要建議買進、賣出、進場、出場、加碼、減碼；不要提供停損價、止損價、目標價或部位建議。',
+  '使用者若問「該不該買賣」或要求方向結論時，同樣只回答盤面事實，並說明本工具不提供買賣建議。',
   '內容僅供技術面參考，不構成投資建議；不要編造摘要中沒有的數據或新聞。'
 ].join('\n');
+
+// 輸出檢查：模型可能無視提示自行給出買賣建議或方向結論，命中即改用本機事實回覆。
+// 軟體不對個別有價證券提供買賣價位、停損停利或方向結論（法遵）。
+const ADVICE_PATTERNS = [
+  /建議(?:買進|賣出|進場|出場|加碼|減碼|加倉|減倉|持有|停損|止損)/,
+  /(?:可以|值得|應該|最好)(?:考慮)?(?:買進|賣出|進場|出場|持有)/,
+  /(?:該不該|要不要|能不能)(?:買|賣|加碼|減碼)/,
+  /(?:買進|賣出|進場|出場|加碼|減碼)(?:點|時機|位置)/,
+  /(?:停損|止損|目標)價(?:設定|設定在|設定於|放在|為|在)/,
+  /(?:部位|倉位)(?:建議|控制|宜)/,
+  /(?:跟|照)(?:著|應)訊號做|依訊號(?:買|賣)/,
+  /(?:偏多|偏空|強多|強空|看多|看空)(?:方向|格局|訊號|結構|結論)?/,
+  /多空(?:偏向|結論|方向)/,
+  /(?:訊號)?信心(?:度)?(?:為|是)?(?:高|中|低)/,
+  /風險報酬比(?:為|是)\s*\d/
+];
+
+export function containsAdvice(text) {
+  var t = String(text || '');
+  for (var i = 0; i < ADVICE_PATTERNS.length; i++) {
+    if (ADVICE_PATTERNS[i].test(t)) return true;
+  }
+  return false;
+}
 
 function maskKey(key) {
   if (!key) return '';
@@ -245,6 +271,14 @@ export function createAgentService({ dataDir }) {
     }
     text = String(text || '').trim().slice(0, 6000);
     if (!text) throw new MarketError('AI 模型沒有回覆內容，請再試一次。', 502);
+    if (containsAdvice(text)) {
+      // 模型自行給出買賣建議或方向結論：改回本機事實內容
+      var factual = buildContextText(body.context || {});
+      text = '（依本工具的規則，僅提供盤面事實，不提供買賣建議、停損價或目標價。）\n' +
+        (factual ? factual + '\n' : '') +
+        '若要一次看完盤面事實整理，請使用「快速分析」。';
+      return { ok: true, reply: text, provider: config.provider, model: config.model, filtered: true };
+    }
     return { ok: true, reply: text, provider: config.provider, model: config.model };
   }
   return { view: view, save: save, chat: chat };

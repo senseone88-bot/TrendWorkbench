@@ -1,10 +1,12 @@
 # 趨勢交易分析工具 · Trend Workbench
 
-> Windows 桌面端的**本地優先**看盤與交易研究工作台。多市場 K 線、56 組技術指標、15 種畫線工具、AI 圖表智能體、風控閘門模擬交易，以及一套「誠實回測 + 三關晉升」的策略驗證機制。
+> Windows 桌面端的**本地優先**看盤與交易研究工作台。多市場 K 線、50 組技術指標、15 種畫線工具、AI 圖表智能體、風控閘門模擬交易，以及一套「誠實回測 + 三關晉升」的策略驗證機制。
 >
 > 伺服器只綁定 `127.0.0.1`，資料與金鑰只留在本機磁碟，模擬單**不會**送出真實委託。
+>
+> 本工具只呈現技術面資料與指標計算結果，**不提供投資建議、買賣指示、停損停利價位或目標價**。
 
-**目前版本**：3.11.7　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
+**目前版本**：3.11.8　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
 
 [![CI](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml/badge.svg)](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml)
 
@@ -51,11 +53,11 @@
 - 台股上市原即全為正股與 ETF（`006xxx` 是 ETF 而非權證），保留
 - 美股名稱含 `Warrant` / `Preferred` / `Units?` / `Rights?` 者排除
 
-### 技術指標（56 組）
+### 技術指標（50 組）
 
-- **34 組疊圖（overlay）** ＋ **22 組副圖（sub）**，涵蓋智圖 50 核心指標 ＋ 4 組 TradingView 模板
+- **28 組疊圖（overlay）** ＋ **22 組副圖（sub）**；另有 6 組買賣訊號型指標（買賣轉折訊號／SuperTrend+平均成本／Buy Sell Signal／維加斯訊號／交易計畫／TW 底部擠壓）改為**公開範例腳本**，不再列入內建清單——軟體不對個別有價證券內建提供買賣訊號
 - 副圖：成交量、RSI（含背離）、MACD／TV-MACD、KDJ／TV-KDJ、Stochastic、威廉指標、CCI、ADX／DMI、ATR、OBV、MFI、ROC、MOM、TSI、MA Deviation、成交量累計、24H 成交量、累計差、Open Interest…
-- 疊圖：SMA／EMA／WMA／HMA／ALMA／VWMA、BOLL、TV 布林通道、KC、DMI、Donchian、SuperTrend、Parabolic SAR、線性回歸通道、斐波那契回撤／延伸、成交量分布、區間極值、交易計畫框、TR 通道、動能區間、鋸齒拐點、TV 突破通道、TV 底部擠壓、TV 通道、TV 螺旋、Martingale、TV 成本線、TV 買賣訊號、TV 均線策略、TV Vegas、TV 雨勢、TV MA 7/21…
+- 疊圖（28 組）：EMA 20/60、SMA 20/60、WMA(20)、HMA(20)、VWMA(20)、ALMA(20,0.85,6)、BOLL(20,2)、布林通道（TV 20,2）、VWAP、Supertrend(10,3)、EMA(20) 穿越標記、多均線組合(7/30/60/90/138+EMA20)、均線 7/21、即時平均成本、Keltner 通道(20,2)、Donchian 通道(20)、Parabolic SAR(0.02,0.2)、動態線性回歸通道、趨勢通道（線性回歸）、自動動能區間（近似）、自動斐波回測／擴展、自動箱型標定（亞洲時段 18–02）、智能資金突破通道（近似）、馬丁格爾平均成本（DCA）、錨定成交量分佈（120 根）、區間高低點（可見範圍）、Coil Reclaim（日線天花板／地板）
 - 每組指標皆可獨立開關，開關後即時重繪並重建窗格；副圖可逐一堆疊
 
 ### 畫線工具（15 種）
@@ -66,7 +68,7 @@
 
 ### AI 智能體
 
-- **圖表智能體**：在獨立圖表視窗內問「現在該不該買」，會帶入當前 K 線、指標與畫線快照作答
+- **圖表智能體**：在獨立圖表視窗內問「現在盤面怎麼樣」，會帶入當前 K 線、指標與畫線快照作答；**只描述盤面事實**（均線位置、指標數值、量能倍數、近期高低點區與觸及次數、波動幅度），不給多空結論、買賣建議、停損價或目標價（雲端 AI 回覆亦會經後端檢查，帶有買賣建議時改以事實內容回覆）
 - **供應商可切換**：OpenAI、Gemini、Google AI Studio、Groq、OpenRouter、Ollama、Anthropic、自訂 OpenAI 相容端點
 - 設定引導頁列出免費 API 站點與取得金鑰的位置；上游 HTTP 錯誤（402／401／429／5xx）會轉成可讀訊息
 - 金鑰以明文儲存在本機 `data/agent.json`（不進版控、不上傳）
@@ -379,7 +381,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7
 ├── 停止本機服務.ps1        手動停止本機服務
 ├── public/                 前端（無建置步驟）
 │   ├── index.html, app.js, style.css          主工作台
-│   ├── lw-lab.html, lw-lab.js, lw-lab-ind.js  獨立圖表與 56 組指標
+│   ├── lw-lab.html, lw-lab.js, lw-lab-ind.js  獨立圖表與 50 組指標
 │   ├── lw-lab-agent.js, lw-lab-agent-guide.html  圖表智能體與設定引導
 │   └── vendor/lightweight-charts.*            TradingView Lightweight Charts 5.4.0
 ├── meme-radar/             獨立子程式（GNU AGPL v3）

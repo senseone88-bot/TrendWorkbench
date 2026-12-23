@@ -125,13 +125,13 @@ try {
   await ev('(()=>{const s=document.getElementById("tw-enhance-ctx-sub");const btn=[...s.querySelectorAll(".twe-ctx-item")].find(b=>b.textContent.includes("快速分析"));if(btn)btn.click();return true;})()');
   await delay(900);
   const agentPanel = await ev('(()=>{const p=document.getElementById("tw-enhance-panel");const log=document.getElementById("twe-agent-log");return {hidden:p?p.hidden:true, title:p&&p.hidden?"":(p.querySelector(".twe-title")?.textContent||""), msgs:log?log.querySelectorAll(".twe-agent-msg").length:0, text:log?log.textContent.slice(0,200):""};})()');
-  check('AI 快速分析 opens agent panel with local report', agentPanel && agentPanel.hidden === false && agentPanel.title.includes('智能體') && agentPanel.msgs >= 1 && agentPanel.text.includes('綜合評分'), JSON.stringify(agentPanel).slice(0, 300));
+  check('AI 快速分析 opens agent panel with local report', agentPanel && agentPanel.hidden === false && agentPanel.title.includes('智能體') && agentPanel.msgs >= 1 && agentPanel.text.includes('訊號分布'), JSON.stringify(agentPanel).slice(0, 300));
 
   // 自訂提問 → 以本機規則回覆
   await ev('(()=>{const i=document.getElementById("twe-agent-input");if(i){i.value="目前趨勢？";i.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));}return true;})()');
   await delay(1500);
   const answered = await ev('(()=>{const log=document.getElementById("twe-agent-log");const msgs=log?[...log.querySelectorAll(".twe-agent-msg")].map(x=>x.textContent):[];return {n:msgs.length, q:msgs[1]||"", a:msgs[msgs.length-1]||""};})()');
-  check('agent answers question with local analysis', answered && answered.n >= 3 && answered.q.includes('目前趨勢') && answered.a.includes('趨勢判斷'), JSON.stringify(answered).slice(0, 300));
+  check('agent answers question with local analysis', answered && answered.n >= 3 && answered.q.includes('目前趨勢') && answered.a.includes('均線與近期結構'), JSON.stringify(answered).slice(0, 300));
 
   check('no runtime exceptions on main page', errs.length === 0, errs.slice(0, 3).join(' ;; ').slice(0, 300));
 

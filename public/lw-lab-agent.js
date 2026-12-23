@@ -1,18 +1,19 @@
 /* lw-lab-agent.js：圖表智能體的本機技術分析引擎（未設定外部 AI 模型時使用）
    依目前載入的 K 線與 LWLabInd.computeIndicators 的結果，產生：
-   - buildSnapshot(candles, ind, meta, intervalKey)：整理最新一根的趨勢／動能／量能／波動／關鍵價位與綜合評分
+   - buildSnapshot(candles, ind, meta, intervalKey)：整理最新一根的均線位置／動能／量能／波動／近期高低點區與訊號分布
    - buildReport(snapshot)：結構化分析報告（summary、sections、levels、risks）
    - answerQuestion(question, snapshot)：規則式問答
    僅供技術面參考，不構成投資建議。 */
 (function (global) {
   'use strict';
 
+  // 快速提問只問盤面事實，不問多空結論或買賣建議（軟體不對個別證券提供買賣指示）
   var QUICK_QUESTIONS = [
     { id: 'analyze', label: '快速分析', question: '__analyze__' },
-    { id: 'trend', label: '目前趨勢', question: '目前趨勢與多空方向？' },
-    { id: 'levels', label: '支撐壓力', question: '支撐與壓力在哪裡？' },
-    { id: 'momentum', label: '指標訊號', question: '技術指標訊號如何？' },
-    { id: 'risk', label: '風險提醒', question: '有什麼風險需要注意？' },
+    { id: 'trend', label: '均線結構', question: '目前的均線位置與近期結構如何？' },
+    { id: 'levels', label: '高低點區', question: '近期低點區與高點區在哪裡？' },
+    { id: 'momentum', label: '指標數值', question: '目前的技術指標數值如何？' },
+    { id: 'risk', label: '波動與風險', question: '目前的波動與風險因子有哪些？' },
     { id: 'volume', label: '量能', question: '成交量與量能表現如何？' }
   ];
 
@@ -71,7 +72,7 @@
 
     // ---- 訊號評分 ----
     var signals = [];
-    function add(name, score, text) { if (!valid(score)) return; signals.push({ name: name, score: clamp(score, -2, 2), text: text }); }
+    function add(name, dir, text) { if (!valid(dir)) return; signals.push({ name: name, dir: clamp(dir, -2, 2), text: text }); }
     if (valid(ema20)) add('價格 vs EMA20', close >= ema20 ? 1 : -1, (close >= ema20 ? '站上' : '跌破') + ' EMA20');
     if (valid(ema20) && valid(ema60)) add('EMA20/60', ema20 >= ema60 ? 1 : -1, ema20 >= ema60 ? 'EMA20 在 EMA60 之上' : 'EMA20 在 EMA60 之下');
     if (valid(sma20) && valid(sma60)) add('SMA20/60', sma20 >= sma60 ? 1 : -1, sma20 >= sma60 ? 'SMA20 在 SMA60 之上' : 'SMA20 在 SMA60 之下');
@@ -96,23 +97,20 @@
     if (valid(obvNow) && valid(obvEma)) add('OBV', obvNow >= obvEma ? 1 : -1, obvNow >= obvEma ? 'OBV 在 20 均線之上' : 'OBV 在 20 均線之下');
     if (valid(cvdSlope)) add('CVD（近似）', cvdSlope > 0 ? 1 : cvdSlope < 0 ? -1 : 0, '近 5 根 CVD ' + (cvdSlope > 0 ? '增加' : cvdSlope < 0 ? '減少' : '持平'));
 
-    var raw = 0, absSum = 0;
-    signals.forEach(function (s) { raw += s.score; absSum += Math.abs(s.score); });
-    var score = clamp(Math.round(raw * 8), -100, 100);
-    var agreement = absSum > 0 ? Math.round(Math.abs(raw) / absSum * 100) : 0;
-    var bias = score >= 45 ? '強多' : score >= 15 ? '偏多' : score > -15 ? '中性' : score > -45 ? '偏空' : '強空';
-    var confidence = agreement >= 65 ? '高' : agreement >= 40 ? '中' : '低';
-    if (signals.length < 5 || n < 60) { bias = '資料不足'; confidence = '低'; }
+    // 訊號分布：只統計各條規則的方向數量，不做多空結論、不輸出總分或評等
+    var mix = { up: 0, flat: 0, down: 0, total: signals.length, sufficient: signals.length >= 5 && n >= 60 };
+    signals.forEach(function (s) { if (s.dir > 0) mix.up++; else if (s.dir < 0) mix.down++; else mix.flat++; });
 
-    // ---- 關鍵價位 ----
+    // ---- 近期高低點區 ----
     var candidates = [];
     function lvl(price, label) { if (valid(price) && price > 0) candidates.push({ price: price, label: label }); }
     lvl(lo20, '20 根低點'); lvl(hi20, '20 根高點'); lvl(lo60, '60 根低點'); lvl(hi60, '60 根高點');
     lvl(bbL, '布林下軌'); lvl(bbM, '布林中軌'); lvl(bbU, '布林上軌');
     lvl(ema20, 'EMA20'); lvl(ema60, 'EMA60'); lvl(sma20, 'SMA20'); lvl(sma60, 'SMA60');
     lvl(dcL, 'Donchian 低'); lvl(dcU, 'Donchian 高'); lvl(vwap, 'VWAP'); lvl(poc, '成交量 POC'); lvl(sar, 'SAR');
-    var supports = candidates.filter(function (x) { return x.price < close; }).sort(function (a, b) { return b.price - a.price; });
-    var resistances = candidates.filter(function (x) { return x.price > close; }).sort(function (a, b) { return a.price - b.price; });
+    // 近期低點區／高點區：只標示歷史價位與觸及次數，不做買賣指示
+    var lowZones = candidates.filter(function (x) { return x.price < close; }).sort(function (a, b) { return b.price - a.price; });
+    var highZones = candidates.filter(function (x) { return x.price > close; }).sort(function (a, b) { return a.price - b.price; });
     function uniq(list) {
       var out = [], seen = [];
       list.forEach(function (x) {
@@ -121,22 +119,36 @@
       });
       return out.slice(0, 3);
     }
-    supports = uniq(supports); resistances = uniq(resistances);
+    // 觸及次數：近 60 根 K 線中，價格區間涵蓋該價位的根數（純歷史統計）
+    function countTouches(price) {
+      if (!valid(price) || !close) return 0;
+      var tol = price * 0.005, count = 0;
+      for (var t = Math.max(0, n - 60); t < n; t++) {
+        var bar = candles[t];
+        if (!bar || !valid(bar.low) || !valid(bar.high)) continue;
+        if (bar.low <= price + tol && bar.high >= price - tol) count++;
+      }
+      return count;
+    }
+    function withTouches(list) {
+      return list.map(function (x) { return { price: x.price, label: x.label, touches: countTouches(x.price) }; });
+    }
+    lowZones = withTouches(uniq(lowZones)); highZones = withTouches(uniq(highZones));
 
     // ---- 風險提醒 ----
     var risks = [];
     if (valid(atr)) {
-      risks.push('ATR(14) 約 ' + fmt(atr, 4) + '（' + fmt(atrPct, 2) + '%）；以 1.5 倍 ATR 設停損，多方參考 ' + fmt(close - atr * 1.5, 2) + '、空方參考 ' + fmt(close + atr * 1.5, 2) + '。');
+      risks.push('ATR(14) 約 ' + fmt(atr, 4) + '（' + fmt(atrPct, 2) + '%）；近 14 根 K 線平均每根波動約 ' + fmt(atr, 4) + '。');
     }
-    if (valid(atrPct) && atrPct >= 3) risks.push('波動偏大（ATR 約 ' + fmt(atrPct, 1) + '%），部位控制宜保守。');
-    if (valid(rsi) && rsi >= 70) risks.push('RSI ' + fmt(rsi, 1) + ' 進入超買區，追價風險提高。');
-    if (valid(rsi) && rsi <= 30) risks.push('RSI ' + fmt(rsi, 1) + ' 進入超賣區，反彈可能伴隨震盪。');
-    if (valid(bbPos) && bbPos >= 100) risks.push('收盤位於布林上軌之外，短線乖離偏大。');
-    if (valid(bbPos) && bbPos <= 0) risks.push('收盤位於布林下軌之外，短線乖離偏大。');
-    if (valid(volRatio) && volRatio >= 2.5) risks.push('成交量達 20 日均量 ' + fmt(volRatio, 1) + ' 倍，留意波動放大。');
-    if (stDir === 1 && stPrev === -1) risks.push('Supertrend 剛翻多，留意假突破。');
-    if (stDir === -1 && stPrev === 1) risks.push('Supertrend 剛翻空，留意反彈。');
-    risks.push('以上為技術指標規則的客觀整理，不構成投資建議；請搭配基本面、消息面與自身風險控管。');
+    if (valid(atrPct) && atrPct >= 3) risks.push('近期波動幅度較大（ATR 約 ' + fmt(atrPct, 1) + '%）。');
+    if (valid(rsi) && rsi >= 70) risks.push('RSI ' + fmt(rsi, 1) + '，位於超買區間。');
+    if (valid(rsi) && rsi <= 30) risks.push('RSI ' + fmt(rsi, 1) + '，位於超賣區間。');
+    if (valid(bbPos) && bbPos >= 100) risks.push('收盤位於布林上軌之外（位置 ' + fmt(bbPos, 0) + '%）。');
+    if (valid(bbPos) && bbPos <= 0) risks.push('收盤位於布林下軌之外（位置 ' + fmt(bbPos, 0) + '%）。');
+    if (valid(volRatio) && volRatio >= 2.5) risks.push('成交量為 20 日均量的 ' + fmt(volRatio, 1) + ' 倍。');
+    if (stDir === 1 && stPrev === -1) risks.push('Supertrend 由空方轉為多方。');
+    if (stDir === -1 && stPrev === 1) risks.push('Supertrend 由多方轉為空方。');
+    risks.push('以上為技術指標規則的機械化整理，僅呈現盤面事實，不構成投資建議，也不提供任何買賣指示。');
 
     // ---- 分區文字 ----
     var sections = [];
@@ -188,11 +200,11 @@
     sections.push({ title: '波動與區間', items: volaItems });
 
     var levelItems = [];
-    if (supports.length) levelItems.push('支撐：' + supports.map(function (x) { return fmt(x.price, 2) + '（' + x.label + '）'; }).join('、'));
-    else levelItems.push('支撐：目前收盤附近沒有明顯的技術支撐價位。');
-    if (resistances.length) levelItems.push('壓力：' + resistances.map(function (x) { return fmt(x.price, 2) + '（' + x.label + '）'; }).join('、'));
-    else levelItems.push('壓力：目前收盤附近沒有明顯的技術壓力價位。');
-    sections.push({ title: '關鍵價位', items: levelItems });
+    if (lowZones.length) levelItems.push('近期低點區：' + lowZones.map(function (x) { return fmt(x.price, 2) + '（' + x.label + '，近 60 根 K 線觸及 ' + x.touches + ' 次）'; }).join('、'));
+    else levelItems.push('近期低點區：目前收盤下方沒有明顯的技術低點區。');
+    if (highZones.length) levelItems.push('近期高點區：' + highZones.map(function (x) { return fmt(x.price, 2) + '（' + x.label + '，近 60 根 K 線觸及 ' + x.touches + ' 次）'; }).join('、'));
+    else levelItems.push('近期高點區：目前收盤上方沒有明顯的技術高點區。');
+    sections.push({ title: '近期高低點區', items: levelItems });
 
     if (n < 200) risks.unshift('目前樣本僅 ' + n + ' 根 K 線（少於 200 根），統計代表性較低，解讀請保守。');
     sections.push({ title: '風險提醒', items: risks.slice() });
@@ -207,18 +219,26 @@
     volaItems.unshift(sampleLabel);
     var nameLabel = (meta.name && meta.name !== meta.symbol ? meta.name + ' ' : '') + (meta.symbol || '');
     var label = (nameLabel || '目前標的') + (intervalKey ? '（' + intervalKey + '）' : '');
-    var supText = supports.length ? supports.map(function (x) { return fmt(x.price, 2); }).join('、') : '—';
-    var resText = resistances.length ? resistances.map(function (x) { return fmt(x.price, 2); }).join('、') : '—';
-    var summary = '分析樣本 ' + n + ' 根 K 線（' + fmtSampleTime(sampleFrom) + ' ~ ' + fmtSampleTime(sampleTo) + '）。' + label + '收盤 ' + fmt(close, 2) + '，近一根 ' + signed(chgPct, 2, '%') + '。綜合 ' + signals.length + ' 項技術訊號為「' + bias + '」（分數 ' + (score > 0 ? '+' : '') + score + '／100，一致度 ' + agreement + '%，信心 ' + confidence + '）。支撐 ' + supText + '；壓力 ' + resText + '。';
+    var lowText = lowZones.length ? lowZones.map(function (x) { return fmt(x.price, 2); }).join('、') : '—';
+    var highText = highZones.length ? highZones.map(function (x) { return fmt(x.price, 2); }).join('、') : '—';
+    // 摘要只列盤面事實：均線位置、動能數值、量能倍數、波動幅度與近期高低點區
+    var factParts = [];
+    if (valid(ema20) && valid(ema60)) factParts.push('均線：收盤在 EMA20 ' + (close >= ema20 ? '上方' : '下方') + '，EMA20 在 EMA60 ' + (ema20 >= ema60 ? '上方' : '下方'));
+    else if (valid(ema20)) factParts.push('均線：收盤在 EMA20 ' + (close >= ema20 ? '上方' : '下方'));
+    if (valid(rsi)) factParts.push('動能：RSI ' + fmt(rsi, 1) + '（' + rsiZone(rsi) + '）');
+    if (valid(hist)) factParts.push('MACD 柱狀 ' + signed(hist, 3));
+    if (valid(volRatio)) factParts.push('量能：20 日均量的 ' + fmt(volRatio, 2) + ' 倍');
+    if (valid(atr)) factParts.push('波動：ATR(14) ' + fmt(atr, 4) + '（' + fmt(atrPct, 2) + '%）');
+    var summary = '分析樣本 ' + n + ' 根 K 線（' + fmtSampleTime(sampleFrom) + ' ~ ' + fmtSampleTime(sampleTo) + '）。' + label + '收盤 ' + fmt(close, 2) + '，近一根 ' + signed(chgPct, 2, '%') + '。' + factParts.join('；') + '。近期低點區 ' + lowText + '；近期高點區 ' + highText + '。';
 
     return {
       symbol: meta.symbol || '', name: meta.name || '', market: meta.market || '', interval: intervalKey || '',
       sample: { bars: n, from: new Date(sampleFrom * 1000).toISOString(), to: new Date(sampleTo * 1000).toISOString(), label: sampleLabel },
-      close: close, chgPct: chgPct, bias: bias, score: score, agreement: agreement, confidence: confidence,
-      signals: signals, summary: summary, sections: sections,
-      levels: { supports: supports, resistances: resistances }, risks: risks,
-      atr: atr, atrPct: atrPct, stopLong: valid(atr) ? close - atr * 1.5 : null, stopShort: valid(atr) ? close + atr * 1.5 : null,
-      disclaimer: '以上為技術指標規則的客觀整理，僅供參考，不構成投資建議。'
+      close: close, chgPct: chgPct,
+      signalMix: mix, signals: signals, summary: summary, sections: sections,
+      levels: { lowZones: lowZones, highZones: highZones }, risks: risks,
+      atr: atr, atrPct: atrPct,
+      disclaimer: '以上為技術指標規則的機械化整理，僅呈現盤面事實，不構成投資建議，也不提供任何買賣指示。'
     };
   }
 
@@ -226,7 +246,7 @@
     if (!snapshot) return null;
     return {
       title: '快速分析報告',
-      biasLine: '綜合評分：' + snapshot.bias + '（' + (snapshot.score > 0 ? '+' : '') + snapshot.score + '／100）· 訊號一致度 ' + snapshot.agreement + '%（信心 ' + snapshot.confidence + '）',
+      biasLine: '訊號分布：多頭方向 ' + snapshot.signalMix.up + ' 項、中性 ' + snapshot.signalMix.flat + ' 項、空頭方向 ' + snapshot.signalMix.down + ' 項（共 ' + snapshot.signalMix.total + ' 項指標規則的機械化結果，非投資建議）',
       summary: snapshot.summary,
       sections: snapshot.sections,
       levels: snapshot.levels,
@@ -242,25 +262,28 @@
   }
   function lines(list) { return list.map(function (x) { return '・' + x; }).join('\n'); }
   function levelLines(snapshot) {
-    var s = snapshot.levels.supports.map(function (x) { return '・支撐 ' + fmt(x.price, 2) + '（' + x.label + '）'; });
-    var r = snapshot.levels.resistances.map(function (x) { return '・壓力 ' + fmt(x.price, 2) + '（' + x.label + '）'; });
-    return (s.length ? s.join('\n') : '・目前收盤下方沒有明顯技術支撐') + '\n' + (r.length ? r.join('\n') : '・目前收盤上方沒有明顯技術壓力');
+    var s = snapshot.levels.lowZones.map(function (x) { return '・近期低點區 ' + fmt(x.price, 2) + '（' + x.label + '，近 60 根 K 線觸及 ' + x.touches + ' 次）'; });
+    var r = snapshot.levels.highZones.map(function (x) { return '・近期高點區 ' + fmt(x.price, 2) + '（' + x.label + '，近 60 根 K 線觸及 ' + x.touches + ' 次）'; });
+    return (s.length ? s.join('\n') : '・目前收盤下方沒有明顯的近期低點區') + '\n' + (r.length ? r.join('\n') : '・目前收盤上方沒有明顯的近期高點區');
   }
 
   function answerQuestionCore(question, snapshot) {
     if (!snapshot) return '目前尚未載入可分析的 K 線資料，請先載入標的後再問我。';
     var q = String(question || '').trim().toLowerCase();
-    if (!q) return '請輸入問題，例如「目前趨勢？」「支撐壓力在哪裡？」「有什麼風險？」';
+    if (!q) return '請輸入問題，例如「目前的均線位置與近期結構？」「近期低點區與高點區在哪裡？」「波動與風險因子有哪些？」';
+    // 買賣建議類問題一律不回答，只說明本工具能提供的盤面事實
+    if (/該不該買|該不該賣|要不要買|要不要賣|可以買嗎|可以賣嗎|值得買|值得賣|建議買|建議賣|買進|賣出|進場|出場|停損|止損|目標價|追蹤|跟單|照著訊號|跟著訊號|多空|偏多|偏空|看多|看空|多頭|空頭|會漲|會跌|漲還是跌/.test(q)) {
+      return '本工具只呈現技術指標的計算結果（價格與均線的位置、指標數值、量能、近期高低點區），不提供買賣建議、停損價或目標價。\n\n可以改問：\n・目前的均線位置與近期結構如何？\n・近期低點區與高點區在哪裡？\n・目前的波動與風險因子有哪些？\n\n' + snapshot.disclaimer;
+    }
     if (/新聞|消息|時事|利多|利空/.test(q)) {
-      return '新聞面請點上方「新聞」按鈕查看目前標的的最新報導；本機分析不會把新聞內容納入技術評分。技術面目前為「' + snapshot.bias + '」（' + (snapshot.score > 0 ? '+' : '') + snapshot.score + '／100）。';
+      return '新聞面請點上方「新聞」按鈕查看目前標的的最新報導；本機分析只統計技術指標規則，不把新聞內容納入判讀。\n' + snapshot.summary;
     }
-    if (/支撐|壓力|價位|關鍵價|點位|目標/.test(q)) {
-      return '目前關鍵價位（由技術指標推算，由近到遠）：\n' + levelLines(snapshot) + '\n\n完整區間與其餘指標請點「快速分析」。';
+    if (/低點|高點|支撐|壓力|價位|關鍵價|點位|高低/.test(q)) {
+      return '近期高低點區（由技術指標推算的歷史價位，由近到遠）：\n' + levelLines(snapshot) + '\n\n完整區間與其餘指標請點「快速分析」。';
     }
-    if (/風險|停損|止損|波動|小心|注意|危險/.test(q)) {
+    if (/風險|波動|小心|注意|危險/.test(q)) {
       var riskItems = snapshot.risks.slice(0, -1);
-      var stopLine = valid(snapshot.atr) ? '・以 1.5 倍 ATR 估算：多方停損參考 ' + fmt(snapshot.stopLong, 2) + '、空方停損參考 ' + fmt(snapshot.stopShort, 2) : '';
-      return '風險提醒：\n' + lines(riskItems) + (stopLine ? '\n' + stopLine : '') + '\n\n' + snapshot.disclaimer;
+      return '波動與風險因子：\n' + lines(riskItems) + '\n\n' + snapshot.disclaimer;
     }
     if (/量能|成交量|量價|籌碼|obv|cvd|mfi/.test(q)) {
       return '量能觀察：\n' + sectionText(snapshot, '量能');
@@ -268,8 +291,8 @@
     if (/指標|rsi|macd|kdj|stoch|cci|williams|tsi|訊號|動能/.test(q)) {
       return '動能與技術指標：\n' + sectionText(snapshot, '動能指標') + '\n\n趨勢與均線：\n' + sectionText(snapshot, '趨勢與均線');
     }
-    if (/趨勢|方向|多空|偏多|偏空|走勢|前景|強弱|怎麼看/.test(q)) {
-      return '趨勢判斷：目前綜合為「' + snapshot.bias + '」（' + (snapshot.score > 0 ? '+' : '') + snapshot.score + '／100，一致度 ' + snapshot.agreement + '%）。\n' + sectionText(snapshot, '趨勢與均線');
+    if (/趨勢|方向|走勢|前景|強弱|怎麼看|均線|結構/.test(q)) {
+      return '均線與近期結構：\n' + sectionText(snapshot, '趨勢與均線') + '\n\n訊號分布：多頭方向 ' + snapshot.signalMix.up + ' 項、中性 ' + snapshot.signalMix.flat + ' 項、空頭方向 ' + snapshot.signalMix.down + ' 項（機械化統計，非投資建議）。';
     }
     if (/分析|總結|綜合|報告|體檢|摘要|summary|全部/.test(q)) {
       var out = [snapshot.summary, ''];
@@ -278,9 +301,9 @@
       return out.join('\n');
     }
     if (/^(hi|hello|你好|嗨|哈囉)/.test(q)) {
-      return '你好！我是獨立圖表的圖表智能體，可以依目前載入的技術指標回答：趨勢方向、支撐壓力、指標訊號、風險提醒、量能表現。也可以點「快速分析」直接產生完整報告。';
+      return '你好！我是獨立圖表的圖表智能體，可以依目前載入的技術指標回答：均線位置與近期結構、近期高低點區、指標數值、量能表現與波動因子。也可以點「快速分析」直接產生完整報告。本工具只提供盤面事實，不提供買賣建議。';
     }
-    return '我目前是規則式本機分析，先提供目前數據摘要：\n' + snapshot.summary + '\n\n你可以問我：目前趨勢、支撐壓力、指標訊號、風險提醒、量能，或點「快速分析」看完整報告。';
+    return '我目前是規則式本機分析，只提供盤面事實：\n' + snapshot.summary + '\n\n你可以問我：均線位置與近期結構、近期高低點區、指標數值、量能表現或波動因子，或點「快速分析」看完整報告。';
   }
 
   function sampleWarning(snapshot) {

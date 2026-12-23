@@ -1,8 +1,8 @@
 /* lw-lab.js：獨立圖表（lightweight-charts 附加模式）
    以既有 /api/candles（UTC 秒 time + OHLCV）與 /api/live-quote（即時 bar）驅動，
    提供簡潔看盤模式、主圖疊加指標與可自選的多窗格指標小圖。
-   指標群完整對齊「智圖・專業看盤室」：50 項核心目錄指標＋4 項 TradingView 範本
-   （tv_kdj、tv_avg_cost、tv_rsi_div、tv_coil）共 56 組；計算在 lw-lab-ind.js。
+   內建指標清單：28 組主圖疊圖＋22 組副圖窗格，共 50 組；計算在 lw-lab-ind.js。
+   買賣訊號型指標不列入內建清單，計算邏輯保留供公開範例腳本使用（法遵）。
    本頁不會改動主工作台的圖表、警示或模擬交易。 */
 (function () {
   'use strict';
@@ -56,7 +56,11 @@
   var LS_PREFS = 'lw-lab:prefs';
   var DEFAULT_SYMBOLS = { tw: '2330.TW', us: 'AAPL', hk: '0700.HK', index: '^TWII' };
 
-  // 指標登記表：主圖疊加（34 組）與副圖窗格（22 組），id 對齊智圖目錄
+  // 指標登記表：主圖疊加（28 組）與副圖窗格（22 組），id 對齊智圖目錄。
+  // 買賣訊號型指標（買賣轉折訊號／SuperTrend+平均成本／Buy Sell Signal／維加斯訊號／
+  // 交易計畫／TW 底部擠壓）已改為公開範例腳本，不再列入內建清單：
+  // 軟體不對個別有價證券內建提供買賣訊號、停損或目標價位（法遵）。
+  // 計算邏輯保留於 lw-lab-ind.js（公開原始碼），參數與匯入說明見 README。
   var OVERLAYS = [
     { id: 'ema', label: 'EMA 20/60', on: true },
     { id: 'sma', label: 'SMA 20/60' },
@@ -68,11 +72,7 @@
     { id: 'tv_bb_channel', label: '布林通道（TradingView 20,2）' },
     { id: 'vwap', label: 'VWAP' },
     { id: 'supertrend', label: 'Supertrend(10,3)' },
-    { id: 'supertrend_cost', label: 'SuperTrend + 平均成本(7,0.5)' },
-    { id: 'tv_buy_sell_rev', label: '買賣轉折訊號（SuperTrend 7,0.5）' },
-    { id: 'ema_scalper', label: 'EMA Scalper(20)' },
-    { id: 'buy_sell_signal', label: 'Buy Sell Signal(5/13, ATR14, RR3)' },
-    { id: 'tv_ma_vegas', label: 'MA+EMA+維加斯+布林+訊號' },
+    { id: 'ema_scalper', label: 'EMA(20) 穿越標記' },
     { id: 'tv_ma_rain', label: '多均線組合(7/30/60/90/138+EMA20)' },
     { id: 'tv_ma_7_21', label: '均線 7/21' },
     { id: 'tv_avg_cost', label: '即時平均成本' },
@@ -86,11 +86,9 @@
     { id: 'tv_fib_extension', label: '自動斐波擴展' },
     { id: 'tv_box_pattern', label: '自動箱型標定（亞洲時段 18–02）' },
     { id: 'tv_breakout_channel', label: '智能資金突破通道（近似）' },
-    { id: 'tv_tw_bottom_squeeze', label: 'TW 底部擠壓策略' },
     { id: 'tv_martingale', label: '馬丁格爾平均成本（DCA）' },
     { id: 'volume_profile', label: '錨定成交量分佈（120 根）' },
     { id: 'range_extremes', label: '區間高低點（可見範圍）' },
-    { id: 'trade_plan', label: '交易計畫（近似）' },
     { id: 'tv_coil', label: 'Coil Reclaim（日線天花板／地板）' }
   ];
   var SUBS = [
@@ -307,34 +305,7 @@
       lineEntry(mk({ color: '#15b17b', lineWidth: 1.5 }), function (ind) { return ind.supertrend.up; }, { gaps: true }),
       lineEntry(mk({ color: '#ef5563', lineWidth: 1.5 }), function (ind) { return ind.supertrend.down; }, { gaps: true })
     ]);
-    add('supertrend_cost', [
-      lineEntry(mk({ color: '#15b17b', lineWidth: 1.6 }), function (ind) { return ind.st07.up; }, { gaps: true }),
-      lineEntry(mk({ color: '#ef5563', lineWidth: 1.6 }), function (ind) { return ind.st07.down; }, { gaps: true }),
-      lineEntry(mk({ color: '#d6dd06', lineWidth: 1.2, lineStyle: LW.LineStyle.Dashed }), function (ind) { return ind.avgHl2; })
-    ]);
-    add('tv_buy_sell_rev', [
-      lineEntry(mk({ color: '#15b17b', lineWidth: 1.6 }), function (ind) { return ind.st07.up; }, { gaps: true }),
-      lineEntry(mk({ color: '#ef5563', lineWidth: 1.6 }), function (ind) { return ind.st07.down; }, { gaps: true }),
-      lineEntry(mk({ color: '#d6dd06', lineWidth: 1.2, lineStyle: LW.LineStyle.Dashed }), function (ind) { return ind.avgHl2; })
-    ]);
     add('ema_scalper', [lineEntry(mk({ color: '#35c3d6', lineWidth: 1.4 }), function (ind) { return ind.emaScalper.ema; })]);
-    add('buy_sell_signal', [
-      lineEntry(mk({ color: '#15b17b', lineWidth: 1.4 }), function (ind) { return ind.bss.fast; }),
-      lineEntry(mk({ color: '#ef5563', lineWidth: 1.4 }), function (ind) { return ind.bss.slow; }),
-      lineEntry(mk({ color: 'rgba(239,85,99,.85)', lineWidth: 1, lineStyle: LW.LineStyle.Dashed }), function (ind) { return ind.bss.stop; }, { gaps: true }),
-      lineEntry(mk({ color: 'rgba(21,177,123,.85)', lineWidth: 1, lineStyle: LW.LineStyle.Dashed }), function (ind) { return ind.bss.target; }, { gaps: true })
-    ]);
-    add('tv_ma_vegas', [
-      lineEntry(mk({ color: '#4f8cff', lineWidth: 1.2 }), function (ind) { return ind.maVegasEmas[0]; }),
-      lineEntry(mk({ color: 'rgba(79,140,255,.6)', lineWidth: 1.2 }), function (ind) { return ind.maVegasEmas[1]; }),
-      lineEntry(mk({ color: '#c07bff', lineWidth: 1.2 }), function (ind) { return ind.maVegasEmas[2]; }),
-      lineEntry(mk({ color: 'rgba(192,123,255,.6)', lineWidth: 1.2 }), function (ind) { return ind.maVegasEmas[3]; }),
-      lineEntry(mk({ color: '#8fa8c6', lineWidth: 1.2 }), function (ind) { return ind.maVegasEmas[4]; }),
-      lineEntry(mk({ color: 'rgba(143,168,198,.6)', lineWidth: 1.2 }), function (ind) { return ind.maVegasEmas[5]; }),
-      lineEntry(mk({ color: '#15b17b', lineWidth: 1.5 }), function (ind) { return ind.st1005.up; }, { gaps: true }),
-      lineEntry(mk({ color: '#ef5563', lineWidth: 1.5 }), function (ind) { return ind.st1005.down; }, { gaps: true }),
-      lineEntry(mk({ color: '#e6b85c', lineWidth: 1.1, lineStyle: LW.LineStyle.Dashed }), function (ind) { return ind.avgHl2; })
-    ]);
     add('tv_ma_rain', [
       lineEntry(mk({ color: '#ffb454', lineWidth: 1.1 }), function (ind) { return ind.sma7; }),
       lineEntry(mk({ color: '#4f8cff', lineWidth: 1.1 }), function (ind) { return ind.sma30; }),
@@ -389,14 +360,6 @@
       lineEntry(mk({ color: 'rgba(143,168,198,.6)', lineWidth: 1, lineStyle: LW.LineStyle.Dashed }), function (ind) { return ind.breakout.mid; }, { gaps: true }),
       lineEntry(mk({ color: '#ff5a4d', lineWidth: 1.3 }), function (ind) { return ind.breakout.bot; }, { gaps: true })
     ]);
-    add('tv_tw_bottom_squeeze', [
-      lineEntry(mk({ color: '#f59e0b', lineWidth: 1 }), function (ind) { return ind.twSqz.ma1; }),
-      lineEntry(mk({ color: '#38bdf8', lineWidth: 1 }), function (ind) { return ind.twSqz.ma2; }),
-      lineEntry(mk({ color: '#a855f7', lineWidth: 2 }), function (ind) { return ind.twSqz.ma3; }),
-      lineEntry(mk({ color: '#94a3b8', lineWidth: 2 }), function (ind) { return ind.twSqz.ma4; }),
-      lineEntry(mk({ color: '#ef4444', lineWidth: 2 }), function (ind) { return ind.twSqz.initSL; }, { gaps: true }),
-      lineEntry(mk({ color: '#f97316', lineWidth: 2 }), function (ind) { return ind.twSqz.trailSL; }, { gaps: true })
-    ]);
     add('tv_martingale', [lineEntry(mk({ color: '#d6dd06', lineWidth: 1.6 }), function (ind) { return ind.martingaleAvg; })]);
     add('volume_profile', [
       lineEntry(mk({ color: '#ffb454', lineWidth: 1.5 }), function (ind) { return ind.volumeProfile.poc; }),
@@ -406,14 +369,6 @@
     add('range_extremes', [
       lineEntry(mk({ color: '#52e5ff', lineWidth: 1.2, lineStyle: LW.LineStyle.Dashed }), function (ind) { return ind.rangeExtremes.high; }),
       lineEntry(mk({ color: '#52e5ff', lineWidth: 1.2, lineStyle: LW.LineStyle.Dashed }), function (ind) { return ind.rangeExtremes.low; })
-    ]);
-    add('trade_plan', [
-      lineEntry(mk({ color: '#4f8cff', lineWidth: 1, lineStyle: LW.LineStyle.Dashed }), function (ind) { return ind.tradePlan.entryTop; }),
-      lineEntry(mk({ color: '#4f8cff', lineWidth: 1, lineStyle: LW.LineStyle.Dashed }), function (ind) { return ind.tradePlan.entryBot; }),
-      lineEntry(mk({ color: '#8fa8c6', lineWidth: 1.2 }), function (ind) { return ind.tradePlan.confirm; }),
-      lineEntry(mk({ color: '#ef5563', lineWidth: 1.2 }), function (ind) { return ind.tradePlan.stop; }),
-      lineEntry(mk({ color: '#15b17b', lineWidth: 1.2 }), function (ind) { return ind.tradePlan.target1; }),
-      lineEntry(mk({ color: 'rgba(21,177,123,.65)', lineWidth: 1.2 }), function (ind) { return ind.tradePlan.target2; })
     ]);
     add('tv_coil', [
       lineEntry(mk({ color: '#ffca70', lineWidth: 2 }), function (ind) { return ind.coil.ceiling; }, { gaps: true }),
@@ -556,23 +511,12 @@
       out.push({ time: list[i].time, position: position, shape: shape, color: color, text: text });
     }
     var i, n = list.length;
+    // 標記只呈現客觀型態（穿越、交叉、突破方向），不畫買賣訊號或停損價位（法遵）
     if (state.show.ema_scalper && ind.emaScalper) {
-      for (i = 0; i < n; i++) { if (ind.emaScalper.buy[i]) add(i, 'belowBar', 'arrowUp', '#15b17b', '買'); else if (ind.emaScalper.sell[i]) add(i, 'aboveBar', 'arrowDown', '#ef5563', '賣'); }
-    }
-    if (state.show.buy_sell_signal && ind.bss) {
-      for (i = 0; i < n; i++) { if (ind.bss.buy[i]) add(i, 'belowBar', 'arrowUp', '#15b17b', '買'); else if (ind.bss.sell[i]) add(i, 'aboveBar', 'arrowDown', '#ef5563', '賣'); }
+      for (i = 0; i < n; i++) { if (ind.emaScalper.buy[i]) add(i, 'belowBar', 'arrowUp', '#15b17b', '上穿EMA20'); else if (ind.emaScalper.sell[i]) add(i, 'aboveBar', 'arrowDown', '#ef5563', '下穿EMA20'); }
     }
     if (state.show.tv_ma_7_21 && ind.maCross) {
       for (i = 0; i < n; i++) if (ind.maCross.cross[i]) add(i, 'aboveBar', 'circle', '#4f8cff', '交叉');
-    }
-    if ((state.show.supertrend_cost || state.show.tv_buy_sell_rev) && ind.st07) {
-      for (i = 1; i < n; i++) {
-        if (ind.st07.trend[i] === 1 && ind.st07.trend[i - 1] === -1) add(i, 'belowBar', 'arrowUp', '#15b17b', '買');
-        else if (ind.st07.trend[i] === -1 && ind.st07.trend[i - 1] === 1) add(i, 'aboveBar', 'arrowDown', '#ef5563', '賣');
-      }
-    }
-    if (state.show.tv_tw_bottom_squeeze && ind.twSqz) {
-      for (i = 0; i < n; i++) if (ind.twSqz.go[i]) add(i, 'belowBar', 'arrowUp', '#22c55e', 'GO');
     }
     if (state.show.tv_breakout_channel && ind.breakout) {
       for (i = 0; i < n; i++) {
@@ -2054,9 +1998,9 @@
   // ---------- 圖表右鍵選單（對齊主介面：AI 智能體／快速分析／自訂提問／新增畫線／新增指標） ----------
   var ctxMenuEl = null, ctxSubEl = null, ctxState = { open: false };
   var CTX_CUSTOM_QUESTIONS = [
-    { label: '用三句話總結目前走勢', question: '請用三句話總結目前走勢與主要依據。' },
-    { label: '風險與停損參考', question: '目前有哪些風險需要注意？停損參考價在哪裡？' },
-    { label: '多空情境與關鍵價位', question: '目前偏多與偏空的情境分別是什麼？關鍵價位在哪裡？' },
+    { label: '用三句話整理盤面事實', question: '請用三句話整理目前的均線位置、動能與量能。' },
+    { label: '波動與風險因子', question: '目前的波動幅度與風險因子有哪些？' },
+    { label: '近期高低點區', question: '近期低點區與高點區在哪裡？' },
     { label: '量價與動能是否配合', question: '成交量與動能指標是否互相配合？' }
   ];
   function ctxEnsure() {
