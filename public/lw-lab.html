@@ -225,6 +225,37 @@
   .lab-agent-settings-body .lab-field select, .lab-agent-settings-body .lab-field input { height: 32px; padding: 0 9px; font-size: 13px; width: 100%; }
   .lab-agent-settings-body .lab-agent-guide a { align-self: stretch; justify-content: center; padding: 9px 12px; font-size: 13px; border-radius: 8px; }
   .lab-btn.lab-agent-back-bottom { align-self: flex-start; height: 28px; font-size: 12px; margin-top: 2px; }
+  /* ---- 畫線工具列 ---- */
+  .lab-draw-bar { position: relative; gap: 8px; }
+  .lab-draw-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .lab-draw-picker { display: inline-flex; align-items: center; gap: 5px; color: var(--primary); border-color: rgba(82, 229, 255, .45); background: rgba(82, 229, 255, .1); }
+  .lab-draw-picker:hover, .lab-draw-picker[aria-expanded="true"] { background: rgba(82, 229, 255, .18); border-color: var(--primary-bright); color: var(--primary-bright); }
+  .lab-draw-picker[data-active="true"] { background: var(--active-bg); border-color: var(--primary-bright); color: var(--primary-bright); box-shadow: inset 0 0 0 1px var(--active-ring); }
+  .lab-draw-exit { color: var(--warn); border-color: rgba(255, 180, 84, .5); }
+  .lab-draw-exit:hover { color: var(--warn); border-color: var(--warn); }
+  .lab-draw-hint { font-size: 11.5px; color: var(--muted); }
+  .lab-draw-hint:empty { display: none; }
+  .lab-draw-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 45; min-width: 230px; max-height: min(70vh, 560px); overflow-y: auto; padding: 6px; background: #0b1628; border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 18px 48px rgba(0, 0, 0, .55); display: flex; flex-direction: column; gap: 2px; }
+  .lab-draw-menu[hidden] { display: none; }
+  .lab-draw-group { display: flex; flex-direction: column; gap: 2px; }
+  .lab-draw-group-title { padding: 4px 8px 2px; margin: 2px 0; font-size: 11px; font-weight: 700; letter-spacing: .04em; color: var(--primary); border-left: 2px solid var(--primary); }
+  .lab-draw-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+  .lab-draw-item:hover { background: rgba(82, 229, 255, .1); border-color: rgba(82, 229, 255, .35); color: var(--primary-bright); }
+  .lab-draw-item[aria-checked="true"] { background: var(--active-bg); border-color: var(--primary-bright); color: var(--primary-bright); }
+  .lab-draw-item kbd { font: 10.5px Consolas, "Courier New", monospace; color: var(--dim); }
+  .lab-draw-layer { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
+  .lab-draw-svg { width: 100%; height: 100%; display: block; }
+  .draw-stroke { fill: none; stroke: var(--primary); stroke-width: 1.6; }
+  .draw-stroke.draw-dim { opacity: .55; stroke-dasharray: 4 3; }
+  .lab-draw-mark.sel .draw-stroke { stroke: var(--primary-bright); stroke-width: 2.4; opacity: 1; }
+  .lab-draw-mark.draft .draw-stroke { stroke-dasharray: 5 3; opacity: .85; }
+  .draw-fill { fill: rgba(82, 229, 255, .08); stroke: var(--primary); stroke-width: 1.4; }
+  .lab-draw-mark.sel .draw-fill { stroke: var(--primary-bright); stroke-width: 2; }
+  .lab-draw-mark.draft .draw-fill { stroke-dasharray: 5 3; opacity: .85; }
+  .draw-label { fill: var(--primary-bright); font: 11px system-ui, "Segoe UI", "Microsoft JhengHei", sans-serif; paint-order: stroke; stroke: rgba(5, 10, 19, .88); stroke-width: 3px; }
+  .draw-handle { fill: #06101f; stroke: var(--primary-bright); stroke-width: 1.6; }
+  .lab-draw-mark.draft .draw-handle { fill: var(--primary); stroke: none; }
+  #lab-chart.lab-draw-active { cursor: crosshair; }
 </style>
 </head>
 <body>
@@ -247,6 +278,17 @@
       <label class="lab-check"><input type="checkbox" id="lab-live" checked> 即時更新</label>
     </div>
   </form>
+  <div class="lab-bar lab-draw-bar" id="lab-draw-bar">
+    <div class="lab-draw-controls">
+      <button type="button" class="lab-btn lab-small lab-draw-picker" id="lab-draw-picker" aria-haspopup="menu" aria-expanded="false" aria-controls="lab-draw-menu" title="選擇畫線工具"><span aria-hidden="true">✎</span> <span id="lab-draw-picker-label">畫線</span> <span aria-hidden="true">▾</span></button>
+      <button type="button" class="lab-btn lab-small" id="lab-draw-undo" title="撤銷上一點或上一筆">撤銷</button>
+      <button type="button" class="lab-btn lab-small lab-draw-exit" id="lab-draw-exit" title="退出畫線 (Esc)" hidden>退出</button>
+      <button type="button" class="lab-btn lab-small" id="lab-draw-delete" title="刪除選中畫線 (Delete)" disabled>刪除選中</button>
+      <button type="button" class="lab-btn lab-small" id="lab-draw-clear" title="清除目前圖表全部畫線">清除全部</button>
+      <span class="lab-draw-hint" id="lab-draw-hint" role="status" aria-live="polite"></span>
+    </div>
+    <div class="lab-draw-menu" id="lab-draw-menu" role="menu" aria-label="畫線工具" hidden></div>
+  </div>
   <div class="lab-meta">
     <span id="lab-instrument">尚未載入</span>
     <span id="lab-source"></span>
@@ -270,7 +312,7 @@
 </header>
 <div class="lab-msg" id="lab-msg" role="status" aria-live="polite" hidden></div>
 <main class="lab-chart" id="lab-chart" aria-label="獨立 K 線圖表"></main>
-<footer class="lab-foot">操作：滾輪縮放、拖曳平移、雙擊時間軸重設。資料映射：<code>/api/candles</code> 的 UTC 秒 <code>time</code> 與 OHLCV 直接對應 lightweight-charts；即時 bar 來自 <code>/api/live-quote</code>。</footer>
+<footer class="lab-foot">操作：滾輪縮放、拖曳平移、雙擊時間軸重設；「畫線」提供 15 種工具（趨勢線／射線／資訊線／延長線／趨勢角度／水平線／水平射線／垂直線／橫線／平行通道／回歸趨勢／平頂平底／不相交通道／矩形區間／區間測量），選中畫線後可拖曳端點調整、按 Delete 刪除。資料映射：<code>/api/candles</code> 的 UTC 秒 <code>time</code> 與 OHLCV 直接對應 lightweight-charts；即時 bar 來自 <code>/api/live-quote</code>。</footer>
 <aside class="lab-drawer" id="lab-news-panel" hidden aria-label="新聞">
   <div class="lab-drawer-head">
     <div class="lab-drawer-title">新聞 <span class="lab-drawer-sub" id="lab-news-context"></span></div>

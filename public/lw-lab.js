@@ -589,6 +589,7 @@
     try {
       chart.timeScale().subscribeVisibleLogicalRangeChange(function () {
         if (rangeBusy) return;
+        renderDrawings();
         if (!state.show.range_extremes || !state.candles.length) return;
         if (rangeTimer) clearTimeout(rangeTimer);
         rangeTimer = setTimeout(function () { rangeTimer = null; updateRangeExtremes(); }, 140);
@@ -635,6 +636,7 @@
     });
     if (range) { try { ts.setVisibleLogicalRange(range); } catch (e) {} }
     updateIndicatorUI();
+    renderDrawings();
   }
   function recordSeriesError(id, err) {
     var text = '指標更新失敗（' + id + '）：' + (err && err.message ? err.message : err);
@@ -1355,6 +1357,7 @@
     var si = $('lab-symbol'); if (si && si.value.trim().toUpperCase() !== state.symbol) si.value = state.symbol;
     populateIntervals(state.availableIntervals, state.interval);
     renderAll();
+    drawOnChartChange();
     renderMeta();
     updateNewsContext();
     updateAgentContext();
@@ -1433,6 +1436,7 @@
     updateAllSeriesForLive(t, ind, list);
     if (state.show.range_extremes) updateRangeExtremes();
     applyMarkers();
+    renderDrawings();
     state.liveInfo = { status: 'quote', price: c, barTime: t, quoteTime: (quote && quote.time) || Math.floor(Date.now() / 1000) };
     renderMeta();
     return true;
@@ -1480,6 +1484,516 @@
       fillDatalist(results);
       return results;
     }).catch(function () { fillDatalist([]); return []; });
+  }
+
+  // ---------- 畫線工具（15 種工具對齊主介面：線條／通道／矩形與測量） ----------
+  var DRAW_TOOLS = [
+    { id: 'trend', label: '趨勢線', points: 2, group: 'line', shortcut: 'Alt+T' },
+    { id: 'ray', label: '射線', points: 2, group: 'line' },
+    { id: 'info', label: '資訊線', points: 2, group: 'line' },
+    { id: 'extended', label: '延長線', points: 2, group: 'line' },
+    { id: 'trendAngle', label: '趨勢角度', points: 2, group: 'line' },
+    { id: 'horizontal', label: '水平線', points: 1, group: 'line', shortcut: 'Alt+H' },
+    { id: 'hray', label: '水平射線', points: 1, group: 'line', shortcut: 'Alt+J' },
+    { id: 'vertical', label: '垂直線', points: 1, group: 'line', shortcut: 'Alt+V' },
+    { id: 'cross', label: '橫線', points: 1, group: 'line', shortcut: 'Alt+C' },
+    { id: 'parallel', label: '平行通道', points: 3, group: 'channel' },
+    { id: 'regress', label: '回歸趨勢', points: 2, group: 'channel' },
+    { id: 'flat', label: '平頂/平底', points: 3, group: 'channel' },
+    { id: 'disjoint', label: '不相交通道', points: 3, group: 'channel' },
+    { id: 'box', label: '矩形區間', points: 2, group: 'measure' },
+    { id: 'measure', label: '區間測量', points: 2, group: 'measure' }
+  ];
+  var DRAW_GROUPS = [['line', '線條'], ['channel', '通道'], ['measure', '矩形與測量']];
+  var DRAW_NS = 'http://www.w3.org/2000/svg';
+  var LS_DRAWINGS = 'lw-lab:drawings-v1:';
+  var DRAW_MAX_MARKS = 200;
+  var draw = { key: '', tool: null, draft: [], marks: [], selectedId: null, menuOpen: false, hover: null, hits: [], handles: [], drag: null, clearArmed: false, clearTimer: null };
+
+  function drawToolDef(id) { for (var i = 0; i < DRAW_TOOLS.length; i++) if (DRAW_TOOLS[i].id === id) return DRAW_TOOLS[i]; return null; }
+  function drawStoreKey() { return state.market + ':' + state.symbol + ':' + state.interval; }
+  function drawStorageKey() { return LS_DRAWINGS + (draw.key || drawStoreKey()); }
+  function drawSave() { try { localStorage.setItem(drawStorageKey(), JSON.stringify({ marks: draw.marks.slice(0, DRAW_MAX_MARKS) })); } catch (e) {} }
+  function drawLoad() {
+    draw.marks = []; draw.selectedId = null; draw.draft = []; draw.drag = null; draw.hover = null;
+    try {
+      var raw = JSON.parse(localStorage.getItem(LS_DRAWINGS + draw.key) || 'null');
+      if (!raw || !Array.isArray(raw.marks)) return;
+      raw.marks.forEach(function (m) {
+        if (!m || !drawToolDef(m.tool)) return;
+        var okPt = function (p) { return p && Number.isFinite(p.time) && Number.isFinite(p.price); };
+        if (!okPt(m.start)) return;
+        var mark = { id: String(m.id || ('d' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36))), tool: m.tool, start: { time: m.start.time, price: m.start.price } };
+        if (okPt(m.end)) mark.end = { time: m.end.time, price: m.end.price };
+        if (okPt(m.third)) mark.third = { time: m.third.time, price: m.third.price };
+        draw.marks.push(mark);
+      });
+      if (draw.marks.length > DRAW_MAX_MARKS) draw.marks = draw.marks.slice(-DRAW_MAX_MARKS);
+    } catch (e) {}
+  }
+  function drawId() { return 'd' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36); }
+  function drawTimeIndex(time) { for (var i = 0; i < state.candles.length; i++) if (state.candles[i].time === time) return i; return -1; }
+  function drawMarkBy(id) { for (var i = draw.marks.length - 1; i >= 0; i--) if (draw.marks[i].id === id) return draw.marks[i]; return null; }
+  function drawMetrics() {
+    if (!chart || !S.main) return null;
+    var host = $('lab-chart'); if (!host) return null;
+    var rect = host.getBoundingClientRect(), w = 0, h = 0;
+    try { w = chart.timeScale().width(); } catch (e) {}
+    try { var pane = chart.panes()[0]; h = pane && typeof pane.getHeight === 'function' ? pane.getHeight() : 0; } catch (e) {}
+    if (!(w > 0 && h > 0)) return null;
+    return { rect: rect, w: w, h: h };
+  }
+  function drawEventPos(e, m) { return { x: e.clientX - m.rect.left, y: e.clientY - m.rect.top }; }
+  function drawPanePoint(x, y) {
+    if (!state.candles.length) return null;
+    var ts = chart.timeScale();
+    var logical = ts.coordinateToLogical(x);
+    if (logical == null || !Number.isFinite(logical)) return null;
+    var idx = Math.round(logical), n = state.candles.length;
+    if (idx < 0) idx = 0; else if (idx > n - 1) idx = n - 1;
+    var price = S.main.coordinateToPrice(y);
+    if (price == null || !Number.isFinite(price)) return null;
+    return { time: state.candles[idx].time, price: price };
+  }
+  function drawPointPx(pt) {
+    if (!pt) return null;
+    try {
+      var x = chart.timeScale().timeToCoordinate(pt.time);
+      var y = S.main.priceToCoordinate(pt.price);
+      if (x == null || y == null || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+      return { x: x, y: y };
+    } catch (e) { return null; }
+  }
+  function svgEl(tag, attrs, text) {
+    var el = document.createElementNS(DRAW_NS, tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) { if (attrs[k] !== null && attrs[k] !== undefined) el.setAttribute(k, attrs[k]); });
+    if (text !== undefined && text !== null) el.textContent = text;
+    return el;
+  }
+  function clipLine(p1, p2, w, h, tMin, tMax) {
+    var dx = p2.x - p1.x, dy = p2.y - p1.y, t0 = tMin, t1 = tMax;
+    function clip(p, q) {
+      if (Math.abs(p) < 1e-12) return q >= 0;
+      var r = q / p;
+      if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+      else { if (r < t0) return false; if (r < t1) t1 = r; }
+      return true;
+    }
+    if (!clip(-dx, p1.x) || !clip(dx, w - p1.x) || !clip(-dy, p1.y) || !clip(dy, h - p1.y)) return null;
+    if (t0 > t1) return null;
+    return { x1: p1.x + dx * t0, y1: p1.y + dy * t0, x2: p1.x + dx * t1, y2: p1.y + dy * t1 };
+  }
+  function distToSeg(px0, py0, x1, y1, x2, y2) {
+    var dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy;
+    var t = len2 ? ((px0 - x1) * dx + (py0 - y1) * dy) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px0 - (x1 + t * dx), py0 - (y1 + t * dy));
+  }
+
+  // 重畫全部畫線（SVG 圖層覆蓋主圖窗格，依 lightweight-charts 座標換算）
+  function renderDrawings() {
+    var svg = $('lab-draw-svg'); if (!svg) return;
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    draw.hits = []; draw.handles = [];
+    var m = drawMetrics();
+    if (!m || !state.candles.length) { drawUpdateUI(); return; }
+    var w = m.w, h = m.h;
+    var prec = pricePrecision(state.candles[state.candles.length - 1].close);
+    var plotClip = svgEl('clipPath', { id: 'lab-draw-plot-clip' });
+    plotClip.appendChild(svgEl('rect', { x: 0, y: 0, width: w, height: h }));
+    svg.appendChild(plotClip);
+    var root = svgEl('g', {});
+    svg.appendChild(root);
+    var plot = svgEl('g', { 'clip-path': 'url(#lab-draw-plot-clip)' });
+    root.appendChild(plot);
+
+    function px(pt) { return drawPointPx(pt); }
+    function num(v) { return Math.round(v * 10) / 10; }
+    function lineEl(parent, x1, y1, x2, y2, cls) { parent.appendChild(svgEl('line', { x1: num(x1), y1: num(y1), x2: num(x2), y2: num(y2), 'class': cls || 'draw-stroke' })); }
+    function rectEl(parent, x, y, rw, rh, cls) { parent.appendChild(svgEl('rect', { x: num(Math.min(x, x + rw)), y: num(Math.min(y, y + rh)), width: num(Math.max(1, Math.abs(rw))), height: num(Math.max(1, Math.abs(rh))), 'class': cls || 'draw-fill' })); }
+    function textEl(parent, x, y, text, anchor) {
+      parent.appendChild(svgEl('text', { x: num(Math.max(6, Math.min(w - 6, x))), y: num(Math.max(13, Math.min(h - 5, y))), 'text-anchor': anchor || 'start', 'class': 'draw-label' }, text));
+    }
+    function circleEl(parent, x, y, r, cls) { parent.appendChild(svgEl('circle', { cx: num(x), cy: num(y), r: r, 'class': cls || 'draw-handle' })); }
+    function emitLine(id, x1, y1, x2, y2) { if (id) draw.hits.push({ id: id, kind: 'line', x1: x1, y1: y1, x2: x2, y2: y2 }); }
+    function emitRect(id, x, y, rw, rh) { if (id) draw.hits.push({ id: id, kind: 'rect', x: Math.min(x, x + rw), y: Math.min(y, y + rh), w: Math.abs(rw), h: Math.abs(rh) }); }
+    function fmtP(v) { return fmtNumber(v, prec); }
+    function pctText(v) { return (v > 0 ? '+' : '') + v.toFixed(2) + '%'; }
+
+    function drawMark(mark, draft, selected) {
+      var def = drawToolDef(mark.tool); if (!def) return;
+      var id = draft ? null : mark.id;
+      var grp = svgEl('g', { 'class': 'lab-draw-mark' + (draft ? ' draft' : '') + (selected ? ' sel' : ''), 'data-tool': mark.tool, 'data-id': draft ? 'draft' : (mark.id || ''), 'data-selected': selected ? '1' : null });
+      plot.appendChild(grp);
+      var tool = mark.tool, a = px(mark.start), b = px(mark.end), c = px(mark.third);
+      function anchorDots(showHandles) {
+        [['start', a], ['end', b], ['third', c]].forEach(function (pair) {
+          var pt = pair[1]; if (!pt) return;
+          if (draft) circleEl(grp, pt.x, pt.y, 3.2, 'draw-handle');
+          else if (showHandles) {
+            circleEl(grp, pt.x, pt.y, 4.4, 'draw-handle');
+            draw.handles.push({ id: mark.id, handle: pair[0], x: pt.x, y: pt.y });
+          }
+        });
+      }
+      if (def.points === 1) {
+        if (!a) return;
+        if (tool === 'horizontal') {
+          lineEl(grp, 0, a.y, w, a.y); emitLine(id, 0, a.y, w, a.y);
+          if (!draft) textEl(grp, w - 6, a.y - 4, fmtP(mark.start.price), 'end');
+        } else if (tool === 'vertical') {
+          lineEl(grp, a.x, 0, a.x, h); emitLine(id, a.x, 0, a.x, h);
+        } else if (tool === 'hray') {
+          var sx = Math.max(0, Math.min(w, a.x));
+          lineEl(grp, sx, a.y, w, a.y); emitLine(id, sx, a.y, w, a.y);
+          if (!draft) textEl(grp, w - 6, a.y - 4, fmtP(mark.start.price), 'end');
+        } else if (tool === 'cross') {
+          lineEl(grp, 0, a.y, w, a.y); lineEl(grp, a.x, 0, a.x, h);
+          emitLine(id, 0, a.y, w, a.y); emitLine(id, a.x, 0, a.x, h);
+          if (!draft) textEl(grp, w - 6, a.y - 4, fmtP(mark.start.price), 'end');
+        }
+        anchorDots(selected);
+        return;
+      }
+      if (!b) { anchorDots(selected); return; }
+      if (tool === 'trend') {
+        lineEl(grp, a.x, a.y, b.x, b.y); emitLine(id, a.x, a.y, b.x, b.y);
+      } else if (tool === 'ray') {
+        var r = clipLine(a, b, w, h, 0, 1e9);
+        if (r) { lineEl(grp, r.x1, r.y1, r.x2, r.y2); emitLine(id, r.x1, r.y1, r.x2, r.y2); }
+      } else if (tool === 'extended') {
+        var ex = clipLine(a, b, w, h, -1e9, 1e9);
+        if (ex) { lineEl(grp, ex.x1, ex.y1, ex.x2, ex.y2); emitLine(id, ex.x1, ex.y1, ex.x2, ex.y2); }
+      } else if (tool === 'info' || tool === 'measure') {
+        var lx = (a.x + b.x) / 2, ly = (a.y + b.y) / 2;
+        if (tool === 'measure') {
+          rectEl(grp, Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y), 'draw-fill');
+          emitRect(id, Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+        } else { lineEl(grp, a.x, a.y, b.x, b.y); emitLine(id, a.x, a.y, b.x, b.y); }
+        var diff = mark.end.price - mark.start.price;
+        var pct = mark.start.price ? diff / mark.start.price * 100 : 0;
+        textEl(grp, lx, ly - 6, (diff >= 0 ? '+' : '') + fmtNumber(diff, prec) + '（' + pctText(pct) + '）', 'middle');
+      } else if (tool === 'trendAngle') {
+        lineEl(grp, a.x, a.y, b.x, b.y); emitLine(id, a.x, a.y, b.x, b.y);
+        var ang = Math.atan2(a.y - b.y, b.x - a.x) * 180 / Math.PI;
+        textEl(grp, b.x, b.y - 8, ang.toFixed(1) + '°', 'middle');
+      } else if (tool === 'box') {
+        rectEl(grp, a.x, a.y, b.x - a.x, b.y - a.y, 'draw-fill');
+        emitRect(id, Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+      } else if (tool === 'regress') {
+        var i1 = drawTimeIndex(mark.start.time), i2 = drawTimeIndex(mark.end.time), drawn = false;
+        if (i1 >= 0 && i2 >= 0 && Math.abs(i2 - i1) >= 1) {
+          var lo = Math.min(i1, i2), hi = Math.max(i1, i2), nn = hi - lo + 1, sx = 0, sy = 0, sxx = 0, sxy = 0, k;
+          for (k = lo; k <= hi; k++) { var xk = k - lo, yk = state.candles[k].close; sx += xk; sy += yk; sxx += xk * xk; sxy += xk * yk; }
+          var den = nn * sxx - sx * sx;
+          if (den !== 0) {
+            var slope = (nn * sxy - sx * sy) / den, inter = (sy - slope * sx) / nn;
+            var fitAt = function (xpos) { return inter + slope * xpos; };
+            var maxDev = 0;
+            for (k = lo; k <= hi; k++) { var dv = Math.abs(state.candles[k].close - fitAt(k - lo)); if (dv > maxDev) maxDev = dv; }
+            var xa = chart.timeScale().timeToCoordinate(state.candles[lo].time), xb = chart.timeScale().timeToCoordinate(state.candles[hi].time);
+            var c1 = S.main.priceToCoordinate(fitAt(0)), c2 = S.main.priceToCoordinate(fitAt(hi - lo));
+            var up1 = S.main.priceToCoordinate(fitAt(0) + maxDev), up2 = S.main.priceToCoordinate(fitAt(hi - lo) + maxDev);
+            var dn1 = S.main.priceToCoordinate(fitAt(0) - maxDev), dn2 = S.main.priceToCoordinate(fitAt(hi - lo) - maxDev);
+            if (xa != null && xb != null && [c1, c2, up1, up2, dn1, dn2].every(Number.isFinite)) {
+              lineEl(grp, xa, c1, xb, c2);
+              grp.appendChild(svgEl('line', { x1: num(xa), y1: num(up1), x2: num(xb), y2: num(up2), 'class': 'draw-stroke draw-dim' }));
+              grp.appendChild(svgEl('line', { x1: num(xa), y1: num(dn1), x2: num(xb), y2: num(dn2), 'class': 'draw-stroke draw-dim' }));
+              emitLine(id, xa, c1, xb, c2); emitLine(id, xa, up1, xb, up2); emitLine(id, xa, dn1, xb, dn2);
+              textEl(grp, (xa + xb) / 2, Math.min(c1, c2) - 8, '回歸', 'middle');
+              drawn = true;
+            }
+          }
+        }
+        if (!drawn && (tool === 'regress')) { lineEl(grp, a.x, a.y, b.x, b.y); emitLine(id, a.x, a.y, b.x, b.y); }
+      } else if (tool === 'parallel') {
+        var l1 = clipLine(a, b, w, h, -1e9, 1e9);
+        if (l1) { lineEl(grp, l1.x1, l1.y1, l1.x2, l1.y2); emitLine(id, l1.x1, l1.y1, l1.x2, l1.y2); }
+        if (c) {
+          var ddx = b.x - a.x, ddy = b.y - a.y;
+          var l2 = clipLine(c, { x: c.x + ddx, y: c.y + ddy }, w, h, -1e9, 1e9);
+          if (l2) { lineEl(grp, l2.x1, l2.y1, l2.x2, l2.y2); emitLine(id, l2.x1, l2.y1, l2.x2, l2.y2); }
+          lineEl(grp, a.x, a.y, c.x, c.y, 'draw-stroke draw-dim'); emitLine(id, a.x, a.y, c.x, c.y);
+        }
+      } else if (tool === 'flat') {
+        if (c) { lineEl(grp, a.x, c.y, b.x, c.y); emitLine(id, a.x, c.y, b.x, c.y); }
+        else { lineEl(grp, a.x, a.y, b.x, b.y); emitLine(id, a.x, a.y, b.x, b.y); }
+      } else if (tool === 'disjoint') {
+        var vx = b.x - a.x, vy = b.y - a.y;
+        lineEl(grp, a.x, a.y, b.x, b.y); emitLine(id, a.x, a.y, b.x, b.y);
+        if (c) { lineEl(grp, c.x, c.y, c.x + vx, c.y + vy); emitLine(id, c.x, c.y, c.x + vx, c.y + vy); }
+      }
+      anchorDots(selected);
+    }
+
+    var selId = draw.selectedId;
+    draw.marks.forEach(function (mark) { if (mark.id !== selId) drawMark(mark, false, false); });
+    if (selId) { var selMark = drawMarkBy(selId); if (selMark) drawMark(selMark, false, true); }
+    if (draw.tool) {
+      var def = drawToolDef(draw.tool);
+      if (def) {
+        var anchors = draw.draft.slice();
+        if (draw.hover && anchors.length < def.points) anchors.push(draw.hover);
+        var pm = { tool: draw.tool, start: anchors[0] || null, end: anchors[1] || null, third: anchors[2] || null };
+        if (pm.start) drawMark(pm, true, false);
+      }
+    }
+    drawUpdateUI();
+  }
+
+  function drawHitTest(mx, my) {
+    for (var i = draw.handles.length - 1; i >= 0; i--) {
+      var hd = draw.handles[i];
+      if (Math.abs(mx - hd.x) <= 9 && Math.abs(my - hd.y) <= 9) return { id: hd.id, handle: hd.handle };
+    }
+    for (var j = draw.hits.length - 1; j >= 0; j--) {
+      var g = draw.hits[j];
+      if (g.kind === 'line') { if (distToSeg(mx, my, g.x1, g.y1, g.x2, g.y2) <= 7) return { id: g.id, handle: 'body' }; }
+      else if (g.kind === 'rect') {
+        if (mx >= g.x - 5 && mx <= g.x + g.w + 5 && my >= g.y - 5 && my <= g.y + g.h + 5) return { id: g.id, handle: 'body' };
+      }
+    }
+    return null;
+  }
+
+  function drawOnDown(e) {
+    if (e.button !== undefined && e.button !== 0) return;
+    var m = drawMetrics(); if (!m || !state.candles.length) return;
+    var pos = drawEventPos(e, m);
+    if (pos.x < 0 || pos.x > m.w || pos.y < 0 || pos.y > m.h) return;
+    if (draw.tool) {
+      var def = drawToolDef(draw.tool); if (!def) return;
+      e.preventDefault(); e.stopPropagation();
+      var pt = drawPanePoint(pos.x, pos.y); if (!pt) return;
+      draw.draft.push(pt);
+      if (draw.draft.length >= def.points) {
+        draw.marks.push({ id: drawId(), tool: def.id, start: draw.draft[0] || null, end: draw.draft[1] || null, third: draw.draft[2] || null });
+        if (draw.marks.length > DRAW_MAX_MARKS) draw.marks.shift();
+        draw.draft = []; draw.selectedId = null;
+        drawSave();
+      }
+      drawUpdateUI(); renderDrawings();
+      return;
+    }
+    var hit = drawHitTest(pos.x, pos.y);
+    if (!hit) {
+      if (draw.selectedId) { draw.selectedId = null; drawUpdateUI(); renderDrawings(); }
+      return;
+    }
+    e.preventDefault(); e.stopPropagation();
+    draw.selectedId = hit.id;
+    var mark = drawMarkBy(hit.id);
+    if (!mark) { drawUpdateUI(); renderDrawings(); return; }
+    var ptr = drawPanePoint(pos.x, pos.y);
+    draw.drag = {
+      id: hit.id, handle: hit.handle, startX: pos.x, startY: pos.y,
+      startLogical: chart.timeScale().coordinateToLogical(pos.x),
+      startPrice: ptr ? ptr.price : null,
+      orig: {
+        start: mark.start ? { time: mark.start.time, price: mark.start.price } : null,
+        end: mark.end ? { time: mark.end.time, price: mark.end.price } : null,
+        third: mark.third ? { time: mark.third.time, price: mark.third.price } : null
+      }
+    };
+    drawUpdateUI(); renderDrawings();
+  }
+
+  function drawOnMove(e) {
+    if (!draw.drag && !draw.tool) return;
+    var m = drawMetrics(); if (!m) return;
+    var pos = drawEventPos(e, m);
+    if (draw.drag) {
+      var mark = drawMarkBy(draw.drag.id); if (!mark) return;
+      var pt = drawPanePoint(pos.x, pos.y); if (!pt) return;
+      if (draw.drag.handle === 'body') {
+        var curLogical = chart.timeScale().coordinateToLogical(pos.x);
+        if (curLogical == null || draw.drag.startLogical == null) return;
+        var deltaIdx = Math.round(curLogical - draw.drag.startLogical);
+        var dPrice = (draw.drag.startPrice != null && Number.isFinite(pt.price)) ? (pt.price - draw.drag.startPrice) : 0;
+        ['start', 'end', 'third'].forEach(function (k) {
+          var o = draw.drag.orig[k]; if (!o || !mark[k]) return;
+          var oi = drawTimeIndex(o.time);
+          if (oi < 0) return;
+          var ni = Math.max(0, Math.min(state.candles.length - 1, oi + deltaIdx));
+          mark[k] = { time: state.candles[ni].time, price: o.price + dPrice };
+        });
+      } else {
+        if (draw.drag.orig[draw.drag.handle] && mark[draw.drag.handle]) mark[draw.drag.handle] = { time: pt.time, price: pt.price };
+      }
+      if (e.preventDefault) e.preventDefault();
+      renderDrawings();
+      return;
+    }
+    if (draw.tool) {
+      var inPane = pos.x >= 0 && pos.x <= m.w && pos.y >= 0 && pos.y <= m.h;
+      var np = inPane ? drawPanePoint(pos.x, pos.y) : null;
+      var changed = (!!np !== !!draw.hover) || (np && draw.hover && (np.time !== draw.hover.time || np.price !== draw.hover.price));
+      draw.hover = np;
+      if (changed) renderDrawings();
+    }
+  }
+
+  function drawOnUp() {
+    if (!draw.drag) return;
+    draw.drag = null;
+    drawSave(); drawUpdateUI(); renderDrawings();
+  }
+
+  function drawOnContext(e) {
+    if (draw.tool) {
+      e.preventDefault(); e.stopPropagation();
+      if (draw.draft.length) { draw.draft = []; drawUpdateUI(); renderDrawings(); }
+      else setDrawTool(null);
+    } else if (draw.selectedId) {
+      e.preventDefault(); e.stopPropagation();
+      draw.selectedId = null; drawUpdateUI(); renderDrawings();
+    }
+  }
+
+  function drawHintText() {
+    if (!draw.tool) return '';
+    var def = drawToolDef(draw.tool); if (!def) return '';
+    if (def.points === 1) return '點擊圖表放置' + def.label + '（右鍵或 Esc 取消，Esc 再按退出）';
+    if (draw.draft.length === 0) return '點擊圖表設定起點（右鍵或 Esc 取消）';
+    return '已放置 ' + draw.draft.length + '/' + def.points + ' 點，再點一下設定下一點（右鍵或 Esc 取消）';
+  }
+
+  function drawUpdateUI() {
+    var picker = $('lab-draw-picker'), label = $('lab-draw-picker-label'), menu = $('lab-draw-menu');
+    var exitBtn = $('lab-draw-exit'), undoBtn = $('lab-draw-undo'), delBtn = $('lab-draw-delete'), clearBtn = $('lab-draw-clear'), hint = $('lab-draw-hint');
+    var def = draw.tool ? drawToolDef(draw.tool) : null, noData = !state.candles.length;
+    if (picker) {
+      picker.disabled = noData;
+      picker.setAttribute('aria-expanded', draw.menuOpen ? 'true' : 'false');
+      picker.setAttribute('data-active', draw.tool ? 'true' : 'false');
+      picker.title = noData ? '等待 K 線資料' : (def ? ('目前工具：' + def.label + '（點擊更換）') : '選擇畫線工具');
+    }
+    if (label) label.textContent = def ? def.label : '畫線';
+    if (menu) {
+      menu.hidden = !draw.menuOpen;
+      var items = menu.querySelectorAll('.lab-draw-item');
+      Array.prototype.forEach.call(items, function (b) { b.setAttribute('aria-checked', b.getAttribute('data-tool') === draw.tool ? 'true' : 'false'); });
+    }
+    if (exitBtn) exitBtn.hidden = !draw.tool;
+    if (undoBtn) undoBtn.disabled = !(draw.draft.length || draw.marks.length);
+    if (delBtn) delBtn.disabled = !draw.selectedId;
+    if (clearBtn) { clearBtn.disabled = !draw.marks.length && !draw.draft.length; clearBtn.textContent = draw.clearArmed ? '確認清除' : '清除全部'; }
+    if (hint) hint.textContent = drawHintText();
+  }
+
+  function drawBuildMenu() {
+    var menu = $('lab-draw-menu'); if (!menu) return;
+    menu.textContent = '';
+    DRAW_GROUPS.forEach(function (g) {
+      var grp = document.createElement('div'); grp.className = 'lab-draw-group'; grp.setAttribute('role', 'group'); grp.setAttribute('aria-label', g[1]);
+      var title = document.createElement('div'); title.className = 'lab-draw-group-title'; title.setAttribute('aria-hidden', 'true'); title.textContent = g[1];
+      grp.appendChild(title);
+      DRAW_TOOLS.forEach(function (def) {
+        if (def.group !== g[0]) return;
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'lab-draw-item';
+        b.setAttribute('role', 'menuitemradio'); b.setAttribute('data-tool', def.id); b.setAttribute('aria-checked', 'false');
+        var sp = document.createElement('span'); sp.textContent = def.label; b.appendChild(sp);
+        if (def.shortcut) { var k = document.createElement('kbd'); k.textContent = def.shortcut; b.appendChild(k); }
+        b.addEventListener('click', function (e) { e.stopPropagation(); setDrawTool(def.id); });
+        grp.appendChild(b);
+      });
+      menu.appendChild(grp);
+    });
+  }
+
+  function setDrawTool(id) {
+    if (id && !state.candles.length) { setMsg('請先載入 K 線資料再使用畫線工具。', 'err'); return; }
+    draw.tool = id && drawToolDef(id) ? id : null;
+    draw.draft = []; draw.hover = null; draw.selectedId = null; draw.drag = null; draw.menuOpen = false; draw.clearArmed = false;
+    var host = $('lab-chart'); if (host) host.classList.toggle('lab-draw-active', !!draw.tool);
+    drawUpdateUI(); renderDrawings();
+  }
+  function drawUndo() {
+    if (draw.draft.length) draw.draft.pop();
+    else if (draw.marks.length) { var last = draw.marks.pop(); if (draw.selectedId === last.id) draw.selectedId = null; drawSave(); }
+    drawUpdateUI(); renderDrawings();
+  }
+  function drawDeleteSelected() {
+    if (!draw.selectedId) return;
+    var id = draw.selectedId;
+    draw.marks = draw.marks.filter(function (mk) { return mk.id !== id; });
+    draw.selectedId = null; drawSave(); drawUpdateUI(); renderDrawings();
+  }
+  function drawClearAll() {
+    draw.marks = []; draw.draft = []; draw.selectedId = null; draw.hover = null; draw.clearArmed = false;
+    drawSave(); drawUpdateUI(); renderDrawings();
+  }
+
+  function drawKeydown(e) {
+    var t = e.target, tag = t && t.tagName ? t.tagName.toUpperCase() : '';
+    var typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!(t && t.isContentEditable);
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !typing) {
+      var codeMap = { KeyT: 'trend', KeyH: 'horizontal', KeyJ: 'hray', KeyV: 'vertical', KeyC: 'cross' };
+      var keyMap = { t: 'trend', h: 'horizontal', j: 'hray', v: 'vertical', c: 'cross' };
+      var tool = codeMap[e.code] || keyMap[String(e.key || '').toLowerCase()];
+      if (tool) { e.preventDefault(); setDrawTool(draw.tool === tool ? null : tool); return true; }
+    }
+    if (e.key === 'Escape') {
+      if (draw.menuOpen) { draw.menuOpen = false; drawUpdateUI(); return true; }
+      if (draw.draft.length) { draw.draft = []; draw.hover = null; drawUpdateUI(); renderDrawings(); return true; }
+      if (draw.tool) { setDrawTool(null); return true; }
+      if (draw.selectedId) { draw.selectedId = null; drawUpdateUI(); renderDrawings(); return true; }
+      return false;
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && !draw.tool && draw.selectedId) { e.preventDefault(); drawDeleteSelected(); return true; }
+    return false;
+  }
+
+  function drawOnChartChange() {
+    var key = state.market + ':' + state.symbol + ':' + state.interval;
+    if (key !== draw.key) {
+      draw.key = key; drawLoad(); draw.draft = []; draw.selectedId = null; draw.drag = null; draw.hover = null;
+    }
+    drawUpdateUI(); renderDrawings();
+  }
+
+  function bindDrawEvents() {
+    var host = $('lab-chart'), picker = $('lab-draw-picker'), undoBtn = $('lab-draw-undo'), exitBtn = $('lab-draw-exit'), delBtn = $('lab-draw-delete'), clearBtn = $('lab-draw-clear');
+    if (picker) picker.addEventListener('click', function (e) { e.stopPropagation(); if (!state.candles.length) return; draw.menuOpen = !draw.menuOpen; drawUpdateUI(); });
+    if (undoBtn) undoBtn.addEventListener('click', function () { drawUndo(); });
+    if (exitBtn) exitBtn.addEventListener('click', function () { setDrawTool(null); });
+    if (delBtn) delBtn.addEventListener('click', function () { drawDeleteSelected(); });
+    if (clearBtn) clearBtn.addEventListener('click', function () {
+      if (!draw.clearArmed) {
+        draw.clearArmed = true;
+        if (draw.clearTimer) clearTimeout(draw.clearTimer);
+        draw.clearTimer = setTimeout(function () { draw.clearArmed = false; draw.clearTimer = null; drawUpdateUI(); }, 3500);
+        drawUpdateUI(); return;
+      }
+      draw.clearArmed = false;
+      if (draw.clearTimer) { clearTimeout(draw.clearTimer); draw.clearTimer = null; }
+      drawClearAll();
+    });
+    if (host) {
+      host.addEventListener('mousedown', drawOnDown, true);
+      host.addEventListener('contextmenu', drawOnContext, true);
+    }
+    window.addEventListener('mousemove', drawOnMove);
+    window.addEventListener('mouseup', drawOnUp);
+    document.addEventListener('click', function (e) {
+      if (!draw.menuOpen) return;
+      var t = e.target;
+      if (t && typeof t.closest === 'function' && t.closest('#lab-draw-menu, #lab-draw-picker')) return;
+      draw.menuOpen = false; drawUpdateUI();
+    });
+  }
+
+  function drawInit() {
+    var host = $('lab-chart');
+    if (host && !$('lab-draw-layer')) {
+      var layer = document.createElement('div'); layer.id = 'lab-draw-layer'; layer.className = 'lab-draw-layer'; layer.setAttribute('aria-hidden', 'true');
+      var svg = document.createElementNS(DRAW_NS, 'svg'); svg.id = 'lab-draw-svg'; svg.setAttribute('class', 'lab-draw-svg');
+      layer.appendChild(svg); host.appendChild(layer);
+    }
+    drawBuildMenu();
+    bindDrawEvents();
+    if (window.ResizeObserver && host) { try { new ResizeObserver(function () { renderDrawings(); }).observe(host); } catch (e) {} }
+    drawUpdateUI();
   }
 
   // ---------- 事件 ----------
@@ -1536,6 +2050,7 @@
     if (panel) panel.addEventListener('click', function (e) { e.stopPropagation(); });
     document.addEventListener('click', function () { if (state.indPanelOpen) setIndicatorPanel(false); });
     document.addEventListener('keydown', function (e) {
+      if (drawKeydown(e)) return;
       if (e.key !== 'Escape') return;
       if (state.indPanelOpen) setIndicatorPanel(false);
       else if (state.news.open) closeNews();
@@ -1571,6 +2086,7 @@
     populateIntervals(ALL_INTERVALS, state.interval);
     var ver = $('lab-version'); if (ver) ver.textContent = 'lightweight-charts ' + (LW.version ? LW.version() : '5.x');
     initChart();
+    drawInit();
     buildIndicatorPanel();
     bindEvents();
     buildAgentChips();
@@ -1607,6 +2123,13 @@
     resetIndicators: resetIndicators,
     markers: collectMarkers,
     agentSnapshot: localSnapshot,
+    draw: draw,
+    drawTool: setDrawTool,
+    drawState: function () { return { key: draw.key, tool: draw.tool, marks: draw.marks.slice(), selectedId: draw.selectedId, draft: draw.draft.slice(), hits: draw.hits.length, handles: draw.handles.length }; },
+    drawUndo: drawUndo,
+    drawDeleteSelected: drawDeleteSelected,
+    drawClear: drawClearAll,
+    renderDrawings: renderDrawings,
     overlays: function () { var m = {}; overlayEntries.forEach(function (g) { m[g.id] = g.entries.map(function (e) { return e.s; }); }); return m; },
     subs: function () { var m = {}; Object.keys(subEntries).forEach(function (id) { m[id] = subEntries[id].map(function (e) { return e.s; }); }); return m; },
     snapshot: function () {
