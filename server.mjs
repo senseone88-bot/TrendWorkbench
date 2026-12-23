@@ -8,6 +8,8 @@ import { createNetworkRouteMonitor } from './network-bootstrap.mjs';
 import { createHistoryCache } from './history-cache.mjs';
 import { createAlertEngine } from './alert-engine.mjs';
 import { createPaperEngine } from './paper-engine.mjs';
+import { getNews } from './news.mjs';
+import { createAgentService } from './agent.mjs';
 
 // Market adapters perform no requests at module load. Configure the existing
 // user network route before starting the listener or making any market request.
@@ -40,6 +42,7 @@ const archive=createHistoryCache({getCandles,getOlderHistory,latestHistoryGap});
 const featureDataDir=process.env.TREND_WORKBENCH_DATA?resolve(process.env.TREND_WORKBENCH_DATA):resolve(appRoot,'data');
 const alerts=createAlertEngine({dataDir:featureDataDir,getCandles,normalizeSymbol,parseMarket});
 const paper=createPaperEngine({dataDir:featureDataDir,getCandles,getWorkbenchLiveQuote,normalizeSymbol,parseMarket});
+const agent=createAgentService({dataDir:featureDataDir});
 alerts.start();
 paper.start();
 async function readJsonBody(req){
@@ -103,7 +106,7 @@ const server=http.createServer(async(req,res)=>{
   // using the desktop service and its locally configured data feeds.
   if(![`127.0.0.1:${port}`,`localhost:${port}`].includes(req.headers.host||''))return json(res,403,{error:'Local host only'});
   if(req.headers.origin&&![origin,`http://localhost:${port}`].includes(req.headers.origin))return json(res,403,{error:'Local origin only'});
-  const featurePath=/^\/api\/(?:alerts|notify|paper)(?:\/|$)/.test((req.url||'').split('?')[0]);
+  const featurePath=/^\/api\/(?:alerts|notify|paper|agent)(?:\/|$)/.test((req.url||'').split('?')[0]);
   if(req.method!=='GET'&&req.method!=='HEAD'&&!featurePath)return json(res,405,{error:'Read-only endpoint'});
   if(featurePath&&['POST','PATCH','PUT','DELETE'].includes(req.method)){
     if(!req.headers.origin||![origin,'http://localhost:'+port].includes(req.headers.origin))return json(res,403,{error:'Local origin required'});
@@ -111,7 +114,7 @@ const server=http.createServer(async(req,res)=>{
   }
   try{
     const url=new URL(req.url||'/',origin);
-    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.1.0',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
+    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.2.0',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
     if(url.pathname==='/session'){
       if(req.method!=='GET')return json(res,405,{error:'GET required'});
       const fetchSite=req.headers['sec-fetch-site'];
@@ -138,6 +141,7 @@ const server=http.createServer(async(req,res)=>{
       return json(res,200,await marketRequest(()=>searchInstruments(market,q)));
     }
     if(url.pathname==='/api/live-quote')return json(res,200,await marketRequest(()=>getWorkbenchLiveQuote(url.searchParams)));
+    if(url.pathname==='/api/news')return json(res,200,await marketRequest(()=>getNews(url.searchParams)));
     if(url.pathname==='/api/battle'){
       try{return json(res,200,await marketRequest(()=>getBattleTape(url.searchParams)));}
       catch(error){if(error instanceof RangeError)throw new MarketError(error.message,400);throw error;}
@@ -167,8 +171,17 @@ const server=http.createServer(async(req,res)=>{
         throw error;
       }
     }
-    if(/^\/api\/(?:alerts|notify|paper)(?:\/|$)/.test(url.pathname)){
+    if(/^\/api\/(?:alerts|notify|paper|agent)(?:\/|$)/.test(url.pathname)){
       try {
+        if(url.pathname==='/api/agent/config'){
+          if(req.method==='GET')return json(res,200,agent.view());
+          if(req.method==='POST'||req.method==='PUT')return json(res,200,{config:agent.save(await readJsonBody(req))});
+          return json(res,405,{error:'Method not allowed'});
+        }
+        if(url.pathname==='/api/agent/chat'){
+          if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+          return json(res,200,await agent.chat(await readJsonBody(req)));
+        }
         if(url.pathname==='/api/alerts'){
           if(req.method==='GET')return json(res,200,await alerts.list());
           if(req.method==='POST')return json(res,200,{alert:await alerts.create(await readJsonBody(req))});

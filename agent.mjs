@@ -1,0 +1,169 @@
+// agent.mjs：圖表智能體的 AI 模型設定與代理呼叫（OpenAI 相容／Anthropic）
+// 未設定金鑰時由前端改用本機規則分析；金鑰只存在本機 data/agent.json，回應一律遮罩。
+import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { MarketError } from './market-data.mjs';
+
+const PROVIDERS = {
+  openai: { label: 'OpenAI（GPT）', protocol: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini' },
+  gemini: { label: 'Google Gemini（OpenAI 相容）', protocol: 'openai', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.0-flash' },
+  anthropic: { label: 'Anthropic（Claude）', protocol: 'anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-4-5' },
+  custom: { label: '自訂（OpenAI 相容）', protocol: 'openai', baseUrl: '', model: '' }
+};
+const SYSTEM_PROMPT = [
+  '你是「趨勢交易分析工具」內建圖表智能體，請一律使用繁體中文（台灣用語）。',
+  '你會收到目前圖表的代碼、週期與即時技術分析摘要（趨勢、動能、量能、波動、關鍵價位）。',
+  '請依摘要回答使用者的問題：先給結論，再列 2-5 點依據；語氣冷靜、不要誇大。',
+  '內容僅供技術面參考，不構成投資建議；不要編造摘要中沒有的數據或新聞。'
+].join('\n');
+
+function maskKey(key) {
+  if (!key) return '';
+  if (key.length <= 8) return '••••';
+  return key.slice(0, 4) + '…' + key.slice(-4);
+}
+function normalize(saved) {
+  var provider = saved && PROVIDERS[saved.provider] ? saved.provider : 'openai';
+  var def = PROVIDERS[provider];
+  return {
+    provider: provider,
+    baseUrl: String((saved && saved.baseUrl) || def.baseUrl || '').trim().replace(/\/+$/, ''),
+    model: String((saved && saved.model) || def.model || '').trim(),
+    apiKey: String((saved && saved.apiKey) || '')
+  };
+}
+function isHttpUrl(value) {
+  try { var u = new URL(value); return u.protocol === 'http:' || u.protocol === 'https:'; } catch (error) { return false; }
+}
+
+export function createAgentService({ dataDir }) {
+  var file = join(dataDir, 'agent.json');
+  var config = load();
+  function load() {
+    try {
+      if (existsSync(file)) {
+        var raw = JSON.parse(readFileSync(file, 'utf8'));
+        if (raw && typeof raw === 'object') return normalize(raw);
+      }
+    } catch (error) {}
+    return normalize({});
+  }
+  function persist() {
+    try {
+      mkdirSync(dataDir, { recursive: true });
+      var tmp = file + '.tmp';
+      writeFileSync(tmp, JSON.stringify(config), { encoding: 'utf8', mode: 0o600 });
+      renameSync(tmp, file);
+    } catch (error) {
+      throw new MarketError('無法儲存智能體設定，請檢查 data 目錄權限。', 500);
+    }
+  }
+  function view() {
+    return {
+      provider: config.provider,
+      baseUrl: config.baseUrl,
+      model: config.model,
+      hasKey: !!config.apiKey,
+      keyMasked: maskKey(config.apiKey),
+      providers: Object.keys(PROVIDERS).map(function (id) {
+        return { id: id, label: PROVIDERS[id].label, defaultBaseUrl: PROVIDERS[id].baseUrl, defaultModel: PROVIDERS[id].model };
+      })
+    };
+  }
+  function save(body) {
+    body = body && typeof body === 'object' ? body : {};
+    var provider = typeof body.provider === 'string' && PROVIDERS[body.provider] ? body.provider : config.provider;
+    var def = PROVIDERS[provider];
+    var switched = provider !== config.provider;
+    var baseUrl = body.baseUrl !== undefined ? String(body.baseUrl || '').trim() : (switched ? def.baseUrl : config.baseUrl);
+    var model = body.model !== undefined ? String(body.model || '').trim() : (switched ? def.model : config.model);
+    baseUrl = baseUrl.replace(/\/+$/, '');
+    if (baseUrl && !isHttpUrl(baseUrl)) throw new MarketError('API 端點必須是有效的 http(s) 網址。', 400);
+    if (baseUrl.length > 300) throw new MarketError('API 端點過長。', 400);
+    if (model.length > 120) throw new MarketError('模型名稱過長。', 400);
+    if (!baseUrl) baseUrl = def.baseUrl;
+    if (!model) model = def.model;
+    if (!baseUrl || !model) throw new MarketError('請填寫 API 端點與模型名稱。', 400);
+    var apiKey = config.apiKey;
+    if (body.clearKey === true) apiKey = '';
+    else if (typeof body.apiKey === 'string' && body.apiKey.trim()) {
+      apiKey = body.apiKey.trim();
+      if (apiKey.length > 400) throw new MarketError('API 金鑰過長。', 400);
+      if (/\s/.test(apiKey)) throw new MarketError('API 金鑰格式無效。', 400);
+    }
+    config = { provider: provider, baseUrl: baseUrl, model: model, apiKey: apiKey };
+    persist();
+    return view();
+  }
+  function cleanMessages(list) {
+    if (!Array.isArray(list)) return [];
+    var out = list.slice(-12).map(function (item) {
+      if (!item || (item.role !== 'user' && item.role !== 'assistant')) return null;
+      var content = String(item.content || '').trim().slice(0, 4000);
+      return content ? { role: item.role, content: content } : null;
+    }).filter(Boolean);
+    return out;
+  }
+  function buildContextText(ctx) {
+    ctx = ctx && typeof ctx === 'object' ? ctx : {};
+    var lines = [];
+    lines.push('代碼：' + String(ctx.symbol || '—').slice(0, 30) + '（' + String(ctx.name || '').slice(0, 40) + '）');
+    lines.push('市場：' + String(ctx.market || '—').slice(0, 20) + ' · 週期：' + String(ctx.interval || '—').slice(0, 12));
+    var summary = String(ctx.summary || '').trim().slice(0, 6000);
+    if (summary) lines.push('技術分析摘要：\n' + summary);
+    return lines.join('\n');
+  }
+  async function callOpenAI(system, messages) {
+    var url = config.baseUrl + '/chat/completions';
+    var res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + config.apiKey },
+      body: JSON.stringify({ model: config.model, messages: [{ role: 'system', content: system }].concat(messages), max_tokens: 900, temperature: 0.3 }),
+      signal: AbortSignal.timeout(45000)
+    });
+    if (!res.ok) throw httpError(res.status);
+    var data = await res.json();
+    var text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+    if (Array.isArray(text)) text = text.map(function (p) { return p && p.text ? p.text : ''; }).join('');
+    return String(text || '');
+  }
+  async function callAnthropic(system, messages) {
+    var url = config.baseUrl + '/v1/messages';
+    var res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': config.apiKey, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: config.model, max_tokens: 900, system: system, messages: messages }),
+      signal: AbortSignal.timeout(45000)
+    });
+    if (!res.ok) throw httpError(res.status);
+    var data = await res.json();
+    var parts = data && Array.isArray(data.content) ? data.content : [];
+    return parts.map(function (p) { return p && p.type === 'text' ? p.text : ''; }).join('');
+  }
+  function httpError(status) {
+    if (status === 401 || status === 403) return new MarketError('AI 模型金鑰無效或權限不足（HTTP ' + status + '）。', 502);
+    if (status === 429) return new MarketError('AI 模型請求過於頻繁或額度不足（HTTP 429），請稍後再試。', 502);
+    if (status === 404) return new MarketError('AI 模型端點或模型名稱不存在（HTTP 404），請檢查設定。', 502);
+    return new MarketError('AI 模型回應失敗（HTTP ' + status + '）。', 502);
+  }
+  async function chat(body) {
+    if (!config.apiKey) throw new MarketError('尚未設定 AI 模型金鑰；可使用本機分析模式，或先在智能體設定填入金鑰。', 400);
+    body = body && typeof body === 'object' ? body : {};
+    var messages = cleanMessages(body.messages);
+    if (!messages.length || messages[messages.length - 1].role !== 'user') throw new MarketError('請輸入要詢問智能體的問題。', 400);
+    var system = SYSTEM_PROMPT + (body.context ? '\n\n=== 目前圖表摘要 ===\n' + buildContextText(body.context) : '');
+    var text;
+    try {
+      var def = PROVIDERS[config.provider] || PROVIDERS.custom;
+      text = def.protocol === 'anthropic' ? await callAnthropic(system, messages) : await callOpenAI(system, messages);
+    } catch (error) {
+      if (error instanceof MarketError) throw error;
+      if (error && (error.name === 'TimeoutError' || error.name === 'AbortError')) throw new MarketError('AI 模型回應逾時，請稍後再試或改用本機分析。', 504);
+      throw new MarketError('無法連線 AI 模型端點，請檢查網路或設定。', 502);
+    }
+    text = String(text || '').trim().slice(0, 6000);
+    if (!text) throw new MarketError('AI 模型沒有回覆內容，請再試一次。', 502);
+    return { ok: true, reply: text, provider: config.provider, model: config.model };
+  }
+  return { view: view, save: save, chat: chat };
+}

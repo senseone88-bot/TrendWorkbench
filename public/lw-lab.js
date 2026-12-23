@@ -145,7 +145,9 @@
     warnings: [], availableIntervals: ALL_INTERVALS.slice(),
     loading: false, token: 0, errors: [], lastLoadedAt: null,
     liveTimer: null, liveBusy: false, liveInfo: null, symbols: {},
-    show: defaultShow(), indPanelOpen: false
+    show: defaultShow(), indPanelOpen: false,
+    news: { open: false, loading: false, seq: 0, keyword: '', items: [], sources: [], fetchedAt: '', cached: false, stale: false, timer: null },
+    agent: { open: false, busy: false, messages: [], config: null, configLoaded: false }
   };
 
   // ---------- 偏好設定 ----------
@@ -775,6 +777,376 @@
       });
     });
   }
+  function postJson(url, body) {
+    return fetch(url, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), cache: 'no-store' }).then(function (r) {
+      return r.text().then(function (text) {
+        var data = {};
+        if (text) { try { data = JSON.parse(text); } catch (e) { if (r.ok) throw new Error('伺服器回應格式無效'); } }
+        if (!r.ok) throw new Error((data && data.error) || ('HTTP ' + r.status));
+        if (!data || typeof data !== 'object') throw new Error('伺服器回應格式無效');
+        return data;
+      });
+    });
+  }
+
+  // ---------- 右側抽屜共用（新聞／智能體） ----------
+  function syncDrawerGeometry() {
+    var header = document.querySelector('.lab-top'), foot = document.querySelector('.lab-foot');
+    var top = header ? header.getBoundingClientRect().bottom + 8 : 112;
+    var bottom = foot ? (window.innerHeight - foot.getBoundingClientRect().top) + 8 : 40;
+    document.documentElement.style.setProperty('--drawer-top', Math.round(top) + 'px');
+    document.documentElement.style.setProperty('--drawer-bottom', Math.round(bottom) + 'px');
+  }
+  function closeDrawers(except) {
+    if (except !== 'news' && state.news.open) closeNews();
+    if (except !== 'agent' && state.agent.open) closeAgent();
+  }
+  function relTime(iso) {
+    var t = Date.parse(iso);
+    if (!Number.isFinite(t)) return '';
+    var diff = Date.now() - t;
+    if (diff < 0) diff = 0;
+    var min = Math.floor(diff / 60000);
+    if (min < 1) return '剛剛';
+    if (min < 60) return min + ' 分鐘前';
+    var hr = Math.floor(min / 60);
+    if (hr < 24) return hr + ' 小時前';
+    var d = new Date(t);
+    function p(x) { return String(x).padStart(2, '0'); }
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  // ---------- 新聞抽屜 ----------
+  function setNewsStatus(text, kind) {
+    var el = $('lab-news-status'); if (!el) return;
+    if (!text) { el.hidden = true; el.textContent = ''; el.className = 'lab-news-status'; return; }
+    el.hidden = false; el.textContent = text; el.className = 'lab-news-status' + (kind ? ' ' + kind : '');
+  }
+  function updateNewsContext() {
+    var el = $('lab-news-context'); if (!el) return;
+    if (state.news.keyword) { el.textContent = '搜尋：' + state.news.keyword; return; }
+    var m = state.meta;
+    el.textContent = m ? ((m.name && m.name !== m.symbol ? m.name + ' ' : '') + m.symbol) : '';
+  }
+  function renderNews(data) {
+    var list = $('lab-news-list'), foot = $('lab-news-foot'); if (!list) return;
+    list.textContent = '';
+    var items = Array.isArray(data.items) ? data.items : [];
+    state.news.items = items;
+    state.news.sources = Array.isArray(data.sources) ? data.sources : [];
+    state.news.fetchedAt = data.fetchedAt || '';
+    state.news.cached = !!data.cached;
+    state.news.stale = !!data.stale;
+    if (!items.length) {
+      var empty = document.createElement('div'); empty.className = 'lab-news-empty';
+      empty.textContent = state.news.keyword ? ('目前沒有找到「' + state.news.keyword + '」的相關新聞，可按右上角重新整理再試一次。') : '目前沒有找到此標的的相關新聞，可按右上角重新整理再試一次。';
+      list.appendChild(empty);
+      if (foot) foot.textContent = '';
+      return;
+    }
+    items.forEach(function (it) {
+      var a = document.createElement('a'); a.className = 'lab-news-item';
+      a.href = /^https?:\/\//i.test(it.link || '') ? it.link : '#';
+      a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = it.title || '';
+      var t = document.createElement('div'); t.className = 'lab-news-item-title'; t.textContent = it.title || ''; a.appendChild(t);
+      if (it.summary) { var s = document.createElement('div'); s.className = 'lab-news-item-summary'; s.textContent = it.summary; a.appendChild(s); }
+      var meta = document.createElement('div'); meta.className = 'lab-news-item-meta';
+      var src = document.createElement('span'); src.className = 'lab-news-item-source'; src.textContent = it.source || '新聞來源'; meta.appendChild(src);
+      var rt = relTime(it.publishedAt);
+      if (rt) {
+        var dot = document.createElement('span'); dot.textContent = '·'; meta.appendChild(dot);
+        var tm = document.createElement('span'); tm.className = 'lab-news-item-time'; tm.textContent = rt; meta.appendChild(tm);
+      }
+      var go = document.createElement('span'); go.className = 'lab-news-item-go'; go.textContent = '↗'; go.setAttribute('aria-hidden', 'true'); meta.appendChild(go);
+      a.appendChild(meta); list.appendChild(a);
+    });
+    if (foot) {
+      var parts = [];
+      if (state.news.sources.length) parts.push('來源：' + state.news.sources.join('、'));
+      var ft = Date.parse(state.news.fetchedAt);
+      if (Number.isFinite(ft)) {
+        var d = new Date(ft);
+        function p2(x) { return String(x).padStart(2, '0'); }
+        parts.push('更新 ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()));
+      }
+      if (state.news.stale) parts.push('離線快取（來源暫時無法連線）');
+      else if (state.news.cached) parts.push('伺服器快取（3 分鐘內）');
+      foot.textContent = parts.join(' · ');
+    }
+  }
+  function loadNews(refresh) {
+    var token = ++state.news.seq;
+    state.news.loading = true;
+    var btn = $('lab-news-refresh'); if (btn) btn.disabled = true;
+    if (!state.news.items.length) setNewsStatus(state.news.keyword ? ('正在搜尋「' + state.news.keyword + '」…') : '正在載入新聞…', 'loading');
+    var url;
+    if (state.news.keyword) url = '/api/news?q=' + encodeURIComponent(state.news.keyword) + '&limit=30';
+    else {
+      var m = state.meta || {};
+      url = '/api/news?symbol=' + encodeURIComponent(m.symbol || state.symbol || '') + '&market=' + encodeURIComponent(m.market || state.market || '') + '&name=' + encodeURIComponent(m.name || '') + '&limit=30';
+    }
+    if (refresh) url += '&refresh=1';
+    getJson(url).then(function (data) {
+      if (token !== state.news.seq) return;
+      state.news.loading = false; if (btn) btn.disabled = false;
+      setNewsStatus('', '');
+      renderNews(data);
+    }).catch(function (e) {
+      if (token !== state.news.seq) return;
+      state.news.loading = false; if (btn) btn.disabled = false;
+      setNewsStatus('新聞載入失敗：' + (e && e.message ? e.message : e), 'error');
+    });
+  }
+  function applyNewsSearch() {
+    var input = $('lab-news-input'), clearBtn = $('lab-news-clear');
+    var v = (input && input.value ? input.value : '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (input) input.value = v;
+    if (clearBtn) clearBtn.hidden = !v;
+    if (!v) {
+      if (state.news.keyword) clearNewsSearch();
+      return;
+    }
+    if (v === state.news.keyword) return;
+    state.news.keyword = v; state.news.items = [];
+    updateNewsContext(); loadNews(false);
+  }
+  function clearNewsSearch() {
+    var input = $('lab-news-input'), clearBtn = $('lab-news-clear');
+    if (input) input.value = '';
+    if (clearBtn) clearBtn.hidden = true;
+    if (!state.news.keyword) return;
+    state.news.keyword = ''; state.news.items = [];
+    updateNewsContext(); loadNews(false);
+  }
+  function openNews() {
+    if (state.indPanelOpen) setIndicatorPanel(false);
+    closeDrawers('news');
+    state.news.open = true;
+    var panel = $('lab-news-panel'), btn = $('lab-news-toggle');
+    if (panel) panel.hidden = false;
+    if (btn) btn.setAttribute('aria-expanded', 'true');
+    syncDrawerGeometry(); updateNewsContext();
+    if (state.news.timer) clearInterval(state.news.timer);
+    state.news.timer = setInterval(function () { if (state.news.open && !state.news.loading) loadNews(false); }, 120000);
+    loadNews(false);
+  }
+  function closeNews() {
+    state.news.open = false;
+    var panel = $('lab-news-panel'), btn = $('lab-news-toggle');
+    if (panel) panel.hidden = true;
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+    if (state.news.timer) { clearInterval(state.news.timer); state.news.timer = null; }
+    state.news.seq++;
+  }
+  function bindNewsEvents() {
+    var btn = $('lab-news-toggle'); if (btn) btn.addEventListener('click', function () { if (state.news.open) closeNews(); else openNews(); });
+    var closeBtn = $('lab-news-close'); if (closeBtn) closeBtn.addEventListener('click', closeNews);
+    var refreshBtn = $('lab-news-refresh'); if (refreshBtn) refreshBtn.addEventListener('click', function () { if (!state.news.loading) loadNews(true); });
+    var form = $('lab-news-form'); if (form) form.addEventListener('submit', function (e) { e.preventDefault(); applyNewsSearch(); });
+    var input = $('lab-news-input'), clearBtn = $('lab-news-clear');
+    if (input) input.addEventListener('input', function () { if (clearBtn) clearBtn.hidden = !input.value.trim(); });
+    if (clearBtn) clearBtn.addEventListener('click', function () { clearNewsSearch(); if (input) input.focus(); });
+  }
+
+  // ---------- 圖表智能體抽屜 ----------
+  var AGENT_WELCOME = '你好，我是獨立圖表的圖表智能體。我會依目前載入的 K 線與技術指標（趨勢、動能、量能、波動、關鍵價位）回答問題；未設定 AI 模型時以本機規則分析，設定金鑰後可改用外部模型對話。\n可以點下方快速提問，或直接輸入你的問題。';
+  function agentContextText() {
+    var m = state.meta;
+    return m ? ((m.name && m.name !== m.symbol ? m.name + ' ' : '') + m.symbol + ' · ' + (INTERVAL_LABEL[state.interval] || state.interval)) : '';
+  }
+  function updateAgentContext() { var el = $('lab-agent-context'); if (el) el.textContent = agentContextText(); }
+  function agentModeText() {
+    var c = state.agent.config;
+    if (c && c.hasKey) {
+      var p = (c.providers || []).filter(function (x) { return x.id === c.provider; })[0];
+      return 'AI 模型：' + (p ? p.label : c.provider) + ' · ' + c.model + '（金鑰 ' + c.keyMasked + '）';
+    }
+    return '本機技術分析模式 · 內容僅供參考，不構成投資建議';
+  }
+  function updateAgentFoot() { var el = $('lab-agent-foot'); if (el) el.textContent = agentModeText(); }
+  function setAgentConfigMsg(text, isErr) {
+    var el = $('lab-agent-config-msg'); if (!el) return;
+    el.textContent = text || ''; el.className = 'lab-agent-config-msg' + (isErr ? ' err' : '');
+  }
+  function applyAgentConfigUI() {
+    var cfg = state.agent.config; if (!cfg) return;
+    var sel = $('lab-agent-provider');
+    if (sel) {
+      sel.textContent = '';
+      (cfg.providers || []).forEach(function (p) { var o = document.createElement('option'); o.value = p.id; o.textContent = p.label; sel.appendChild(o); });
+      sel.value = cfg.provider;
+    }
+    var base = $('lab-agent-base'), model = $('lab-agent-model'), key = $('lab-agent-key');
+    if (base) base.value = cfg.baseUrl || '';
+    if (model) model.value = cfg.model || '';
+    if (key) { key.value = ''; key.placeholder = cfg.hasKey ? ('已儲存 ' + cfg.keyMasked + '（留空表示不變更）') : '尚未設定'; }
+    updateAgentFoot();
+  }
+  function loadAgentConfig() {
+    return getJson('/api/agent/config').then(function (cfg) {
+      state.agent.config = cfg; state.agent.configLoaded = true; applyAgentConfigUI(); return cfg;
+    }).catch(function (e) {
+      state.agent.configLoaded = false; setAgentConfigMsg('讀取設定失敗：' + (e && e.message ? e.message : e), true); return null;
+    });
+  }
+  function saveAgentConfig(clearKey) {
+    var cfg = state.agent.config; if (!cfg) { loadAgentConfig(); return; }
+    var sel = $('lab-agent-provider'), base = $('lab-agent-base'), model = $('lab-agent-model'), key = $('lab-agent-key');
+    var body = { provider: sel ? sel.value : cfg.provider, baseUrl: base ? base.value.trim() : cfg.baseUrl, model: model ? model.value.trim() : cfg.model };
+    if (clearKey) body.clearKey = true;
+    else { var kv = key ? key.value.trim() : ''; if (kv) body.apiKey = kv; }
+    setAgentConfigMsg('儲存中…', false);
+    postJson('/api/agent/config', body).then(function (res) {
+      state.agent.config = res.config || res;
+      applyAgentConfigUI();
+      setAgentConfigMsg(clearKey ? '已清除金鑰。' : (state.agent.config.hasKey ? ('已儲存設定（金鑰 ' + state.agent.config.keyMasked + '）。') : '已儲存設定。'), false);
+    }).catch(function (e) { setAgentConfigMsg('儲存失敗：' + (e && e.message ? e.message : e), true); });
+  }
+  function buildAgentChips() {
+    var host = $('lab-agent-chips'); if (!host || !window.LWLabAgent) return;
+    host.textContent = '';
+    (window.LWLabAgent.QUICK_QUESTIONS || []).forEach(function (item) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'lab-chip-btn'; b.textContent = item.label;
+      b.addEventListener('click', function () { if (item.id === 'analyze') runQuickAnalysis(); else sendAgentQuestion(item.question); });
+      host.appendChild(b);
+    });
+  }
+  function renderAgentMessages() {
+    var box = $('lab-agent-messages'); if (!box) return;
+    box.textContent = '';
+    state.agent.messages.forEach(function (msg) {
+      var row = document.createElement('div'); row.className = 'lab-msg-row ' + (msg.role === 'user' ? 'user' : 'agent');
+      var bubble = document.createElement('div');
+      bubble.className = 'lab-bubble ' + (msg.role === 'user' ? 'user' : msg.role === 'error' ? 'error' : msg.role === 'pending' ? 'pending' : 'agent');
+      if (msg.report) renderReportInto(bubble, msg.report); else bubble.textContent = msg.text || '';
+      row.appendChild(bubble); box.appendChild(row);
+    });
+    box.scrollTop = box.scrollHeight;
+  }
+  function renderReportInto(bubble, report) {
+    function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+    bubble.appendChild(el('div', 'lab-report-title', report.title || '快速分析報告'));
+    bubble.appendChild(el('div', 'lab-report-bias', report.biasLine || ''));
+    if (report.summary) bubble.appendChild(el('div', 'lab-report-summary', report.summary));
+    (report.sections || []).forEach(function (sec) {
+      bubble.appendChild(el('div', 'lab-report-sec-title', sec.title));
+      var ul = el('ul', 'lab-report-list');
+      (sec.items || []).forEach(function (item) { ul.appendChild(el('li', '', item)); });
+      bubble.appendChild(ul);
+    });
+    if (report.disclaimer) bubble.appendChild(el('div', 'lab-report-note', report.disclaimer));
+  }
+  function localSnapshot() {
+    if (!window.LWLabAgent || !state.candles.length || !state.indicators) return null;
+    try { return window.LWLabAgent.buildSnapshot(state.candles, state.indicators, state.meta || {}, state.interval); } catch (e) { recordSeriesError('agent', e); return null; }
+  }
+  function localReportText(snapshot) {
+    if (!snapshot) return '目前尚未載入可分析的 K 線資料。';
+    var out = [snapshot.summary, ''];
+    snapshot.sections.forEach(function (sec) { if (sec.title === '風險提醒') return; out.push('【' + sec.title + '】'); out.push(sec.items.join('\n')); });
+    out.push(''); out.push(snapshot.disclaimer);
+    return out.join('\n');
+  }
+  function appendAgent(role, text, report) {
+    state.agent.messages.push({ role: role, text: text || '', report: report || null });
+    renderAgentMessages();
+  }
+  function updateAgentBusy() {
+    var btn = $('lab-agent-send'), input = $('lab-agent-input');
+    if (btn) btn.disabled = !!state.agent.busy;
+    if (input) input.disabled = !!state.agent.busy;
+  }
+  function welcomeAgent() {
+    state.agent.messages = [{ role: 'assistant', text: AGENT_WELCOME, report: null }];
+    renderAgentMessages();
+  }
+  function runQuickAnalysis() {
+    if (state.agent.busy) return;
+    var snap = localSnapshot();
+    if (!snap) { appendAgent('error', '目前尚未載入 K 線資料，請先載入標的。'); return; }
+    appendAgent('user', '快速分析');
+    appendAgent('assistant', '', window.LWLabAgent.buildReport(snap));
+  }
+  function sendAgentQuestion(text) {
+    var q = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (!q || state.agent.busy) return;
+    var snap = localSnapshot();
+    appendAgent('user', q);
+    var input = $('lab-agent-input'); if (input) input.value = '';
+    if (!snap) { appendAgent('error', '目前尚未載入 K 線資料，請先載入標的後再問我。'); return; }
+    var cfg = state.agent.config;
+    if (!(cfg && cfg.hasKey)) {
+      appendAgent('assistant', window.LWLabAgent.answerQuestion(q, snap));
+      return;
+    }
+    state.agent.busy = true; updateAgentBusy();
+    appendAgent('pending', '智能體思考中…');
+    var pendingIdx = state.agent.messages.length - 1;
+    var history = state.agent.messages.slice(0, -1).filter(function (m) {
+      return (m.role === 'user' || m.role === 'assistant') && m.text;
+    }).slice(-10).map(function (m) { return { role: m.role, content: m.text }; });
+    var context = { market: state.market, symbol: state.symbol, name: state.meta ? state.meta.name : '', interval: state.interval, summary: localReportText(snap) };
+    postJson('/api/agent/chat', { messages: history, context: context }).then(function (res) {
+      state.agent.messages[pendingIdx] = { role: 'assistant', text: String(res.reply || ''), report: null };
+      state.agent.busy = false; updateAgentBusy(); renderAgentMessages();
+    }).catch(function (e) {
+      var msg = e && e.message ? e.message : String(e);
+      state.agent.messages[pendingIdx] = { role: 'error', text: 'AI 模型回覆失敗：' + msg, report: null };
+      state.agent.busy = false; updateAgentBusy(); renderAgentMessages();
+      appendAgent('assistant', '（改以本機分析回覆）\n' + window.LWLabAgent.answerQuestion(q, snap));
+    });
+  }
+  function openAgent() {
+    if (state.indPanelOpen) setIndicatorPanel(false);
+    closeDrawers('agent');
+    state.agent.open = true;
+    var panel = $('lab-agent-panel'), btn = $('lab-agent-toggle');
+    if (panel) panel.hidden = false;
+    if (btn) btn.setAttribute('aria-expanded', 'true');
+    syncDrawerGeometry(); updateAgentContext();
+    if (!state.agent.messages.length) welcomeAgent();
+    if (!state.agent.configLoaded) loadAgentConfig();
+    updateAgentBusy();
+    var input = $('lab-agent-input'); if (input) { try { input.focus(); } catch (e) {} }
+  }
+  function closeAgent() {
+    state.agent.open = false;
+    var panel = $('lab-agent-panel'), btn = $('lab-agent-toggle');
+    if (panel) panel.hidden = true;
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+  function newAgentChat() {
+    state.agent.busy = false; updateAgentBusy(); setAgentConfigMsg('', false); welcomeAgent();
+  }
+  function bindAgentEvents() {
+    var btn = $('lab-agent-toggle'); if (btn) btn.addEventListener('click', function () { if (state.agent.open) closeAgent(); else openAgent(); });
+    var closeBtn = $('lab-agent-close'); if (closeBtn) closeBtn.addEventListener('click', closeAgent);
+    var newBtn = $('lab-agent-new'); if (newBtn) newBtn.addEventListener('click', newAgentChat);
+    var form = $('lab-agent-form'); if (form) form.addEventListener('submit', function (e) {
+      e.preventDefault(); var input = $('lab-agent-input'); if (input) sendAgentQuestion(input.value);
+    });
+    var sel = $('lab-agent-provider');
+    if (sel) sel.addEventListener('change', function () {
+      var cfg = state.agent.config; if (!cfg) return;
+      var p = (cfg.providers || []).filter(function (x) { return x.id === sel.value; })[0]; if (!p) return;
+      var base = $('lab-agent-base'), model = $('lab-agent-model');
+      if (base) base.value = p.defaultBaseUrl || '';
+      if (model) model.value = p.defaultModel || '';
+      setAgentConfigMsg('', false);
+    });
+    var saveBtn = $('lab-agent-save'); if (saveBtn) saveBtn.addEventListener('click', function () { saveAgentConfig(false); });
+    var clearBtn = $('lab-agent-clear-key');
+    if (clearBtn) clearBtn.addEventListener('click', function () {
+      if (clearBtn.getAttribute('data-armed') !== '1') {
+        clearBtn.setAttribute('data-armed', '1'); clearBtn.textContent = '確認清除';
+        setTimeout(function () { if (clearBtn) { clearBtn.removeAttribute('data-armed'); clearBtn.textContent = '清除金鑰'; } }, 3500);
+        return;
+      }
+      clearBtn.removeAttribute('data-armed'); clearBtn.textContent = '清除金鑰';
+      saveAgentConfig(true);
+    });
+  }
+
   function syncUrl() {
     try {
       var q = '?market=' + encodeURIComponent(state.market) + '&symbol=' + encodeURIComponent(state.symbol) + '&interval=' + encodeURIComponent(state.interval);
@@ -854,6 +1226,9 @@
     populateIntervals(state.availableIntervals, state.interval);
     renderAll();
     renderMeta();
+    updateNewsContext();
+    updateAgentContext();
+    if (state.news.open && !state.news.keyword) { state.news.items = []; loadNews(false); }
     if (state.warnings.length) setMsg(state.warnings.join('；'), '');
     else setMsg('已載入 ' + list.length + ' 根 K 線' + (data.history && data.history.status ? '（' + data.history.status + '）' : ''), 'ok');
   }
@@ -1030,7 +1405,15 @@
     if (resetBtn) resetBtn.addEventListener('click', function () { resetIndicators(); });
     if (panel) panel.addEventListener('click', function (e) { e.stopPropagation(); });
     document.addEventListener('click', function () { if (state.indPanelOpen) setIndicatorPanel(false); });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && state.indPanelOpen) setIndicatorPanel(false); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      if (state.indPanelOpen) setIndicatorPanel(false);
+      else if (state.news.open) closeNews();
+      else if (state.agent.open) closeAgent();
+    });
+    bindNewsEvents();
+    bindAgentEvents();
+    window.addEventListener('resize', syncDrawerGeometry);
   }
   function buildMarketSelect() {
     var ms = $('lab-market'); if (!ms) return;
@@ -1058,6 +1441,8 @@
     initChart();
     buildIndicatorPanel();
     bindEvents();
+    buildAgentChips();
+    syncDrawerGeometry();
     renderMeta();
     if (state.symbol) {
       var si = $('lab-symbol'); if (si) si.value = state.symbol;
@@ -1089,6 +1474,7 @@
     setIndicatorPanel: setIndicatorPanel,
     resetIndicators: resetIndicators,
     markers: collectMarkers,
+    agentSnapshot: localSnapshot,
     overlays: function () { var m = {}; overlayEntries.forEach(function (g) { m[g.id] = g.entries.map(function (e) { return e.s; }); }); return m; },
     subs: function () { var m = {}; Object.keys(subEntries).forEach(function (id) { m[id] = subEntries[id].map(function (e) { return e.s; }); }); return m; },
     snapshot: function () {

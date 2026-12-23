@@ -126,6 +126,69 @@
     .lab-ind-panel { grid-template-columns: 1fr; }
     .lab-ind-cols { grid-template-columns: 1fr; }
   }
+  /* ---- 右側抽屜：新聞與圖表智能體 ---- */
+  :root { --drawer-top: 112px; --drawer-bottom: 40px; }
+  .lab-drawer {
+    position: fixed; right: 14px; top: var(--drawer-top); bottom: var(--drawer-bottom); z-index: 36;
+    width: min(400px, calc(100vw - 28px)); display: flex; flex-direction: column; overflow: hidden;
+    background: #0b1628; border: 1px solid var(--border-strong); border-radius: 12px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, .55);
+  }
+  .lab-drawer[hidden] { display: none; }
+  .lab-drawer-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; background: #0f1b2f; border-bottom: 1px solid var(--border); }
+  .lab-drawer-title { font-size: 13.5px; font-weight: 700; color: var(--text); display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .lab-drawer-sub { font-size: 11px; font-weight: 500; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lab-drawer-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+  .lab-drawer-close { appearance: none; width: 26px; height: 26px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; }
+  .lab-drawer-close:hover { color: var(--text); border-color: var(--border-strong); background: rgba(127, 145, 175, .12); }
+  .lab-news-btn, .lab-agent-btn { color: var(--primary); border-color: rgba(82, 229, 255, .45); background: rgba(82, 229, 255, .1); }
+  .lab-news-btn:hover, .lab-agent-btn:hover { background: rgba(82, 229, 255, .18); border-color: var(--primary-bright); color: var(--primary-bright); }
+  .lab-news-btn[aria-expanded="true"], .lab-agent-btn[aria-expanded="true"] { background: var(--active-bg); border-color: var(--primary-bright); color: var(--primary-bright); box-shadow: inset 0 0 0 1px var(--active-ring); }
+  .lab-news-search { flex: none; display: flex; gap: 6px; padding: 8px 12px; border-bottom: 1px solid rgba(143, 168, 198, .12); }
+  .lab-news-search input, .lab-agent-form input, .lab-agent-config input, .lab-agent-config select {
+    height: 28px; flex: 1 1 auto; min-width: 0; padding: 0 8px; border-radius: 6px; font: inherit; font-size: 12px;
+    background: #081222; color: var(--text); border: 1px solid #2b4058;
+  }
+  .lab-news-search input:focus, .lab-agent-form input:focus, .lab-agent-config input:focus, .lab-agent-config select:focus { outline: none; border-color: var(--primary); }
+  .lab-news-list { flex: 1 1 auto; overflow-y: auto; padding: 4px 6px 8px; }
+  .lab-news-item { display: block; padding: 9px 8px; border-bottom: 1px solid rgba(143, 168, 198, .12); text-decoration: none; color: var(--text); border-radius: 6px; }
+  .lab-news-item:hover { background: rgba(82, 229, 255, .07); }
+  .lab-news-item-title { font-size: 12.5px; font-weight: 600; line-height: 1.45; }
+  .lab-news-item-summary { font-size: 11.5px; color: var(--muted); line-height: 1.45; margin-top: 3px; }
+  .lab-news-item-meta { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--dim); margin-top: 4px; }
+  .lab-news-item-go { margin-left: auto; color: var(--primary); font-size: 12px; }
+  .lab-news-status { padding: 14px 12px; font-size: 12px; color: var(--muted); }
+  .lab-news-status[hidden] { display: none; }
+  .lab-news-status.error { color: var(--err); }
+  .lab-news-empty { padding: 22px 12px; text-align: center; font-size: 12.5px; color: var(--muted); }
+  .lab-news-foot, .lab-agent-foot { flex: none; padding: 6px 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--dim); line-height: 1.4; }
+  .lab-agent-messages { flex: 1 1 auto; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .lab-msg-row { display: flex; }
+  .lab-msg-row.user { justify-content: flex-end; }
+  .lab-bubble { max-width: 90%; padding: 8px 10px; border-radius: 10px; font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; user-select: text; cursor: text; }
+  .lab-bubble.user { background: #153649; border: 1px solid rgba(82, 229, 255, .4); color: #e8faff; }
+  .lab-bubble.agent { background: rgba(127, 145, 175, .12); border: 1px solid var(--border); color: #dbe8f7; white-space: normal; }
+  .lab-bubble.error { background: rgba(239, 107, 118, .12); border: 1px solid rgba(239, 107, 118, .45); color: #ffb0b6; white-space: normal; }
+  .lab-bubble.pending { color: var(--muted); font-style: italic; }
+  .lab-report-title { font-weight: 700; font-size: 13px; color: var(--primary); margin-bottom: 3px; }
+  .lab-report-bias { font-weight: 700; font-size: 12.5px; color: var(--text); margin-bottom: 5px; }
+  .lab-report-summary { font-size: 12px; color: #cfe0f2; margin-bottom: 6px; white-space: pre-wrap; }
+  .lab-report-sec-title { font-weight: 700; font-size: 12px; color: #9fe9ff; margin-top: 6px; margin-bottom: 2px; }
+  .lab-report-list { margin: 0; padding-left: 16px; font-size: 12px; color: #d7e5f5; }
+  .lab-report-list li { margin: 1px 0; }
+  .lab-report-note { margin-top: 6px; font-size: 11px; color: var(--dim); white-space: pre-wrap; }
+  .lab-agent-chips { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 12px; border-top: 1px solid var(--border); }
+  .lab-chip-btn { appearance: none; cursor: pointer; padding: 3px 9px; border-radius: 999px; font: inherit; font-size: 11.5px; font-weight: 600; color: #9fe9ff; background: rgba(82, 229, 255, .08); border: 1px solid rgba(82, 229, 255, .3); }
+  .lab-chip-btn:hover { background: rgba(82, 229, 255, .18); border-color: var(--primary); color: #c8f8ff; }
+  .lab-agent-form { flex: none; display: flex; gap: 6px; padding: 8px 12px; border-top: 1px solid rgba(143, 168, 198, .12); }
+  .lab-agent-settings { flex: none; border-top: 1px solid var(--border); padding: 2px 12px 8px; font-size: 11.5px; color: var(--muted); }
+  .lab-agent-settings summary { cursor: pointer; padding: 5px 0; color: var(--muted); }
+  .lab-agent-config { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+  .lab-agent-config .lab-field select, .lab-agent-config .lab-field input { height: 26px; padding: 0 7px; font-size: 12px; width: 100%; }
+  .lab-agent-config-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .lab-agent-config-msg { font-size: 11.5px; color: var(--ok); }
+  .lab-agent-config-msg.err { color: var(--err); }
+  .lab-note { font-size: 11px; color: var(--dim); line-height: 1.45; }
 </style>
 </head>
 <body>
@@ -143,6 +206,8 @@
     <button class="lab-btn" type="button" id="lab-reload">重新載入</button>
     <div class="lab-toggles">
       <button class="lab-btn lab-ind-btn" type="button" id="lab-ind-toggle" aria-expanded="false" aria-controls="lab-ind-panel">指標 <span id="lab-ind-count"></span></button>
+      <button class="lab-btn lab-news-btn" type="button" id="lab-news-toggle" aria-expanded="false" aria-controls="lab-news-panel">新聞</button>
+      <button class="lab-btn lab-agent-btn" type="button" id="lab-agent-toggle" aria-expanded="false" aria-controls="lab-agent-panel">智能體</button>
       <label class="lab-check"><input type="checkbox" id="lab-live" checked> 即時更新</label>
     </div>
   </form>
@@ -170,8 +235,57 @@
 <div class="lab-msg" id="lab-msg" role="status" aria-live="polite" hidden></div>
 <main class="lab-chart" id="lab-chart" aria-label="獨立 K 線圖表"></main>
 <footer class="lab-foot">操作：滾輪縮放、拖曳平移、雙擊時間軸重設。資料映射：<code>/api/candles</code> 的 UTC 秒 <code>time</code> 與 OHLCV 直接對應 lightweight-charts；即時 bar 來自 <code>/api/live-quote</code>。</footer>
+<aside class="lab-drawer" id="lab-news-panel" hidden aria-label="新聞">
+  <div class="lab-drawer-head">
+    <div class="lab-drawer-title">新聞 <span class="lab-drawer-sub" id="lab-news-context"></span></div>
+    <div class="lab-drawer-actions">
+      <button type="button" class="lab-btn lab-small" id="lab-news-refresh" title="重新整理新聞">重新整理</button>
+      <button type="button" class="lab-drawer-close" id="lab-news-close" aria-label="關閉新聞">×</button>
+    </div>
+  </div>
+  <form class="lab-news-search" id="lab-news-form" autocomplete="off">
+    <input type="text" id="lab-news-input" placeholder="搜尋新聞關鍵字（例如 台積電、AI、降息）" maxlength="60" aria-label="新聞關鍵字">
+    <button type="submit" class="lab-btn lab-small">搜尋</button>
+    <button type="button" class="lab-btn lab-small" id="lab-news-clear" hidden>清除</button>
+  </form>
+  <div class="lab-news-status" id="lab-news-status" hidden></div>
+  <div class="lab-news-list" id="lab-news-list"></div>
+  <div class="lab-news-foot" id="lab-news-foot"></div>
+</aside>
+<aside class="lab-drawer" id="lab-agent-panel" hidden aria-label="圖表智能體">
+  <div class="lab-drawer-head">
+    <div class="lab-drawer-title">圖表智能體 <span class="lab-drawer-sub" id="lab-agent-context"></span></div>
+    <div class="lab-drawer-actions">
+      <button type="button" class="lab-btn lab-small" id="lab-agent-new" title="新的對話">新對話</button>
+      <button type="button" class="lab-drawer-close" id="lab-agent-close" aria-label="關閉智能體">×</button>
+    </div>
+  </div>
+  <div class="lab-agent-messages" id="lab-agent-messages" aria-live="polite"></div>
+  <div class="lab-agent-chips" id="lab-agent-chips" role="group" aria-label="快速提問"></div>
+  <form class="lab-agent-form" id="lab-agent-form" autocomplete="off">
+    <input type="text" id="lab-agent-input" placeholder="問智能體：目前趨勢？支撐壓力在哪？" maxlength="200" aria-label="詢問智能體">
+    <button type="submit" class="lab-btn lab-primary lab-small" id="lab-agent-send">送出</button>
+  </form>
+  <details class="lab-agent-settings" id="lab-agent-settings">
+    <summary>AI 模型設定（選填，未設定時使用本機分析）</summary>
+    <div class="lab-agent-config">
+      <label class="lab-field"><span>供應商</span><select id="lab-agent-provider" aria-label="AI 模型供應商"></select></label>
+      <label class="lab-field"><span>API 端點</span><input type="text" id="lab-agent-base" placeholder="https://api.openai.com/v1" spellcheck="false"></label>
+      <label class="lab-field"><span>模型</span><input type="text" id="lab-agent-model" placeholder="gpt-4.1-mini" spellcheck="false"></label>
+      <label class="lab-field"><span>API 金鑰（只存本機）</span><input type="password" id="lab-agent-key" placeholder="尚未設定" autocomplete="off"></label>
+      <div class="lab-agent-config-actions">
+        <button type="button" class="lab-btn lab-small" id="lab-agent-save">儲存設定</button>
+        <button type="button" class="lab-btn lab-small" id="lab-agent-clear-key">清除金鑰</button>
+        <span class="lab-agent-config-msg" id="lab-agent-config-msg"></span>
+      </div>
+      <div class="lab-note">金鑰只會存在本機 data/agent.json，不會回傳到畫面；AI 對話會送到您設定的模型端點。未設定時，智能體改用本機規則分析目前圖表。</div>
+    </div>
+  </details>
+  <div class="lab-agent-foot" id="lab-agent-foot">本機技術分析模式 · 內容僅供參考，不構成投資建議</div>
+</aside>
 <script src="/vendor/lightweight-charts.standalone.production.js"></script>
 <script src="/lw-lab-ind.js"></script>
+<script src="/lw-lab-agent.js"></script>
 <script src="/lw-lab.js"></script>
 </body>
 </html>
