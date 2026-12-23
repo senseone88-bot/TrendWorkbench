@@ -48,7 +48,8 @@ $OutputPath = [IO.Path]::GetFullPath($OutputPath)
 $outDir = Split-Path -Parent $OutputPath
 if (!(Test-Path -LiteralPath $outDir)) { [void][IO.Directory]::CreateDirectory($outDir) }
 
-$build = Join-Path $here 'build'
+# 暫存區放在系統 TEMP，避免落在專案內造成自我複製遞迴
+$build = Join-Path ([IO.Path]::GetTempPath()) 'TrendWorkbench-build'
 $staging = Join-Path $build 'staging'
 $payload = Join-Path $build 'payload.zip'
 $payloadDat = Join-Path $build 'payload.dat'
@@ -57,7 +58,7 @@ $stampedInfo = Join-Path $build 'build-info.json'
 if (Test-Path -LiteralPath $build) { Remove-Item -LiteralPath $build -Recurse -Force }
 [void][IO.Directory]::CreateDirectory($staging)
 
-$excluded = @('data', 'logs', '安裝檔', '圖', '.git')
+$excluded = @('data', 'logs', '安裝檔', '圖', '.git', 'tests', 'installer')
 Get-ChildItem -LiteralPath $ProjectRoot -Force | ForEach-Object {
     if ($excluded -notcontains $_.Name.ToLowerInvariant()) {
         Copy-Item -LiteralPath $_.FullName -Destination $staging -Recurse -Force
