@@ -173,7 +173,7 @@ $utf8NoBom = New-Object Text.UTF8Encoding($false)
 # staging：只放要安裝的程式內容。runtime（node.exe）隨附，因此離線也能安裝；
 # data／logs／圖 等使用者資料與開發用檔不進安裝包。
 $excluded = @('data', 'logs', '安裝檔', '圖', '.git', '.github', 'tests', 'installer', '圖片')
-$excludedFiles = @('setup.ps1', '啟動.exe', '卸載.exe', '.gitattributes', '.gitignore', 'FEATURES.md', 'README.md')
+$excludedFiles = @('setup.ps1', '啟動.exe', '卸載.exe', '.gitattributes', '.gitignore', 'FEATURES.md', 'README.md', '收費版合規調整方案.md')
 Get-ChildItem -LiteralPath $ProjectRoot -Force | ForEach-Object {
     if ($_.PSIsContainer) {
         if ($excluded -contains $_.Name) { return }
