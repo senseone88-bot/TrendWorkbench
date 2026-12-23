@@ -1222,6 +1222,80 @@
       appendAgent('assistant', '（改以本機分析回覆）\n' + window.LWLabAgent.answerQuestion(q, snap));
     });
   }
+  // ---------- 智能體視窗：橫向拉伸與一鍵放大 ----------
+  var LS_AGENT_PANEL = 'lw-lab:agent-panel';
+  var agentPanelState = { width: 400, maximized: false };
+  function clampAgentPanelWidth(w) {
+    var maxW = Math.max(320, window.innerWidth - 28);
+    return Math.max(320, Math.min(maxW, Math.round(w)));
+  }
+  function saveAgentPanelState() { try { localStorage.setItem(LS_AGENT_PANEL, JSON.stringify(agentPanelState)); } catch (e) {} }
+  function readAgentPanelState() {
+    try {
+      var p = JSON.parse(localStorage.getItem(LS_AGENT_PANEL) || 'null');
+      if (p && typeof p === 'object') {
+        if (Number.isFinite(Number(p.width))) agentPanelState.width = clampAgentPanelWidth(Number(p.width));
+        if (typeof p.maximized === 'boolean') agentPanelState.maximized = p.maximized;
+      }
+    } catch (e) {}
+  }
+  function applyAgentPanelWidth() {
+    var panel = $('lab-agent-panel'); if (!panel) return;
+    var maxW = Math.max(320, window.innerWidth - 28);
+    var w = agentPanelState.maximized ? maxW : clampAgentPanelWidth(agentPanelState.width);
+    if (!agentPanelState.maximized) agentPanelState.width = w;
+    panel.style.width = w + 'px';
+    panel.classList.toggle('maximized', agentPanelState.maximized);
+    var btn = $('lab-agent-expand');
+    if (btn) {
+      btn.textContent = agentPanelState.maximized ? '還原' : '放大';
+      btn.title = agentPanelState.maximized ? '還原視窗大小' : '一鍵放大視窗';
+      btn.setAttribute('aria-pressed', agentPanelState.maximized ? 'true' : 'false');
+    }
+  }
+  function toggleAgentMaximize() {
+    agentPanelState.maximized = !agentPanelState.maximized;
+    applyAgentPanelWidth();
+    saveAgentPanelState();
+  }
+  function initAgentPanel() {
+    readAgentPanelState();
+    applyAgentPanelWidth();
+    var panel = $('lab-agent-panel'), handle = $('lab-agent-resize'), btn = $('lab-agent-expand');
+    if (btn) btn.addEventListener('click', function () { toggleAgentMaximize(); });
+    if (!panel || !handle) return;
+    var drag = null;
+    function endDrag() {
+      if (!drag) return;
+      drag = null;
+      panel.classList.remove('resizing');
+      document.body.classList.remove('lab-drawer-resizing');
+      handle.classList.remove('dragging');
+      applyAgentPanelWidth();
+      saveAgentPanelState();
+    }
+    handle.addEventListener('pointerdown', function (e) {
+      if (e.button !== undefined && e.button !== 0) return;
+      if (agentPanelState.maximized) return;
+      e.preventDefault(); e.stopPropagation();
+      drag = { startX: e.clientX, startW: panel.getBoundingClientRect().width };
+      try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+      panel.classList.add('resizing');
+      document.body.classList.add('lab-drawer-resizing');
+      handle.classList.add('dragging');
+    });
+    handle.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      var w = clampAgentPanelWidth(drag.startW + (drag.startX - e.clientX));
+      agentPanelState.width = w;
+      panel.style.width = w + 'px';
+    });
+    handle.addEventListener('pointerup', endDrag);
+    handle.addEventListener('pointercancel', endDrag);
+    handle.addEventListener('lostpointercapture', endDrag);
+    handle.addEventListener('dblclick', function () { toggleAgentMaximize(); });
+  }
+
   function openAgent() {
     if (state.indPanelOpen) setIndicatorPanel(false);
     closeDrawers('agent');
@@ -2188,7 +2262,7 @@
     });
     bindNewsEvents();
     bindAgentEvents();
-    window.addEventListener('resize', syncDrawerGeometry);
+    window.addEventListener('resize', function () { syncDrawerGeometry(); applyAgentPanelWidth(); });
   }
   function buildMarketSelect() {
     var ms = $('lab-market'); if (!ms) return;
@@ -2217,6 +2291,7 @@
     drawInit();
     buildIndicatorPanel();
     bindEvents();
+    initAgentPanel();
     buildAgentChips();
     syncDrawerGeometry();
     renderMeta();
@@ -2251,6 +2326,9 @@
     resetIndicators: resetIndicators,
     markers: collectMarkers,
     agentSnapshot: localSnapshot,
+    agentPanel: agentPanelState,
+    applyAgentPanelWidth: applyAgentPanelWidth,
+    toggleAgentMaximize: toggleAgentMaximize,
     draw: draw,
     drawTool: setDrawTool,
     drawState: function () { return { key: draw.key, tool: draw.tool, marks: draw.marks.slice(), selectedId: draw.selectedId, draft: draw.draft.slice(), hits: draw.hits.length, handles: draw.handles.length }; },

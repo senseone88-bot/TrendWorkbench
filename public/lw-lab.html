@@ -141,6 +141,20 @@
   .lab-drawer-actions { display: flex; align-items: center; gap: 6px; flex: none; }
   .lab-drawer-close { appearance: none; width: 26px; height: 26px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; }
   .lab-drawer-close:hover { color: var(--text); border-color: var(--border-strong); background: rgba(127, 145, 175, .12); }
+  /* ---- 智能體視窗：橫向拉伸與一鍵放大 ---- */
+  #lab-agent-panel { min-width: 320px; max-width: calc(100vw - 28px); }
+  #lab-agent-panel.maximized { box-shadow: 0 18px 60px rgba(0, 0, 0, .7); }
+  .lab-agent-resize { position: absolute; left: 0; top: 0; bottom: 0; width: 10px; cursor: ew-resize; z-index: 5; touch-action: none; }
+  .lab-agent-resize::after { content: ''; position: absolute; left: 3px; top: 50%; width: 4px; height: 36px; margin-top: -18px; border-radius: 2px; background: rgba(82, 229, 255, .4); opacity: 0; transition: opacity .15s ease; }
+  #lab-agent-panel:hover .lab-agent-resize::after, .lab-agent-resize:hover::after, .lab-agent-resize.dragging::after { opacity: 1; }
+  .lab-agent-resize.dragging::after { background: var(--primary-bright); }
+  #lab-agent-panel.maximized .lab-agent-resize { display: none; }
+  #lab-agent-panel.resizing { user-select: none; }
+  body.lab-drawer-resizing { cursor: ew-resize; user-select: none; }
+  .lab-agent-expand { color: var(--primary-bright); border-color: rgba(82, 229, 255, .55); background: rgba(82, 229, 255, .14); font-weight: 700; }
+  .lab-agent-expand:hover { background: rgba(82, 229, 255, .26); border-color: var(--primary); color: #e6fcff; }
+  .lab-agent-expand[aria-pressed="true"] { background: var(--active-bg); border-color: var(--primary-bright); box-shadow: inset 0 0 0 1px var(--active-ring); }
+
   .lab-news-btn, .lab-agent-btn { color: var(--primary); border-color: rgba(82, 229, 255, .45); background: rgba(82, 229, 255, .1); }
   .lab-news-btn:hover, .lab-agent-btn:hover { background: rgba(82, 229, 255, .18); border-color: var(--primary-bright); color: var(--primary-bright); }
   .lab-news-btn[aria-expanded="true"], .lab-agent-btn[aria-expanded="true"] { background: var(--active-bg); border-color: var(--primary-bright); color: var(--primary-bright); box-shadow: inset 0 0 0 1px var(--active-ring); }
@@ -344,9 +358,11 @@
   <div class="lab-news-foot" id="lab-news-foot"></div>
 </aside>
 <aside class="lab-drawer" id="lab-agent-panel" hidden aria-label="圖表智能體">
+  <div class="lab-agent-resize" id="lab-agent-resize" role="separator" aria-orientation="vertical" aria-label="拖曳調整智能體視窗寬度" title="拖曳調整寬度（雙擊放大／還原）"></div>
   <div class="lab-drawer-head">
     <div class="lab-drawer-title">圖表智能體 <span class="lab-drawer-sub" id="lab-agent-context"></span></div>
     <div class="lab-drawer-actions">
+      <button type="button" class="lab-btn lab-small lab-agent-expand" id="lab-agent-expand" aria-pressed="false" title="一鍵放大視窗">放大</button>
       <button type="button" class="lab-btn lab-small lab-agent-settings-btn" id="lab-agent-settings-btn" aria-pressed="false" title="AI 模型設定">AI 設定</button>
       <button type="button" class="lab-btn lab-small" id="lab-agent-new" title="新的對話">新對話</button>
       <button type="button" class="lab-drawer-close" id="lab-agent-close" aria-label="關閉智能體">×</button>
