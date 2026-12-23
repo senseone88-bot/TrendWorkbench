@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#050a13">
+<title>圖表智能體 · 設定引導教學 — 趨勢交易分析工具</title>
+<link rel="icon" href="/favicon.svg">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #050a13; --panel: #070e1c; --card: #0d1626; --border: #20324b; --border-strong: #2c4360;
+    --text: #ecf6ff; --muted: #8fa8c6; --dim: #667e9c; --primary: #52e5ff; --primary-bright: #76efff;
+    --ok: #45c98a; --warn: #ffb454; --err: #ef6b76; --active-bg: #153649;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.65 system-ui, "Segoe UI", "Microsoft JhengHei", sans-serif; }
+  a { color: var(--primary); }
+  code { font-family: Consolas, "Courier New", monospace; font-size: 12px; color: #b9e9ff; background: rgba(82, 229, 255, .08); padding: 1px 5px; border-radius: 4px; word-break: break-all; }
+  .top {
+    position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 10px 18px; background: rgba(7, 14, 28, .96); border-bottom: 1px solid var(--border); backdrop-filter: blur(6px);
+  }
+  .brand { font-weight: 700; font-size: 15px; }
+  .brand span { color: var(--primary); }
+  .back { display: inline-flex; align-items: center; gap: 4px; padding: 5px 11px; border: 1px solid var(--border-strong); border-radius: 6px; background: rgba(13, 27, 48, .94); color: var(--text); text-decoration: none; font-size: 12.5px; font-weight: 600; }
+  .back:hover { border-color: var(--primary); color: var(--primary); }
+  .wrap { max-width: 1000px; margin: 0 auto; padding: 18px 18px 48px; }
+  .hero h1 { font-size: 24px; margin: 6px 0 6px; letter-spacing: .01em; }
+  .hero p { margin: 0 0 10px; color: var(--muted); }
+  .toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+  .toc a { padding: 5px 11px; border-radius: 999px; border: 1px solid rgba(82, 229, 255, .35); background: rgba(82, 229, 255, .08); color: #9fe9ff; text-decoration: none; font-size: 12.5px; font-weight: 600; }
+  .toc a:hover { background: rgba(82, 229, 255, .18); border-color: var(--primary); color: #c8f8ff; }
+  .callout { margin: 14px 0; padding: 10px 13px; border-radius: 10px; border: 1px solid rgba(82, 229, 255, .32); background: rgba(82, 229, 255, .07); font-size: 13px; color: #cfeaf7; }
+  .callout.warn { border-color: rgba(255, 180, 84, .35); background: rgba(255, 180, 84, .08); color: #ffe0b5; }
+  section { margin-top: 26px; }
+  h2 { font-size: 18px; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
+  h2 small { font-size: 12px; font-weight: 500; color: var(--dim); }
+  .sec-sub { color: var(--muted); font-size: 12.5px; margin: 0 0 12px; }
+  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 13px 14px; }
+  .step-num { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background: var(--active-bg); border: 1px solid var(--primary); color: var(--primary-bright); font-weight: 700; font-size: 13px; margin-bottom: 6px; }
+  .card h3 { margin: 0 0 6px; font-size: 14.5px; }
+  .card p { margin: 0 0 6px; font-size: 12.5px; color: var(--muted); }
+  .card ul, .card ol { margin: 4px 0 6px; padding-left: 18px; font-size: 12.5px; color: #cfe0f2; }
+  .card li { margin: 2px 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+  .prov { display: flex; flex-direction: column; gap: 6px; }
+  .prov-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .prov-head h3 { margin: 0; font-size: 15px; }
+  .badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; border: 1px solid rgba(69, 201, 138, .45); color: var(--ok); background: rgba(69, 201, 138, .1); }
+  .badge.free { border-color: rgba(82, 229, 255, .45); color: var(--primary); background: rgba(82, 229, 255, .1); }
+  .badge.warn { border-color: rgba(255, 180, 84, .5); color: var(--warn); background: rgba(255, 180, 84, .1); }
+  .badge.card-req { border-color: rgba(239, 107, 118, .5); color: #ff9aa2; background: rgba(239, 107, 118, .1); }
+  .kv { display: grid; grid-template-columns: 82px 1fr; gap: 3px 8px; font-size: 12px; align-items: start; }
+  .kv dt { color: var(--dim); }
+  .kv dd { margin: 0; color: #d3e3f4; word-break: break-word; }
+  .prov a.apply { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; padding: 5px 11px; border-radius: 6px; background: rgba(82, 229, 255, .14); border: 1px solid rgba(82, 229, 255, .45); color: var(--primary-bright); text-decoration: none; font-size: 12.5px; font-weight: 700; }
+  .prov a.apply:hover { background: rgba(82, 229, 255, .24); border-color: var(--primary); }
+  .note { font-size: 11.5px; color: var(--dim); line-height: 1.5; }
+  .prov.dim { opacity: .86; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid rgba(143, 168, 198, .14); vertical-align: top; }
+  th { color: var(--primary); font-weight: 700; background: #0f1b2f; white-space: nowrap; }
+  td { color: #d3e3f4; }
+  tr:last-child td { border-bottom: 0; }
+  .table-wrap { overflow-x: auto; }
+  .footer { margin-top: 30px; padding-top: 14px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; color: var(--dim); font-size: 12px; }
+  .top-link { color: var(--muted); text-decoration: none; font-size: 12px; }
+  .top-link:hover { color: var(--primary); }
+  @media (max-width: 640px) { .kv { grid-template-columns: 70px 1fr; } .hero h1 { font-size: 20px; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">圖表智能體 <span>· 設定引導教學</span></div>
+  <a class="back" href="/lw-lab.html">← 返回獨立圖表</a>
+</header>
+<main class="wrap">
+  <div class="hero">
+    <h1>圖表智能體設定引導</h1>
+    <p>智能體預設使用「本機規則分析」，不需要金鑰就能依技術指標回答問題、產生快速分析報告；想改用生成式 AI 對話，只要在獨立圖表的智能體面板填入任一 AI 站點的 API 金鑰即可。本頁整理申請步驟、免費 API 站點與常見錯誤排除。</p>
+    <div class="toc">
+      <a href="#quick">快速開始</a>
+      <a href="#providers">免費 API 站點</a>
+      <a href="#ollama-local">本機免費 Ollama</a>
+      <a href="#fields">欄位怎麼填</a>
+      <a href="#errors">錯誤排除</a>
+      <a href="#privacy">隱私與安全</a>
+    </div>
+    <div class="callout">沒有金鑰也能用：獨立圖表「智能體」→「快速分析」完全在本機計算（趨勢、動能、量能、波動、關鍵價位、風險提醒）；金鑰只是讓對話改由外部 AI 模型回覆，失敗時也會自動退回本機分析。</div>
+  </div>
+
+  <section id="quick">
+    <h2>快速開始 <small>約 3 分鐘</small></h2>
+    <div class="steps">
+      <div class="card">
+        <div class="step-num">1</div>
+        <h3>選站點並申請 API 金鑰</h3>
+        <p>推薦先試免綁卡的 <a href="#gemini">Google AI Studio（Gemini）</a> 或 <a href="#groq">Groq</a>；不想註冊任何帳號，可用 <a href="#ollama-local">本機 Ollama</a>（完全免費、可離線）。</p>
+        <p class="note">到下方站點卡片點「申請金鑰」→ 登入 → 建立金鑰 → 複製整串金鑰（不要多複製空白）。</p>
+      </div>
+      <div class="card">
+        <div class="step-num">2</div>
+        <h3>回獨立圖表填入設定</h3>
+        <ol>
+          <li>開 <a href="/lw-lab.html">獨立圖表</a>，點上方「智能體」。</li>
+          <li>展開「AI 模型設定（選填，未設定時使用本機分析）」。</li>
+          <li>供應商選剛申請的站點，API 端點與模型會自動帶入。</li>
+          <li>在「API 金鑰」貼上金鑰，按「儲存設定」。</li>
+        </ol>
+        <p class="note">存好後畫面只顯示遮罩（例如 <code>AIza…7890</code>），完整金鑰只存在你電腦的 <code>data/agent.json</code>。</p>
+      </div>
+      <div class="card">
+        <div class="step-num">3</div>
+        <h3>送出問題測試</h3>
+        <p>在面板輸入框打「目前趨勢？」送出，看到 AI 回覆就完成了；下方頁尾會顯示「AI 模型：站點 · 模型名稱（金鑰遮罩）」。</p>
+        <p class="note">若失敗，面板會顯示錯誤氣泡並自動改用本機分析回覆，先看 <a href="#errors">錯誤排除</a>。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="providers">
+    <h2>免費 API 站點 <small>整理日期 2026-12-23；免費額度、模型與端點依各站公告為準</small></h2>
+    <p class="sec-sub">以下皆為 OpenAI 相容（或 Anthropic 原生）可直接填入「智能體 → AI 模型設定」的站點。模型名稱常變動，若出現 404 請到站點模型列表複製最新 ID。</p>
+    <div class="grid">
+
+      <div class="card prov" id="gemini">
+        <div class="prov-head"><h3>Google AI Studio（Gemini API）</h3><span class="badge free">免綁卡・免費額度</span></div>
+        <dl class="kv">
+          <dt>申請金鑰</dt><dd><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a></dd>
+          <dt>API 端點</dt><dd><code>https://generativelanguage.googleapis.com/v1beta/openai</code></dd>
+          <dt>建議模型</dt><dd><code>gemini-2.5-flash-lite</code>（免費模型清單以官方為準）</dd>
+          <dt>供應商</dt><dd>選「Google Gemini（免費額度）」</dd>
+        </dl>
+        <ol>
+          <li>登入 Google 帳號，按 API key 頁面的建立金鑰，複製 <code>AIza…</code> 開頭字串。</li>
+          <li>回獨立圖表：供應商選 Gemini，貼上金鑰，儲存。</li>
+        </ol>
+        <p class="note">免費額度依模型分開計算、有每分鐘／每日上限；部分地區（例如中國、俄羅斯、香港等）不提供，其餘以 Google 公告為準。</p>
+        <a class="apply" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">申請金鑰 ↗</a>
+      </div>
+
+      <div class="card prov" id="groq">
+        <div class="prov-head"><h3>Groq</h3><span class="badge free">免綁卡・限速免費</span></div>
+        <dl class="kv">
+          <dt>申請金鑰</dt><dd><a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">console.groq.com/keys</a></dd>
+          <dt>API 端點</dt><dd><code>https://api.groq.com/openai/v1</code></dd>
+          <dt>建議模型</dt><dd><code>llama-3.3-70b-versatile</code>（或 <code>llama-3.1-8b-instant</code>）</dd>
+          <dt>供應商</dt><dd>選「Groq（免費額度）」</dd>
+        </dl>
+        <ol>
+          <li>註冊 Groq 帳號 → API Keys → Create API Key → 複製 <code>gsk_…</code>。</li>
+          <li>回獨立圖表：供應商選 Groq，貼上金鑰，儲存。</li>
+        </ol>
+        <p class="note">沒有綁付款方式的帳號可用受速率限制的免費額度；回應速度快，適合即時問答。</p>
+        <a class="apply" href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">申請金鑰 ↗</a>
+      </div>
+
+      <div class="card prov" id="openrouter">
+        <div class="prov-head"><h3>OpenRouter</h3><span class="badge free">免費模型 :free</span><span class="badge warn">每日上限</span></div>
+        <dl class="kv">
+          <dt>申請金鑰</dt><dd><a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">openrouter.ai/keys</a></dd>
+          <dt>免費模型</dt><dd><a href="https://openrouter.ai/models?max_price=0" target="_blank" rel="noopener noreferrer">openrouter.ai/models?max_price=0</a></dd>
+          <dt>API 端點</dt><dd><code>https://openrouter.ai/api/v1</code></dd>
+          <dt>建議模型</dt><dd><code>meta-llama/llama-3.3-70b-instruct:free</code>（請以網站上標示 <code>:free</code> 的模型 ID 為準）</dd>
+          <dt>供應商</dt><dd>選「OpenRouter（免費模型 :free）」</dd>
+        </dl>
+        <ol>
+          <li>註冊 → Keys → Create Key → 複製 <code>sk-or-…</code>。</li>
+          <li>在獨立圖表的「模型」欄貼上站上其中一個 <code>:free</code> 模型 ID，儲存。</li>
+        </ol>
+        <p class="note">免費模型有每日請求上限，不同模型各自計算；模型可能改名或下架，404 時換一個 <code>:free</code> 模型即可。</p>
+        <a class="apply" href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">申請金鑰 ↗</a>
+      </div>
+
+      <div class="card prov" id="ollama">
+        <div class="prov-head"><h3>Ollama（本機）</h3><span class="badge">完全免費</span><span class="badge">可離線</span></div>
+        <dl class="kv">
+          <dt>下載安裝</dt><dd><a href="https://ollama.com/download" target="_blank" rel="noopener noreferrer">ollama.com/download</a></dd>
+          <dt>API 端點</dt><dd><code>http://127.0.0.1:11434/v1</code></dd>
+          <dt>建議模型</dt><dd><code>qwen3:8b</code>（或執行 <code>ollama list</code> 看已下載模型）</dd>
+          <dt>供應商</dt><dd>選「Ollama（本機免費）」</dd>
+        </dl>
+        <ol>
+          <li>安裝 Ollama 並開啟，終端機執行 <code>ollama pull qwen3:8b</code> 下載模型。</li>
+          <li>保持 Ollama 在背景執行；獨立圖表供應商選 Ollama。</li>
+          <li>「API 金鑰」欄可填任意字串（例如 <code>ollama</code>），儲存。</li>
+        </ol>
+        <p class="note">優點：免費、對話不離開本機、可離線；缺點：需要較好的電腦記憶體與顯卡，首次下載模型較大（數 GB）。</p>
+        <a class="apply" href="https://ollama.com/download" target="_blank" rel="noopener noreferrer">下載 Ollama ↗</a>
+      </div>
+
+      <div class="card prov" id="cloudflare">
+        <div class="prov-head"><h3>Cloudflare Workers AI</h3><span class="badge free">免費每日額度</span></div>
+        <dl class="kv">
+          <dt>申請金鑰</dt><dd><a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener noreferrer">dash.cloudflare.com/profile/api-tokens</a></dd>
+          <dt>API 端點</dt><dd><code>https://api.cloudflare.com/client/v4/accounts/&lt;帳號ID&gt;/ai/v1</code></dd>
+          <dt>建議模型</dt><dd><code>@cf/meta/llama-3.1-8b-instruct</code></dd>
+          <dt>供應商</dt><dd>選「自訂（OpenAI 相容）」</dd>
+        </dl>
+        <ol>
+          <li>建立有「Workers AI」權限的 API Token；在 Cloudflare 後台複製帳號 ID。</li>
+          <li>端點把 <code>&lt;帳號ID&gt;</code> 換成你的帳號 ID；模型填 <code>@cf/meta/llama-3.1-8b-instruct</code>。</li>
+          <li>貼上 Token 當 API 金鑰，儲存。</li>
+        </ol>
+        <p class="note">每天有免費運算額度，超量會收費或失敗（依帳號方案）。</p>
+        <a class="apply" href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener noreferrer">申請 Token ↗</a>
+      </div>
+
+      <div class="card prov" id="pollinations">
+        <div class="prov-head"><h3>Pollinations.ai</h3><span class="badge free">免費金鑰・免綁卡</span></div>
+        <dl class="kv">
+          <dt>申請金鑰</dt><dd><a href="https://enter.pollinations.ai" target="_blank" rel="noopener noreferrer">enter.pollinations.ai</a></dd>
+          <dt>API 端點</dt><dd><code>https://gen.pollinations.ai/v1</code></dd>
+          <dt>建議模型</dt><dd>依站上模型列表填寫（例如 GPT-OSS 20B 等）</dd>
+          <dt>供應商</dt><dd>選「自訂（OpenAI 相容）」</dd>
+        </dl>
+        <ol>
+          <li>到 <code>enter.pollinations.ai</code> 取得免費 secret key。</li>
+          <li>端點填 <code>https://gen.pollinations.ai/v1</code>，模型填站上列出的模型 ID，貼金鑰儲存。</li>
+        </ol>
+        <p class="note">免費用量由站點的額度機制決定；模型與規則可能調整，請依站上公告。</p>
+        <a class="apply" href="https://enter.pollinations.ai" target="_blank" rel="noopener noreferrer">取得免費金鑰 ↗</a>
+      </div>
+
+      <div class="card prov" id="siliconflow">
+        <div class="prov-head"><h3>SiliconFlow（中國站）</h3><span class="badge free">部分 $0 模型</span><span class="badge warn">需中國手機驗證</span></div>
+        <dl class="kv">
+          <dt>申請金鑰</dt><dd><a href="https://cloud.siliconflow.cn" target="_blank" rel="noopener noreferrer">cloud.siliconflow.cn</a></dd>
+          <dt>API 端點</dt><dd><code>https://api.siliconflow.cn/v1</code></dd>
+          <dt>建議模型</dt><dd>站上標示 $0 的模型（例如 Qwen3-8B 系列，實際以 pricing 頁為準）</dd>
+          <dt>供應商</dt><dd>選「自訂（OpenAI 相容）」</dd>
+        </dl>
+        <p class="note">免費 $0 模型主要在中國站且需中國手機號驗證；國際站（siliconflow.com）只有 $1 試用額度。</p>
+        <a class="apply" href="https://cloud.siliconflow.cn" target="_blank" rel="noopener noreferrer" >前往站點 ↗</a>
+      </div>
+
+      <div class="card prov dim" id="cerebras">
+        <div class="prov-head"><h3>Cerebras</h3><span class="badge card-req">需綁付款方式</span></div>
+        <dl class="kv">
+          <dt>API 端點</dt><dd><code>https://api.cerebras.ai/v1</code></dd>
+          <dt>現況</dt><dd>2026-08 起已無免卡免費方案；新帳號需先綁付款方式才獲得 $5 試用額度（30 天）</dd>
+          <dt>供應商</dt><dd>選「自訂（OpenAI 相容）」</dd>
+        </dl>
+        <p class="note">推論速度極快，但已非免卡首選；沒有綁卡打算者建議改用 Gemini／Groq／Ollama。</p>
+      </div>
+
+      <div class="card prov" id="directory">
+        <div class="prov-head"><h3>更多免費站點總覽</h3><span class="badge">第三方整理</span></div>
+        <p><a href="https://free-llm.com/" target="_blank" rel="noopener noreferrer">free-llm.com</a> 彙整了數十個免費 LLM API（含免綁卡、OpenAI 相容端點與即時可用狀態），可依條件篩選。</p>
+        <p class="note">此為第三方整理網站，額度與可用性請自行核對；選定後把端點與模型貼進「自訂（OpenAI 相容）」即可。</p>
+        <a class="apply" href="https://free-llm.com/" target="_blank" rel="noopener noreferrer">查看免費站點總覽 ↗</a>
+      </div>
+
+    </div>
+  </section>
+
+  <section id="ollama-local">
+    <h2>本機免費選項：Ollama <small>零成本、可離線、對話不出本機</small></h2>
+    <div class="card">
+      <ol>
+        <li>到 <a href="https://ollama.com/download" target="_blank" rel="noopener noreferrer">ollama.com/download</a> 下載並安裝 Ollama（Windows／macOS／Linux）。</li>
+        <li>開啟終端機（PowerShell 或 CMD）執行 <code>ollama pull qwen3:8b</code>；完成後可用 <code>ollama list</code> 確認模型名稱。</li>
+        <li>到獨立圖表 →「智能體」→「AI 模型設定」→ 供應商選「Ollama（本機免費）」，端點 <code>http://127.0.0.1:11434/v1</code>、模型 <code>qwen3:8b</code>（或你下載的模型），金鑰欄填任意字串（例如 <code>ollama</code>）→ 儲存設定。</li>
+        <li>若顯示無法連線，先確認 Ollama 正在執行（工作列圖示或執行 <code>ollama list</code> 有回應）。</li>
+      </ol>
+      <p class="note">Ollama 提供 OpenAI 相容端點；Windows 防火牆若詢問請允許本機連線。第一次下載模型需要數 GB 空間與時間。</p>
+    </div>
+  </section>
+
+  <section id="fields">
+    <h2>「AI 模型設定」欄位怎麼填</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>欄位</th><th>填什麼</th><th>範例</th></tr></thead>
+        <tbody>
+          <tr><td>供應商</td><td>選站點；端點與模型會自動帶入預設值，可再修改。清單以外的站點選「自訂（OpenAI 相容）」。</td><td>Google Gemini（免費額度）／Groq（免費額度）／Ollama（本機免費）</td></tr>
+          <tr><td>API 端點</td><td>站點的 OpenAI 相容網址，通常以 <code>/v1</code> 結尾；Anthropic 用 <code>https://api.anthropic.com</code>。</td><td><code>https://api.groq.com/openai/v1</code></td></tr>
+          <tr><td>模型</td><td>站點支援的模型 ID（直接從站上模型列表複製，區分大小寫）。</td><td><code>llama-3.3-70b-versatile</code></td></tr>
+          <tr><td>API 金鑰</td><td>貼上申請到的金鑰；留空表示保留已儲存的金鑰。存好後只顯示遮罩。</td><td><code>gsk_…</code>、<code>AIza…</code>、<code>sk-or-…</code></td></tr>
+          <tr><td>儲存設定</td><td>按一下即寫入本機 <code>data/agent.json</code>；頁尾由「本機技術分析模式」變成「AI 模型：站點 · 模型」。</td><td>—</td></tr>
+          <tr><td>清除金鑰</td><td>需按兩次確認；清除後回到本機分析模式，金鑰即從本機設定移除。</td><td>—</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="errors">
+    <h2>常見錯誤排除</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>訊息</th><th>可能原因</th><th>怎麼處理</th></tr></thead>
+        <tbody>
+          <tr><td>金鑰無效或權限不足（HTTP 401／403）</td><td>金鑰打錯、含空白、已刪除，或站點方案未啟用</td><td>重新複製金鑰再存一次；到站點後台確認金鑰狀態與方案</td></tr>
+          <tr><td>端點或模型名稱不存在（HTTP 404）</td><td>端點少了 <code>/v1</code>、填錯站點，或免費模型已改名／下架</td><td>對照上方站點卡片的端點；到站點模型列表複製最新模型 ID（OpenRouter 找 <code>:free</code>）</td></tr>
+          <tr><td>請求過於頻繁或額度不足（HTTP 429）</td><td>免費層每分鐘／每日上限已到</td><td>稍等再試、換一個模型，或改用其他免費站點／本機 Ollama</td></tr>
+          <tr><td>無法連線 AI 模型端點／回應逾時</td><td>網路不通、站點暫時異常，或本機 Ollama 沒啟動</td><td>檢查網路與站點狀態；Ollama 使用者確認服務執行中（<code>ollama list</code>）</td></tr>
+          <tr><td>模型沒有回覆內容</td><td>模型拒答或回傳空白</td><td>重試一次、換模型，或把問題問更具體</td></tr>
+          <tr><td>（改以本機分析回覆）</td><td>AI 模型失敗時的自動回退</td><td>不是錯誤；代表這次先用本機規則回答了，修正設定後再問即可</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="privacy">
+    <h2>隱私與安全</h2>
+    <div class="card">
+      <ul>
+        <li>API 金鑰只寫入你電腦的 <code>data/agent.json</code>；面板與設定畫面只顯示遮罩（前 4 碼與後 4 碼），不會回傳到網頁畫面或記錄在日誌。</li>
+        <li>使用外部 AI 模型時，你的提問與目前圖表的技術摘要會送到你選擇的站點；不使用的話維持「本機技術分析模式」即可，完全不必填金鑰。</li>
+        <li>公用或共用電腦：使用完請按「清除金鑰」（兩次確認），並避免在畫面截圖外流金鑰。</li>
+        <li>免費額度、模型名稱、端點網址與地區限制由各站點提供與隨時調整；本頁整理於 2026-12-23，僅供設定參考，實際以各站點公告為準。</li>
+        <li>圖表智能體提供的內容為技術指標規則或 AI 模型生成的參考資訊，不構成投資建議。</li>
+      </ul>
+    </div>
+    <div class="callout warn">提醒：不要把 API 金鑰貼到公開聊天室、論壇或截圖分享；如果懷疑外流，請立刻到站點後台刪除該金鑰並重新建立。</div>
+  </section>
+
+  <footer class="footer">
+    <span>趨勢交易分析工具 · 獨立圖表 · 圖表智能體設定引導（資料整理：2026-12-23）</span>
+    <span><a class="back" href="/lw-lab.html">← 返回獨立圖表</a></span>
+  </footer>
+</main>
+</body>
+</html>

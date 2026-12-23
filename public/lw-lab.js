@@ -949,7 +949,22 @@
   }
 
   // ---------- 圖表智能體抽屜 ----------
-  var AGENT_WELCOME = '你好，我是獨立圖表的圖表智能體。我會依目前載入的 K 線與技術指標（趨勢、動能、量能、波動、關鍵價位）回答問題；未設定 AI 模型時以本機規則分析，設定金鑰後可改用外部模型對話。\n可以點下方快速提問，或直接輸入你的問題。';
+  var AGENT_WELCOME = '你好，我是獨立圖表的圖表智能體。我會依目前載入的 K 線與技術指標（趨勢、動能、量能、波動、關鍵價位）回答問題；未設定 AI 模型時以本機規則分析，設定金鑰後可改用外部模型對話。\n可以點下方快速提問，或直接輸入你的問題。需要申請免費 API 金鑰或設定步驟，請看下方「AI 模型設定」內的「設定引導教學與免費 API 站點」。';
+  var PROVIDER_HINTS = {
+    openai: 'OpenAI 官方 API（付費，需綁定付款方式）。',
+    gemini: 'Google AI Studio 提供免費額度（免綁卡、部分地區不支援）；申請金鑰與免費模型清單見教學。',
+    groq: 'Groq 免綁卡、限速免費，回應快；申請金鑰與建議模型見教學。',
+    openrouter: 'OpenRouter 有標示 :free 的免費模型（每日上限）；申請金鑰與免費模型清單見教學。',
+    ollama: 'Ollama 在本機執行模型，完全免費、可離線；先安裝並 ollama pull 模型，金鑰欄填任意字串即可。',
+    anthropic: 'Anthropic Claude API（付費）。',
+    custom: '自訂 OpenAI 相容端點；可填 Cloudflare Workers AI、Pollinations、SiliconFlow 等免費站點，詳見教學。'
+  };
+  function updateProviderHint() {
+    var el = $('lab-agent-provider-hint'), sel = $('lab-agent-provider');
+    if (!el) return;
+    var id = sel ? sel.value : '';
+    el.textContent = PROVIDER_HINTS[id] || '';
+  }
   function agentContextText() {
     var m = state.meta;
     return m ? ((m.name && m.name !== m.symbol ? m.name + ' ' : '') + m.symbol + ' · ' + (INTERVAL_LABEL[state.interval] || state.interval)) : '';
@@ -980,6 +995,7 @@
     if (base) base.value = cfg.baseUrl || '';
     if (model) model.value = cfg.model || '';
     if (key) { key.value = ''; key.placeholder = cfg.hasKey ? ('已儲存 ' + cfg.keyMasked + '（留空表示不變更）') : '尚未設定'; }
+    updateProviderHint();
     updateAgentFoot();
   }
   function loadAgentConfig() {
@@ -1132,6 +1148,7 @@
       var base = $('lab-agent-base'), model = $('lab-agent-model');
       if (base) base.value = p.defaultBaseUrl || '';
       if (model) model.value = p.defaultModel || '';
+      updateProviderHint();
       setAgentConfigMsg('', false);
     });
     var saveBtn = $('lab-agent-save'); if (saveBtn) saveBtn.addEventListener('click', function () { saveAgentConfig(false); });

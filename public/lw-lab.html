@@ -185,6 +185,9 @@
   .lab-agent-settings summary { cursor: pointer; padding: 5px 0; color: var(--muted); }
   .lab-agent-config { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
   .lab-agent-config .lab-field select, .lab-agent-config .lab-field input { height: 26px; padding: 0 7px; font-size: 12px; width: 100%; }
+  .lab-agent-guide { display: flex; flex-direction: column; gap: 4px; }
+  .lab-agent-guide a { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; padding: 4px 9px; border-radius: 6px; border: 1px solid rgba(82, 229, 255, .45); background: rgba(82, 229, 255, .1); color: var(--primary-bright); text-decoration: none; font-size: 11.5px; font-weight: 700; }
+  .lab-agent-guide a:hover { background: rgba(82, 229, 255, .2); border-color: var(--primary); }
   .lab-agent-config-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .lab-agent-config-msg { font-size: 11.5px; color: var(--ok); }
   .lab-agent-config-msg.err { color: var(--err); }
@@ -267,9 +270,11 @@
     <button type="submit" class="lab-btn lab-primary lab-small" id="lab-agent-send">送出</button>
   </form>
   <details class="lab-agent-settings" id="lab-agent-settings">
-    <summary>AI 模型設定（選填，未設定時使用本機分析）</summary>
+    <summary>AI 模型設定（選填；未設定時使用本機分析，可選免費站點）</summary>
     <div class="lab-agent-config">
+      <div class="lab-agent-guide"><a href="/lw-lab-agent-guide.html" target="_blank" rel="noopener" id="lab-agent-guide-link">設定引導教學與免費 API 站點 ↗</a></div>
       <label class="lab-field"><span>供應商</span><select id="lab-agent-provider" aria-label="AI 模型供應商"></select></label>
+      <div class="lab-note" id="lab-agent-provider-hint"></div>
       <label class="lab-field"><span>API 端點</span><input type="text" id="lab-agent-base" placeholder="https://api.openai.com/v1" spellcheck="false"></label>
       <label class="lab-field"><span>模型</span><input type="text" id="lab-agent-model" placeholder="gpt-4.1-mini" spellcheck="false"></label>
       <label class="lab-field"><span>API 金鑰（只存本機）</span><input type="password" id="lab-agent-key" placeholder="尚未設定" autocomplete="off"></label>

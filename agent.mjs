@@ -6,7 +6,10 @@ import { MarketError } from './market-data.mjs';
 
 const PROVIDERS = {
   openai: { label: 'OpenAI（GPT）', protocol: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini' },
-  gemini: { label: 'Google Gemini（OpenAI 相容）', protocol: 'openai', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.0-flash' },
+  gemini: { label: 'Google Gemini（免費額度）', protocol: 'openai', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash-lite' },
+  groq: { label: 'Groq（免費額度）', protocol: 'openai', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
+  openrouter: { label: 'OpenRouter（免費模型 :free）', protocol: 'openai', baseUrl: 'https://openrouter.ai/api/v1', model: 'meta-llama/llama-3.3-70b-instruct:free' },
+  ollama: { label: 'Ollama（本機免費）', protocol: 'openai', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3:8b' },
   anthropic: { label: 'Anthropic（Claude）', protocol: 'anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-4-5' },
   custom: { label: '自訂（OpenAI 相容）', protocol: 'openai', baseUrl: '', model: '' }
 };
