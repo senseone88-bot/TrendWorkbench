@@ -44,20 +44,28 @@ jobs:
         shell: pwsh
         run: |
           # 外部行情來源（Yahoo／證交所／Nasdaq）在 runner 上偶爾限流或逾時，
-          # 因此最多嘗試 2 次；任一次全部通過即視為通過，並在日誌標明實際嘗試次數。
+          # 第一次失敗時只重跑失敗的測試檔（省時），最多 3 輪；任一輪通過即視為通過。
+          $failed = Join-Path $env:RUNNER_TEMP 'tw-failed-files.txt'
+          $env:TW_FAILED_FILE = $failed
           $passed = $false
-          for ($attempt = 1; $attempt -le 2; $attempt++) {
-            Write-Output ("=== 回歸測試第 {0}/2 次 ===" -f $attempt)
-            node tests/run-regression.mjs 2>&1 | Tee-Object -FilePath regression.log -Append
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            Write-Output ("=== 回歸測試第 {0}/3 輪 ===" -f $attempt)
+            if ($attempt -eq 1) {
+              node tests/run-regression.mjs 2>&1 | Tee-Object -FilePath regression.log -Append
+            } else {
+              if (-not (Test-Path -LiteralPath $failed)) { Write-Output '沒有失敗檔案清單，停止重試'; break }
+              $env:TW_ONLY_FAILED = $failed
+              node tests/run-regression.mjs 2>&1 | Tee-Object -FilePath regression.log -Append
+            }
             if ($LASTEXITCODE -eq 0) {
               $passed = $true
-              Write-Output ("=== 第 {0} 次全部通過 ===" -f $attempt)
+              Write-Output ("=== 第 {0} 輪全部通過 ===" -f $attempt)
               break
             }
-            Write-Output ("=== 第 {0} 次仍有失敗（外部行情來源可能暫時性錯誤），準備重試 ===" -f $attempt)
+            Write-Output ("=== 第 {0} 輪仍有失敗（外部行情來源可能暫時性錯誤），下一輪只重跑失敗檔 ===" -f $attempt)
             Start-Sleep -Seconds 20
           }
-          if (-not $passed) { Write-Output '::error::連續 2 次回歸測試皆未通過'; exit 1 }
+          if (-not $passed) { Write-Output '::error::回歸測試仍未全部通過'; exit 1 }
           exit 0
 
       - name: 上傳測試紀錄

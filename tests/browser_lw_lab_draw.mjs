@@ -33,7 +33,12 @@ try {
   ev = async expr => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result?.value; };
   waitEval = async (expr, ok, tries=60, ms=500) => { let v=null; for (let i=0;i<tries;i++){ await delay(ms); try { v = await ev(expr); } catch {} if (ok(v)) return v; } return v; };
 
-  await waitEval('window.__lwLab && __lwLab.snapshot()', v => v && v.candles > 0 && !v.loading, 80, 500);
+  await waitEval('window.__lwLab && __lwLab.snapshot()', v => v && v.candles > 0 && !v.loading, 120, 500);
+  if (!await ev('window.__lwLab && __lwLab.snapshot().candles > 0').catch(() => false)) {
+    // 上游暫時逾時時按一次重新載入再等，避免單次網路抖動就判定失敗
+    await ev('(()=>{ const b=document.getElementById("lab-reload"); if(b) b.click(); })()').catch(()=>{});
+    await waitEval('window.__lwLab && __lwLab.snapshot()', v => v && v.candles > 0 && !v.loading, 120, 500);
+  }
   const snap = await ev('__lwLab.snapshot()');
   check('lab page loaded with K-line data', !!snap && snap.candles >= 800 && snap.errors.length === 0, JSON.stringify({candles: snap && snap.candles, errors: snap && snap.errors}).slice(0, 200));
 

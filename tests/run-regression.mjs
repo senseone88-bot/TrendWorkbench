@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,15 +17,25 @@ export const LIST = [
 ];
 
 const filter = process.argv[2] || '';
+// TW_ONLY_FAILED：指定檔案清單時只跑清單內的測試檔（CI 重試只跑失敗檔，省時）
+const onlyFailedPath = process.env.TW_ONLY_FAILED || '';
+let restrict = null;
+if (onlyFailedPath) {
+  try { restrict = new Set(readFileSync(onlyFailedPath, 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean)); }
+  catch { restrict = null; }
+}
+const failedFilePath = process.env.TW_FAILED_FILE || '';
 let failed = 0, ran = 0;
+const failedFiles = [];
 for (const f of LIST) {
   if (filter && !f.includes(filter)) continue;
+  if (restrict && !restrict.has(f)) continue;
   ran++;
-  const r = spawnSync(NODE, [join(HERE, f)], { encoding: 'utf8', timeout: 600000, windowsHide: true, cwd: ROOT });
+  const r = spawnSync(NODE, [join(HERE, f)], { encoding: 'utf8', timeout: 420000, windowsHide: true, cwd: ROOT });
   const out = (r.stdout || '') + (r.stderr || '');
   const sum = (out.split(/\r?\n/).filter(l => l.includes('SUMMARY'))).pop() || (out.split(/\r?\n/).filter(Boolean).pop() || '');
   const ok = r.status === 0;
-  if (!ok) failed++;
+  if (!ok) { failed++; failedFiles.push(f); }
   console.log('[' + (ok ? 'OK  ' : 'FAIL') + '] ' + f.padEnd(28) + ' ' + sum.trim());
   if (!ok) {
     // 失敗時列出所有 FAIL／例外行，並附上檔尾內容，方便定位上游限流或時序問題
@@ -35,4 +46,5 @@ for (const f of LIST) {
   }
 }
 console.log('REGRESSION_FILES=' + ran + ' FAILED_FILES=' + failed);
+if (failedFilePath) { try { writeFileSync(failedFilePath, failedFiles.join('\n')); } catch {} }
 process.exit(failed ? 1 : 0);

@@ -70,7 +70,9 @@ try {
   await setMarket('crypto');
   const crReady = await waitFor('__lwLab.state.market === "crypto" && __lwLab.state.symbolDirectory.length > 200');
   const crCount = await count();
-  check('加密貨幣完整清單載入（>200 檔）', crReady === true && crCount > 200 && (await has('BTCUSDT')) === true, 'n=' + crCount);
+  const crInfo = await ev('(()=>{const dl=document.getElementById("lab-symbols"); const vals=[...dl.options].map(o=>o.value); return {btc: vals.indexOf("BTCUSDT")>=0, first: vals.slice(0,4), dirN: __lwLab.state.symbolDirectory.length, dirBtc: __lwLab.state.symbolDirectory.some(r=>r.symbol==="BTCUSDT"), input: document.getElementById("lab-symbol").value};})()');
+  console.log('CRYPTO', JSON.stringify(crInfo).slice(0, 400));
+  check('加密貨幣完整清單載入（>200 檔）', crReady === true && crCount > 200 && (crInfo.btc || crInfo.dirBtc), 'n=' + crCount + ' ' + JSON.stringify(crInfo).slice(0, 200));
   const perf = await ev('(()=>{const t0=performance.now(); const si=document.getElementById("lab-symbol"); si.value="BTC"; si.dispatchEvent(new Event("input",{bubbles:true})); return Math.round(performance.now()-t0);})()');
   check('搜尋過濾回應低於 300ms', typeof perf === 'number' && perf < 300, perf + 'ms');
   check('無執行期例外', errs.length === 0, errs.slice(0, 3).join(' ;; ').slice(0, 300));

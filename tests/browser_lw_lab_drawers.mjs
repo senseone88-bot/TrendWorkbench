@@ -32,7 +32,12 @@ try {
   const ev = async expr => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result?.value; };
   const waitEval = async (expr, ok, tries=60, ms=500) => { let v=null; for (let i=0;i<tries;i++){ await delay(ms); try { v = await ev(expr); } catch {} if (ok(v)) return v; } return v; };
   let snap = null;
-  for (let i=0;i<60;i++) { await delay(500); try { snap = await ev('window.__lwLab ? __lwLab.snapshot() : null'); } catch {} if (snap && snap.candles > 0 && !snap.loading) break; }
+  for (let i=0;i<120;i++) { await delay(500); try { snap = await ev('window.__lwLab ? __lwLab.snapshot() : null'); } catch {} if (snap && snap.candles > 0 && !snap.loading) break; }
+  if (!snap || snap.candles === 0) {
+    // 上游暫時逾時時按一次重新載入再等，避免單次網路抖動就判定失敗
+    await ev('(()=>{ const b=document.getElementById("lab-reload"); if(b) b.click(); })()').catch(()=>{});
+    for (let i=0;i<120;i++) { await delay(500); try { snap = await ev('window.__lwLab ? __lwLab.snapshot() : null'); } catch {} if (snap && snap.candles > 0 && !snap.loading) break; }
+  }
   check('lab page loaded with indicators', !!snap && snap.candles > 0 && snap.errors.length === 0);
   const btns = await ev('({news: !!document.getElementById("lab-news-toggle"), agent: !!document.getElementById("lab-agent-toggle"), newsText: document.getElementById("lab-news-toggle")?.innerText.trim(), agentText: document.getElementById("lab-agent-toggle")?.innerText.trim()})');
   check('header has 新聞 and 智能體 buttons', btns && btns.news && btns.agent && btns.newsText === '新聞' && btns.agentText === '智能體', JSON.stringify(btns));
@@ -223,8 +228,9 @@ try {
   console.log('GUIDE-BACK', JSON.stringify(gb));
   check('guide page has 返回上一頁 button and 返回獨立圖表 link', gb && gb.exists && gb.text.includes('返回上一頁') && gb.href === '/lw-lab.html' && gb.h >= 26, JSON.stringify(gb));
   await ev('document.getElementById("guide-back").click()');
-  await delay(3500);
-  const backPath = await ev('location.pathname + " | " + document.title');
+  // 以輪詢等待導覽完成：慢速環境下固定延遲會過早判定
+  let backPath = '';
+  for (let i=0;i<40;i++) { await delay(500); try { backPath = await ev('location.pathname + " | " + document.title'); } catch {} if (backPath && backPath.indexOf('/lw-lab.html') === 0) break; }
   check('guide 返回上一頁 returns to independent chart', !!backPath && backPath.startsWith('/lw-lab.html') && backPath.includes('獨立圖表'), backPath);
   check('no runtime exceptions on lab page (news/agent/guide)', errs.length === 0, errs.slice(0,3).join(' ;; ').slice(0, 300));
 } catch (e) { console.log('TEST ERROR', e && e.stack || e); out.push(['FAIL','exception',String(e)]); }

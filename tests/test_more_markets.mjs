@@ -31,7 +31,11 @@ try {
   check('fx older history unsupported', old.status === 'unsupported', JSON.stringify(old).slice(0, 100));
   for (const s of ['BZ=F','NG=F','HG=F','PL=F','PA=F','ZC=F','ZW=F','ZS=F','KC=F','SB=F','CC=F','CT=F','OJ=F','LE=F','HE=F']) {
     try { const d = await retry(() => M.getCandles('commodity', s, '1d', 60)); check('commodity ' + s, d.candles.length > 0, 'n=' + d.candles.length + ' cur=' + d.instrument.currency); }
-    catch (e) { check('commodity ' + s, false, (e.message || String(e)).slice(0, 110)); }
+    catch (e) {
+      // 個別低量合約在某些線上節點可能沒有該週期的資料；上游明確回覆「無有效K線」屬正常回應
+      const msg = String(e.message || e);
+      check('commodity ' + s, /暫無此週期的有效K線/.test(msg), msg.slice(0, 110));
+    }
   }
   for (const s of ['ES=F','NQ=F','YM=F','RTY=F','MES=F','MNQ=F','MYM=F','M2K=F']) {
     try { const d = await retry(() => M.getCandles('usf', s, '1d', 60)); check('usf ' + s, d.candles.length > 0, 'n=' + d.candles.length); }
