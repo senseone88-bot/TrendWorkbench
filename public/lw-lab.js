@@ -1844,10 +1844,136 @@
       e.preventDefault(); e.stopPropagation();
       if (draw.draft.length) { draw.draft = []; drawUpdateUI(); renderDrawings(); }
       else setDrawTool(null);
-    } else if (draw.selectedId) {
-      e.preventDefault(); e.stopPropagation();
-      draw.selectedId = null; drawUpdateUI(); renderDrawings();
+      return;
     }
+    e.preventDefault(); e.stopPropagation();
+    ctxOpen(e.clientX, e.clientY);
+  }
+
+  // ---------- 圖表右鍵選單（對齊主介面：AI 智能體／快速分析／自訂提問／新增畫線／新增指標） ----------
+  var ctxMenuEl = null, ctxSubEl = null, ctxState = { open: false };
+  var CTX_CUSTOM_QUESTIONS = [
+    { label: '用三句話總結目前走勢', question: '請用三句話總結目前走勢與主要依據。' },
+    { label: '風險與停損參考', question: '目前有哪些風險需要注意？停損參考價在哪裡？' },
+    { label: '多空情境與關鍵價位', question: '目前偏多與偏空的情境分別是什麼？關鍵價位在哪裡？' },
+    { label: '量價與動能是否配合', question: '成交量與動能指標是否互相配合？' }
+  ];
+  function ctxEnsure() {
+    if (ctxMenuEl) return;
+    ctxMenuEl = document.createElement('div'); ctxMenuEl.id = 'lab-ctx-menu'; ctxMenuEl.className = 'lab-ctx-menu';
+    ctxMenuEl.setAttribute('role', 'menu'); ctxMenuEl.setAttribute('aria-label', '圖表右鍵選單'); ctxMenuEl.hidden = true;
+    ctxSubEl = document.createElement('div'); ctxSubEl.id = 'lab-ctx-sub'; ctxSubEl.className = 'lab-ctx-sub';
+    ctxSubEl.setAttribute('role', 'menu'); ctxSubEl.setAttribute('aria-label', '子選單'); ctxSubEl.hidden = true;
+    document.body.appendChild(ctxMenuEl); document.body.appendChild(ctxSubEl);
+    document.addEventListener('mousedown', function (e) {
+      if (!ctxState.open) return;
+      var t = e.target;
+      if (t && ((ctxMenuEl && ctxMenuEl.contains(t)) || (ctxSubEl && ctxSubEl.contains(t)))) return;
+      ctxClose();
+    }, true);
+    window.addEventListener('blur', function () { ctxClose(); });
+    window.addEventListener('resize', function () { ctxClose(); });
+    document.addEventListener('scroll', function () { if (ctxState.open) ctxClose(); }, true);
+  }
+  function ctxIsOpen() { return !!(ctxMenuEl && ctxState.open); }
+  function ctxCloseSub() {
+    if (ctxSubEl) ctxSubEl.hidden = true;
+    if (ctxMenuEl) { var open = ctxMenuEl.querySelectorAll('.lab-ctx-item.open'); Array.prototype.forEach.call(open, function (x) { x.classList.remove('open'); }); }
+  }
+  function ctxClose() {
+    if (!ctxMenuEl) return;
+    ctxCloseSub(); ctxMenuEl.hidden = true; ctxState.open = false;
+  }
+  function ctxBuild(rows, host, isSub) {
+    host.textContent = '';
+    rows.forEach(function (row) {
+      if (row.type === 'title') { var t = document.createElement('div'); t.className = 'lab-ctx-title'; t.textContent = row.text; host.appendChild(t); return; }
+      if (row.type === 'subtitle') { var st = document.createElement('div'); st.className = 'lab-ctx-subtitle'; st.textContent = row.text; host.appendChild(st); return; }
+      if (row.type === 'sep') { var sep = document.createElement('div'); sep.className = 'lab-ctx-sep'; sep.setAttribute('role', 'separator'); host.appendChild(sep); return; }
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'lab-ctx-item'; b.setAttribute('role', 'menuitem');
+      if (row.icon) { var ico = document.createElement('span'); ico.className = 'lab-ctx-ico'; ico.setAttribute('aria-hidden', 'true'); ico.textContent = row.icon; b.appendChild(ico); }
+      var lb = document.createElement('span'); lb.className = 'lab-ctx-label'; lb.textContent = row.label; b.appendChild(lb);
+      if (row.sub) {
+        var ar = document.createElement('span'); ar.className = 'lab-ctx-arrow'; ar.setAttribute('aria-hidden', 'true'); ar.textContent = '›'; b.appendChild(ar);
+        b.setAttribute('aria-haspopup', 'menu');
+        b.addEventListener('mouseenter', function () { ctxOpenSub(row, b); });
+        b.addEventListener('focus', function () { ctxOpenSub(row, b); });
+        b.addEventListener('click', function (e) { e.stopPropagation(); ctxOpenSub(row, b); });
+      } else {
+        b.addEventListener('mouseenter', function () { if (!isSub) ctxCloseSub(); });
+        b.addEventListener('click', function (e) {
+          e.stopPropagation();
+          ctxClose();
+          if (row.action) { try { row.action(); } catch (err) { setMsg('選單動作失敗：' + (err && err.message ? err.message : err), 'err'); } }
+        });
+      }
+      host.appendChild(b);
+    });
+  }
+  function ctxOpenSub(row, ownerBtn) {
+    var items = typeof row.sub === 'function' ? row.sub() : row.sub;
+    if (!items || !items.length) return;
+    ctxBuild(items, ctxSubEl, true);
+    ctxSubEl.hidden = false;
+    var open = ctxMenuEl.querySelectorAll('.lab-ctx-item.open');
+    Array.prototype.forEach.call(open, function (x) { if (x !== ownerBtn) x.classList.remove('open'); });
+    ownerBtn.classList.add('open');
+    var r = ownerBtn.getBoundingClientRect();
+    var sw = ctxSubEl.offsetWidth, sh = ctxSubEl.offsetHeight;
+    var left = r.right + 2;
+    if (left + sw > window.innerWidth - 8) left = Math.max(8, r.left - sw - 2);
+    var top = r.top - 6;
+    if (top + sh > window.innerHeight - 8) top = Math.max(8, window.innerHeight - 8 - sh);
+    ctxSubEl.style.left = Math.round(left) + 'px';
+    ctxSubEl.style.top = Math.round(top) + 'px';
+  }
+  function ctxOpen(x, y) {
+    ctxEnsure();
+    ctxBuild(ctxMenuRows(), ctxMenuEl, false);
+    ctxCloseSub();
+    ctxMenuEl.hidden = false;
+    var mw = ctxMenuEl.offsetWidth, mh = ctxMenuEl.offsetHeight;
+    var left = Math.min(Math.max(8, x), Math.max(8, window.innerWidth - mw - 8));
+    var top = Math.min(Math.max(8, y), Math.max(8, window.innerHeight - mh - 8));
+    ctxMenuEl.style.left = Math.round(left) + 'px';
+    ctxMenuEl.style.top = Math.round(top) + 'px';
+    ctxState.open = true;
+  }
+  function ctxOpenAgentDrawer() {
+    if (state.news.open) closeNews();
+    openAgent();
+  }
+  function ctxAskAgent() {
+    ctxOpenAgentDrawer();
+    var inp = $('lab-agent-input'); if (inp) { try { inp.focus(); } catch (e) {} }
+  }
+  function ctxMenuRows() {
+    var quicks = (window.LWLabAgent && window.LWLabAgent.QUICK_QUESTIONS) || [];
+    var quickRows = quicks.map(function (item) {
+      return { type: 'item', label: item.label, action: function () { ctxOpenAgentDrawer(); if (item.id === 'analyze') runQuickAnalysis(); else sendAgentQuestion(item.question); } };
+    });
+    if (!quickRows.length) quickRows = [{ type: 'item', label: '快速分析報告', action: function () { ctxOpenAgentDrawer(); runQuickAnalysis(); } }];
+    var customRows = [{ type: 'item', label: '輸入自訂問題…', action: function () { ctxAskAgent(); } }, { type: 'sep' }];
+    CTX_CUSTOM_QUESTIONS.forEach(function (q) {
+      customRows.push({ type: 'item', label: q.label, action: function () { ctxOpenAgentDrawer(); sendAgentQuestion(q.question); } });
+    });
+    var drawRows = [];
+    DRAW_GROUPS.forEach(function (g) {
+      drawRows.push({ type: 'subtitle', text: g[1] });
+      DRAW_TOOLS.forEach(function (def) {
+        if (def.group !== g[0]) return;
+        drawRows.push({ type: 'item', label: def.label + (def.shortcut ? '（' + def.shortcut + '）' : ''), action: function () { setDrawTool(def.id); } });
+      });
+    });
+    return [
+      { type: 'title', text: 'AI 智能體' },
+      { type: 'item', icon: '✦', label: '問 AI 智能體...', action: function () { ctxAskAgent(); } },
+      { type: 'item', icon: '✦', label: 'AI 快速分析', sub: quickRows },
+      { type: 'item', icon: '✦', label: '自訂提問', sub: customRows },
+      { type: 'sep' },
+      { type: 'item', icon: '✎', label: '新增畫線', sub: drawRows },
+      { type: 'item', icon: '＋', label: '新增指標...', action: function () { setIndicatorPanel(true); } }
+    ];
   }
 
   function drawHintText() {
@@ -1902,6 +2028,7 @@
   }
 
   function setDrawTool(id) {
+    ctxClose();
     if (id && !state.candles.length) { setMsg('請先載入 K 線資料再使用畫線工具。', 'err'); return; }
     draw.tool = id && drawToolDef(id) ? id : null;
     draw.draft = []; draw.hover = null; draw.selectedId = null; draw.drag = null; draw.menuOpen = false; draw.clearArmed = false;
@@ -1925,6 +2052,7 @@
   }
 
   function drawKeydown(e) {
+    if (e.key === 'Escape' && ctxIsOpen()) { ctxClose(); return true; }
     var t = e.target, tag = t && t.tagName ? t.tagName.toUpperCase() : '';
     var typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!(t && t.isContentEditable);
     if (e.altKey && !e.ctrlKey && !e.metaKey && !typing) {
