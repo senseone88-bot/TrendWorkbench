@@ -132,16 +132,16 @@ server.mjs ──── 路由 / 安全閘門 / gzip / 靜態檔案 / Session �
 
 ### 一般使用者
 
-1. 取得安裝檔 `趨勢交易分析工具-Setup-<版本>-git<commit>.exe`（由 `installer/build_installer.ps1` 產出）
-2. 執行安裝。可用命令列靜默安裝：
+1. 取得安裝檔 `TrendWorkbench-<版本>-Setup-x64.msi`（由 `installer/build_installer.ps1` 產出）
+2. 雙擊安裝檔，於安裝精靈按「安裝」。安裝位置為 `%LOCALAPPDATA%\Programs\趨勢交易分析工具`（每使用者安裝，**不需系統管理員權限**）。命令列靜默安裝：
    ```
-   TrendWorkbench-3.11.3-xxxxxxx.exe --silent --no-launch
+   msiexec /i TrendWorkbench-3.11.6-Setup-x64.msi /qn
    ```
-3. 啟動 `啟動.exe`（或 `launcher.ps1`）：自動啟動本機服務並以 Microsoft Edge 開啟獨立視窗
+3. 從桌面或開始功能表的「趨勢交易分析工具」捷徑啟動（捷徑指向安裝資料夾內的 `啟動.cmd`）：自動啟動本機服務並以 Microsoft Edge 開啟獨立視窗
 4. 需要留意
    - 程式資料夾必須**可寫入**（模擬帳戶、警示設定、試驗紀錄都存在 `data/`）
    - 線上行情需要網路；**關閉工作台視窗後本機行情服務會自動退出**
-   - `停止本機服務.ps1` 可手動停止服務；`卸載.exe` 為解除安裝
+   - `停止本機服務.ps1` 可手動停止服務；解除安裝請用「設定 → 應用程式 → 已安裝的應用程式 → 趨勢交易分析工具 → 解除安裝」
 
 ### 開發者（從原始碼執行）
 
@@ -174,7 +174,7 @@ node server.mjs --port 43137
 ### 執行測試
 
 ```powershell
-# 完整回歸（23 個測試檔，逐一執行並彙整結果）
+# 完整回歸（24 個測試檔，逐一執行並彙整結果）
 node tests/run-regression.mjs
 
 # 只跑檔名含關鍵字者
@@ -193,9 +193,9 @@ node tests/browser_lw_lab.mjs
 
 | 工作 | 觸發 | 內容 |
 |---|---|---|
-| 回歸測試 | push / PR / 手動 | Windows + Node 24 執行 `node tests/run-regression.mjs`（23 個測試檔）。失敗時最多重試 3 輪，**第 2／3 輪只重跑失敗的測試檔**（外部行情來源可能暫時性失敗），**任一輪全部通過即視為通過**，並上傳 `regression.log` 為 artifact（失敗時會列出所有失敗斷言） |
-| 安裝檔建置 | push / PR / 手動 | 下載與隨附版本一致的 Node 執行環境（僅取 `node.exe`）後建置 Windows 安裝檔，並驗證 **小於 35,000,000 bytes**，產物以 artifact 上傳 |
-| 建立 Release 並附上安裝檔 | 僅 `v*` 標籤 | 與測試工作並行，**安裝檔建置成功且通過大小守門後**立即執行：把產物改名為 `TrendWorkbench-<版本>-Setup-x64.exe` 並自動建立 GitHub Release（Release 已存在則改為覆蓋附件） |
+| 回歸測試 | push / PR / 手動 | Windows + Node 24 執行 `node tests/run-regression.mjs`（24 個測試檔）。失敗時最多重試 3 輪，**第 2／3 輪只重跑失敗的測試檔**（外部行情來源可能暫時性失敗），**任一輪全部通過即視為通過**，並上傳 `regression.log` 為 artifact（失敗時會列出所有失敗斷言） |
+| 安裝檔建置 | push / PR / 手動 | 下載與隨附版本一致的 Node 執行環境（僅取 `node.exe`）與官方 WiX 工具鏈後，以 Windows Installer（MSI）建置安裝檔，並驗證 **小於 35,000,000 bytes**，產物以 artifact 上傳 |
+| 建立 Release 並附上安裝檔 | 僅 `v*` 標籤 | 與測試工作並行，**安裝檔建置成功且通過大小守門後**立即執行：把產物改名為 `TrendWorkbench-<版本>-Setup-x64.msi` 並自動建立 GitHub Release（Release 已存在則改為覆蓋附件） |
 
 手動觸發：
 
@@ -216,7 +216,7 @@ git push origin main
 git push origin v3.11.5
 ```
 
-> Release 附件檔名為 `TrendWorkbench-<版本>-Setup-x64.exe`，同樣受 **35,000,000 bytes** 守門保護。
+> Release 附件檔名為 `TrendWorkbench-<版本>-Setup-x64.msi`，同樣受 **35,000,000 bytes** 守門保護。
 >
 > 自動發佈的**硬性關卡是「安裝檔建置成功且通過大小守門」**，發佈工作只依賴建置工作、不等待回歸測試（否則會被外部行情來源的網路失敗卡住約 30 分鐘）。回歸測試在 GitHub runner 上常因外部行情來源（Yahoo／證交所／Nasdaq）可用性不足而失敗（與本機執行結果不同），其結果仍會呈現於同一個 CI 頁面；本機回歸仍應跑過後再打標籤。
 >
@@ -258,20 +258,21 @@ updates:
 
 同步更新 `build-info.json` 與 `server.mjs` 的 `/health` 版本號。
 
-### 建置 Windows 安裝檔
+### 建置 Windows 安裝檔（MSI）
 
 ```powershell
-.\installer\build_installer.ps1 -OutputPath '.\installer\out\TrendWorkbench-3.11.5-xxxxxxx.exe'
+.\installer\build_installer.ps1 -OutputPath '.\installer\out\TrendWorkbench-3.11.6-Setup-x64.msi'
 ```
 
 前置條件：
 
-- **.NET Framework C# 編譯器**（`csc.exe`，Windows 內建）
-- **Python 3**（用於 `installer/pack_payload.py` 打包載荷；找不到 `python` 時會退回 `PATH`）
+- **WiX Toolset v6**（用於打包 Windows Installer 套件）。本機沒裝時，建置腳本會自動下載官方可攜版 CLI（`wix-cli-x64.msi`）並以行政安裝解壓到 `%LOCALAPPDATA%\TrendWorkbenchTools\wix`，不修改系統；也可用 `-WixPath <wix.exe 路徑>` 指定既有版本。
+
+安裝檔以 **MSI（Windows Installer）** 形式產出：安裝由微軟簽章的 `msiexec.exe` 執行，套件內容只有已簽章的 `node.exe` 與純腳本檔，**不含任何自撰執行檔**（端點防毒軟體的機器學習啟發式掃描會把未簽章的自撰安裝程式判為 Heuristic Virus 並刪除）。
 
 打包流程會自動排除 `.git`、使用者資料（`data/`、`logs/`、`圖/`）、安裝產物（`安裝檔/`）與開發用檔（`tests/`、`installer/`），並把建置資訊寫入載荷內的 `build-info.json`。
 
-> ⚠️ 安裝檔必須 **小於 35,000,000 bytes**，部分安全軟體會清除超過 35MB 的執行檔。
+> ⚠️ 安裝檔必須 **小於 35,000,000 bytes**，部分安全軟體會清除超過 35MB 的檔案。
 
 ### 完整出包流程
 
@@ -281,16 +282,16 @@ git add -A
 .\installer\bump_version.ps1 -Part patch -Commit -Tag -Message 'v3.11.5: 說明'
 
 # 2. 建置
-.\installer\build_installer.ps1 -OutputPath '.\installer\out\TrendWorkbench-3.11.5-xxxxxxx.exe'
+.\installer\build_installer.ps1 -OutputPath '.\installer\out\TrendWorkbench-3.11.6-Setup-x64.msi'
 
 # 3. 部署到 Downloads（先寫暫存檔再置換，避免半檔）
-Copy-Item .\installer\out\TrendWorkbench-3.11.5-xxxxxxx.exe "$env:USERPROFILE\Downloads\趨勢交易分析工具-Setup-3.11.5-xxxxxxx.exe" -Force
+Copy-Item .\installer\out\TrendWorkbench-3.11.6-Setup-x64.msi "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.6-Setup-x64.msi" -Force
 
 # 4. 靜默安裝
-Start-Process -FilePath "$env:USERPROFILE\Downloads\趨勢交易分析工具-Setup-3.11.5-xxxxxxx.exe" -ArgumentList '--silent','--no-launch' -Wait
+Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i', "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.6-Setup-x64.msi", '/qn' -Wait
 
 # 5. 驗證
-Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\趨勢交易分析工具-Setup-3.11.5-xxxxxxx.exe"
+Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.6-Setup-x64.msi"
 ```
 
 ---
@@ -330,7 +331,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\趨勢交易分析工
 
 ## 測試套件
 
-`tests/run-regression.mjs` 會逐一執行下列測試並彙整結果（目前 **23 個檔案全綠**）。
+`tests/run-regression.mjs` 會逐一執行下列測試並彙整結果（目前 **24 個檔案全綠**）。
 
 | 測試檔 | 覆蓋內容 |
 |---|---|
@@ -346,6 +347,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\趨勢交易分析工
 | `test_lw_assets.mjs` | 靜態資產與前端檔案 |
 | `test_remove_cn.mjs` | 簡體字串移除 |
 | `test_symbols_api.mjs` | 完整標的清單（含權證排除） |
+| `test_installer_av.mjs` | 安裝檔防毒誤報防護（改用 Windows Installer 套件、不內嵌自撰執行檔、不以 powershell 啟動腳本） |
 | `browser_lw_lab.mjs` | 獨立圖表頁（無頭 Chrome） |
 | `browser_lw_lab_draw.mjs` | 畫線工具 |
 | `browser_lw_lab_drawers.mjs` | 指標面板 |
@@ -372,8 +374,8 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\趨勢交易分析工
 ├── agent.mjs               AI 智能體
 ├── news.mjs                新聞 / RSS
 ├── network-bootstrap.mjs   網路路由監看
-├── launcher.ps1            本機服務啟動器（啟動.exe 的腳本本體）
-├── 啟動.exe                桌面啟動器
+├── launcher.ps1            本機服務啟動器（PowerShell 版本）
+├── 啟動.cmd                啟動捷徑目標（啟動本機服務並開啟 Edge 視窗）
 ├── 停止本機服務.ps1        手動停止本機服務
 ├── public/                 前端（無建置步驟）
 │   ├── index.html, app.js, style.css          主工作台
@@ -382,7 +384,9 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\趨勢交易分析工
 │   └── vendor/lightweight-charts.*            TradingView Lightweight Charts 5.4.0
 ├── meme-radar/             獨立子程式（GNU AGPL v3）
 ├── installer/              建置腳本（版號遞增／Windows 安裝檔）
-├── tests/                  測試套件（23 個檔案 + 回歸執行器）
+│   ├── build_installer.ps1   安裝檔建置（WiX → Windows Installer 套件 MSI）
+│   └── TrendWorkbench.wxs    MSI 定義（每使用者安裝、捷徑、解除安裝、清除舊版殘留）
+├── tests/                  測試套件（24 個檔案 + 回歸執行器）
 ├── runtime/                隨附的 Node.js 執行環境（不進版控，會打包進安裝檔）
 ├── data/                   本機狀態（模擬帳戶、警示設定、trials.csv、AI 設定）
 ├── logs/                   執行日誌
@@ -416,7 +420,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\趨勢交易分析工
 
 | 版本 | 重點 |
 |---|---|
-| 3.11.6 | 主介面圖表右鍵選單：新增「一鍵清除全部畫線」與「只清除〈標的〉的畫線」，清除後可一鍵復原。CI 韌性：Yahoo 取價序列化與限流重試、上游逾時放寬、獨立圖表切換市場不再重複載入、教學頁返回改為確定性導覽、切換市場時舊回應不再覆蓋新選擇、服務改以最後活動時間判斷閒置結束、美股完整清單改用 Nasdaq screener API（上游文字檔已改回 HTML 阻擋頁）、CI 失敗時最多重試 3 輪且後續輪次只重跑失敗檔；**主介面右鍵選單擴充為與獨立圖表相同**（問 AI 智能體／AI 快速分析／自訂提問／新增畫線／新增指標） |
+| 3.11.6 | 主介面圖表右鍵選單：新增「一鍵清除全部畫線」與「只清除〈標的〉的畫線」，清除後可一鍵復原。CI 韌性：Yahoo 取價序列化與限流重試、上游逾時放寬、獨立圖表切換市場不再重複載入、教學頁返回改為確定性導覽、切換市場時舊回應不再覆蓋新選擇、服務改以最後活動時間判斷閒置結束、美股完整清單改用 Nasdaq screener API（上游文字檔已改回 HTML 阻擋頁）、CI 失敗時最多重試 3 輪且後續輪次只重跑失敗檔；**主介面右鍵選單擴充為與獨立圖表相同**（問 AI 智能體／AI 快速分析／自訂提問／新增畫線／新增指標）；**安裝檔改用 Windows Installer（MSI）套件**：端點防毒軟體的機器學習啟發式掃描會把未簽章的自撰安裝執行檔判為 Heuristic Virus 並刪除，因此移除 XOR 混淆載荷、內嵌 .NET 安裝器、原生 Win32 啟動器與 `powershell.exe -ExecutionPolicy Bypass` 子行程，安裝改由微軟簽章的 `msiexec.exe` 執行（每使用者安裝、桌面與開始功能表捷徑、標準解除安裝流程） |
 | 3.11.5 | 新增 Dependabot 依賴更新；`v*` 標籤推送時由 CI 自動建置安裝檔並建立 Release（附 `TrendWorkbench-<版本>-Setup-x64.exe`）；加密清單改用 `data-api.binance.vision` 公開行情端點並加多端點後備（`api.binance.com` 會被地區封鎖） |
 | 3.11.3 | 移除獨立圖表標題列的 lightweight-charts 徽章 |
 | 3.11.2 | 移除獨立圖表頁的 lightweight-charts 版本字號 |

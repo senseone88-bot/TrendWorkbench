@@ -1,3 +1,49 @@
+# 安裝檔架構：改用 Windows Installer（MSI）套件（3.11.6）
+
+## 問題
+端點防毒軟體（如 Symantec Endpoint Protection）以機器學習啟發式掃描（Heur.AdvML）把
+`TrendWorkbench-<版本>-Setup-x64.exe` 判為 Heuristic Virus，動作為「Cleaned by deletion」，
+使用者在安裝過程中檔案就被刪除。
+
+## 實測結果（本機 Symantec Endpoint Protection 事件記錄）
+以 9 支探針逐項驗證後得到明確規則：
+
+| 產物 | 判定 |
+|---|---|
+| 未簽章 .NET 組件（即使只是顯示訊息方塊的 6KB 空殼） | **Heur.AdvML.B → 刪除** |
+| 由編譯器直接產出的原生 Win32 執行檔 | 未被判定（但被複製／解壓出來後即被刪） |
+| 7-Zip SFX 外殼（`7z.sfx`／`7zCon.sfx`，含 22MB 載荷） | 未被判定 |
+| 已簽章的 node.exe（OpenJS Foundation）及其副本 | 未被判定 |
+| 官方 7-Zip 與微軟簽章的 msiexec.exe | 未被判定 |
+
+關鍵推論：**只要安裝流程由第三方或微微軟官方的可執行檔執行，安裝包就不需要內含任何自撰的
+未簽章執行檔**，端點防毒軟體的 PE 啟發式規則也就無從命中。
+
+## 修正（最終定案）
+- **安裝檔格式**：改為 Windows Installer 套件（`.msi`），安裝由微軟簽章的 `msiexec.exe` 執行；
+  MSI 本身不是可執行檔，不會被 PE 啟發式規則命中。
+- **安裝定義**：`installer/TrendWorkbench.wxs`（WiX v6）。每使用者安裝（`Scope="perUser"`，
+  安裝到 `%LOCALAPPDATA%\Programs\趨勢交易分析工具`，不需系統管理員權限）、繁體中文字碼頁 950、
+  WixUI_Minimal 安裝精靈、桌面與開始功能表捷徑、解除安裝（Windows Installer 標準流程）。
+- **不內含自撰執行檔**：移除自撰 .NET 安裝器（`Installer.cs`／`Launcher.cs`／`RuntimeProvisioner.cs`）、
+  XOR 混淆載荷、`powershell.exe -ExecutionPolicy Bypass` 子行程，以及後續試作的原生 Win32 啟動器
+  （`installer/native/trend_setup.cpp`）與腳本式安裝器（`setup.ps1`）。套件內容只剩已簽章的
+  `runtime/node.exe` 與純腳本／資源檔。
+- **啟動**：桌面與開始功能表捷徑指向 `啟動.cmd` → `launcher.ps1`（啟動本機服務並開 Edge 視窗）。
+- **升級相容**：ProductCode 以「專案＋版本」推導固定 GUID（同版本重灌為覆蓋安裝，不會並存），
+  UpgradeCode 固定，跨版本由 MajorUpgrade 正常升級；安裝時會移除舊版 .NET 安裝器留下的
+  `啟動.exe`／`卸載.exe`（這兩個未簽章 PE 會被防毒軟體刪除）。
+- **node.exe 隨附**：安裝包內含 runtime/node.exe，離線也能安裝，不需連線下載。
+- **防護測試**：`tests/test_installer_av.mjs` 守住上述約束（MSI 定義、無自撰執行檔、不啟動 powershell）。
+
+## 實機驗證（2026-12-24）
+- 建置：`installer/out/TrendWorkbench-3.11.6-Setup-x64.msi`，27,021,312 bytes（小於 35MB 守門）
+- 靜默安裝（`msiexec /i ... /qn`）→ 結束碼 0；`/health` 回應正常（服務由安裝目錄的
+  `runtime/node.exe` 啟動）；桌面與開始功能表捷徑指向 `啟動.cmd`
+- 同版本重灌（應用程式執行中）→ 結束碼 0，且不會產生第二個產品項目
+- 解除安裝（`msiexec /x {ProductCode} /qn`）→ 結束碼 0，解除安裝登錄項與安裝目錄皆清除
+- 防毒驗收：安裝檔複製到下載資料夾並實際安裝期間，Symantec 事件記錄**無任何 Heur.AdvML 判定**
+
 # 新增功能：技術指標／警示通知／模擬交易／台股紅漲綠跌
 
 ## 檔案
@@ -51,7 +97,7 @@
 ## 安裝檔體積
 - 安裝檔必須小於 35,000,000 bytes（避免安全軟體清除）；vendor 套件約增加 67 KB 壓縮後體積
 - 為騰出空間，`public/battle-audio` 的 rifle／cannon／impact 由 44.1 kHz WAV 重新編碼為 160 kbps 單聲道 MP3（時長不變：0.4s／0.92s／1.2s），`app.js` 音效路徑與 `credits.txt` 同步更新；原 WAV 備份在 `backup_lw_lab/battle-audio`
-- 最新安裝檔：`installer/releases15/TrendWorkbench-3.3.3-gita212e91.exe`（34,931,200 bytes，SHA256 `783828BB2F03BB42D4C2BBE1B7973B4F796553EEC967D72DA1D55CAF97129E69`）；改名／配色改版前的備份在 `backup_independent_chart`
+- 最新安裝檔：`installer/out/TrendWorkbench-3.11.6-Setup-x64.msi`（27,021,312 bytes，SHA256 `93DB709BF97F09D39A4769DBB022183DC2294EFC64B4E01CEA45611D2A2BEC67`）；3.3.3 起的舊版 `.exe` 安裝檔在 `installer/releases15`；改名／配色改版前的備份在 `backup_independent_chart`
 
 ## Git 版本控制與安裝檔版本標記
 - 專案根目錄（`C:\Users\user01\Downloads\趨勢交易分析工具`）已初始化 Git：分支 `main`、baseline commit `95c7107`、標籤 `v3.0.0`；`.gitignore` 排除 `data/`、`logs/`、`圖/`（使用者內容）、`runtime/`（大型執行檔）、`安裝檔/`

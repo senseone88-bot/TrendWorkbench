@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  趨勢交易分析工具：Windows Installer（MSI）安裝套件定義。
+
+  為什麼改用 MSI 而非自撰安裝程式：
+    未簽章的自撰安裝執行檔（.NET 組件或原生 PE）會被端點防毒軟體的機器學習
+    啟發式掃描（Symantec Endpoint Protection 的 Heur.AdvML）判為 Heuristic Virus
+    並刪除，實測連只顯示訊息方塊的空殼也會被刪。
+    MSI 不是可執行檔，安裝工作由 Windows Installer（msiexec.exe，微軟簽章）執行，
+    因此不會被 PE 啟發式規則命中；套件內容只含已簽章的 node.exe 與純腳本檔。
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="趨勢交易分析工具"
+           Manufacturer="趨勢交易分析工具"
+           Version="$(AppVersion)"
+           ProductCode="$(ProductCode)"
+           UpgradeCode="{7B2C9E14-6D3A-4F58-9C02-1E8A5D6F3B47}"
+           Scope="perUser"
+           Language="1028"
+           Codepage="950"
+           Compressed="yes"
+           InstallerVersion="500">
+    <MajorUpgrade DowngradeErrorMessage="已安裝更新版本，請先從「新增或移除程式」解除安裝後再執行本安裝檔。" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- 每使用者安裝：%LOCALAPPDATA%\Programs\趨勢交易分析工具，不需系統管理員權限 -->
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="趨勢交易分析工具">
+          <Directory Id="DataFolder" Name="data" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppMenuFolder" Name="趨勢交易分析工具" />
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder" />
+
+    <!-- 應用程式檔案（node.exe、腳本、前端資源） -->
+    <ComponentGroup Id="AppPayload" Directory="INSTALLFOLDER">
+      <Files Include="$(PayloadDir)\**" />
+    </ComponentGroup>
+
+    <!-- 清掉舊版（未簽章 .NET）安裝器留下的可執行檔，避免被防毒軟體誤刪 -->
+    <Component Id="AppFolders" Directory="INSTALLFOLDER" Guid="{A1D4C7E2-5B93-4A68-8D21-3F97B6C0E5A4}">
+      <CreateFolder Directory="DataFolder" />
+      <RemoveFile Id="RemoveLegacyLauncherExe" Name="啟動.exe" On="install" />
+      <RemoveFile Id="RemoveLegacyUninstallerExe" Name="卸載.exe" On="install" />
+      <RegistryValue Root="HKCU" Key="Software\趨勢交易分析工具" Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+    </Component>
+
+    <!-- 開始功能表與桌面捷徑 -->
+    <Component Id="StartMenuShortcut" Directory="AppMenuFolder" Guid="{3E7C5B91-0D62-4F85-A3C7-9B14E2D86F30}">
+      <Shortcut Id="StartMenuApp"
+                Name="趨勢交易分析工具"
+                Target="[INSTALLFOLDER]啟動.cmd"
+                WorkingDirectory="INSTALLFOLDER"
+                Description="趨勢交易分析工具：啟動本機服務並開啟應用視窗" />
+      <RemoveFolder Id="RemoveAppMenuFolder" Directory="AppMenuFolder" On="uninstall" />
+      <RegistryValue Root="HKCU" Key="Software\趨勢交易分析工具\StartMenu" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+    <Component Id="DesktopShortcut" Directory="DesktopFolder" Guid="{C8A2F630-5B47-4E19-9D83-2F5C7B04A9E6}">
+      <Shortcut Id="DesktopApp"
+                Name="趨勢交易分析工具"
+                Target="[INSTALLFOLDER]啟動.cmd"
+                WorkingDirectory="INSTALLFOLDER"
+                Description="趨勢交易分析工具：啟動本機服務並開啟應用視窗" />
+      <RegistryValue Root="HKCU" Key="Software\趨勢交易分析工具\Desktop" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <!-- 安裝精靈介面 -->
+    <UI>
+      <ui:WixUI Id="WixUI_Minimal" />
+    </UI>
+    <!-- 安裝完成頁可直接啟動應用程式 -->
+    <Property Id="WixShellExecTarget" Value="[INSTALLFOLDER]啟動.cmd" />
+  </Package>
+</Wix>
