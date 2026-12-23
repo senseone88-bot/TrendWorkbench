@@ -245,3 +245,20 @@
   - 一併移除因此成為死碼的 `.lab-badge` CSS 樣式（該類別全專案僅此一處使用，移除後無殘留引用）。
 - 保留不動：頁面 `<title>`（獨立圖表 · lightweight-charts — 趨勢交易分析工具）、頁尾技術說明、`public/vendor/lightweight-charts.standalone.production.js`（函式庫本體仍為 v5.4.0）、Apache-2.0 授權／NOTICE 聲明與主介面 dock 按鈕的 tooltip。本次僅移除標題列上的可見徽章。
 - 測試：`test_lw_assets.mjs` 17/17（斷言升級為「頁面無 `lab-badge`／`lab-version`、無 `lightweight-charts 5.x` 字樣、JS 無 `LW.version` 注入」）、`browser_lw_lab.mjs` 33/33（瀏覽器層斷言升級為「無 `.lab-badge` 元素、品牌列文字不含 `lightweight-charts`、不含任何數字版本字串」）；迴歸 20 個測試檔全綠。
+
+---
+
+# 主介面圖表右鍵選單：一鍵清除畫線（3.11.6）
+
+## 檔案
+- 前端外掛：`public/tw-enhance.js`（右鍵選單、畫線清除與復原）、`public/tw-enhance.css`（`.twe-ctx-menu`／`.twe-ctx-item` 樣式與提示上的動作按鈕）
+- 測試：`tests/browser_main_draw_clear.mjs`（無頭 Chrome 實測）
+
+## 功能
+- **右鍵選單**：在主介面主圖表（`.chart-shell.trading-chart`）按右鍵即開啟選單，標題為「圖表畫線」、副標顯示目前畫線筆數；圖表以外按右鍵不開選單
+- **一鍵清除全部畫線**：清除所有市場／標的／週期的畫線。主程式把畫線存於 `localStorage`（鍵前綴 `trend-chart-drawings-v1:`），清除後派發 `workbench-drawings-changed` 事件，主程式會即時重繪
+- **只清除〈標的〉的畫線**：只清除目前圖表標的的畫線（畫線按「市場＋標的＋週期」分組存放）
+- **可復原**：清除後跳出提示並附「復原」按鈕，點擊即還原剛才清掉的畫線；沒有畫線時清除項目呈停用狀態
+
+## 測試（可重跑）
+- `browser_main_draw_clear.mjs`：用主程式自己的畫線工具畫一條趨勢線 → 右鍵開選單 → 一鍵清除 → 復原 → 只清除目前標的（16 項）

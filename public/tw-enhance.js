@@ -45,10 +45,18 @@
       });
     });
   }
-  function toast(text, kind) {
+  function toast(text, kind, action) {
     var box = document.getElementById('tw-enhance-toasts');
     if (!box) { box = document.createElement('div'); box.id = 'tw-enhance-toasts'; document.body.appendChild(box); }
     var item = document.createElement('div'); item.className = 'twe-toast'; item.textContent = text;
+    // 可選動作按鈕（例如清除畫線後的「復原」）
+    if (action && action.label && typeof action.fn === 'function') {
+      item.classList.add('twe-toast-action');
+      var btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'twe-toast-btn'; btn.textContent = action.label;
+      btn.addEventListener('click', function () { try { action.fn(); } catch (e) { toast('動作失敗：' + (e && e.message ? e.message : e), 'err'); } });
+      item.appendChild(btn);
+    }
     box.appendChild(item);
     setTimeout(function () { if (item.parentNode) item.parentNode.removeChild(item); }, kind === 'sticky' ? 12000 : 5200);
   }
@@ -811,6 +819,122 @@
     api('/api/paper/cancel', { method: 'POST', body: { id: btn.getAttribute('data-order-cancel') } }).then(function (res) { if (!res || !res.snapshot) throw new Error('伺服器回應格式無效'); applyPaperSnapshot(res.snapshot); toast('已取消委託'); }).catch(function (err) { msg('twe-p-msg', err.message, 'err'); });
   }
 
+  // ---------- 主介面圖表右鍵選單（一鍵清除畫線） ----------
+  // 主程式把畫線存在 localStorage（鍵前綴 trend-chart-drawings-v1:，內容含市場／標的／週期），
+  // 並以 workbench-drawings-changed 事件通知重繪，因此可由外部清空並讓主程式即時更新。
+  var DRAW_KEY_PREFIX = 'trend-chart-drawings-v1:';
+  var DRAWINGS_EVENT = 'workbench-drawings-changed';
+  function drawingKeys() {
+    var out = [];
+    try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf(DRAW_KEY_PREFIX) === 0) out.push(k); } } catch (e) {}
+    return out;
+  }
+  function drawingMarks(key) {
+    try { var raw = JSON.parse(localStorage.getItem(key) || '{}'); return Array.isArray(raw && raw.marks) ? raw.marks : []; } catch (e) { return []; }
+  }
+  function drawingSymbol(key) {
+    try { var info = JSON.parse(key.slice(DRAW_KEY_PREFIX.length)); return info && info[2] ? String(info[2]) : ''; } catch (e) { return ''; }
+  }
+  function drawingCount(symbol) {
+    var n = 0;
+    drawingKeys().forEach(function (k) { if (symbol && drawingSymbol(k) !== symbol) return; n += drawingMarks(k).length; });
+    return n;
+  }
+  // 清除畫線：回傳原始內容快照供復原；scopeSymbol 為空代表全部標的
+  function clearDrawings(scopeSymbol) {
+    var snapshot = [];
+    drawingKeys().forEach(function (k) {
+      if (scopeSymbol && drawingSymbol(k) !== scopeSymbol) return;
+      var marks = drawingMarks(k);
+      if (!marks.length) return;
+      var raw = null;
+      try { raw = localStorage.getItem(k); } catch (e) {}
+      snapshot.push([k, raw, marks.length]);
+      try { var obj = JSON.parse(raw || '{}'); obj.marks = []; localStorage.setItem(k, JSON.stringify(obj)); } catch (e) {}
+    });
+    if (!snapshot.length) return 0;
+    try { window.dispatchEvent(new Event(DRAWINGS_EVENT)); } catch (e) {}
+    return snapshot;
+  }
+  function restoreDrawings(snapshot) {
+    if (!snapshot || !snapshot.length) return;
+    snapshot.forEach(function (pair) { try { localStorage.setItem(pair[0], pair[1]); } catch (e) {} });
+    try { window.dispatchEvent(new Event(DRAWINGS_EVENT)); } catch (e) {}
+  }
+  var ctxEl = null, ctxIsOpen = false;
+  function ctxEnsure() {
+    if (ctxEl) return;
+    ctxEl = document.createElement('div');
+    ctxEl.id = 'tw-enhance-ctx-menu'; ctxEl.className = 'twe-ctx-menu';
+    ctxEl.setAttribute('role', 'menu'); ctxEl.setAttribute('aria-label', '圖表右鍵選單'); ctxEl.hidden = true;
+    document.body.appendChild(ctxEl);
+    document.addEventListener('mousedown', function (e) {
+      if (!ctxIsOpen) return;
+      if (e.target && ctxEl.contains(e.target)) return;
+      ctxClose();
+    }, true);
+    window.addEventListener('blur', function () { ctxClose(); });
+    window.addEventListener('resize', function () { ctxClose(); });
+    document.addEventListener('scroll', function () { if (ctxIsOpen) ctxClose(); }, true);
+  }
+  function ctxClose() { if (!ctxEl) return; ctxEl.hidden = true; ctxIsOpen = false; }
+  function ctxRows() {
+    var total = drawingCount();
+    var symbol = state.context && state.context.symbol ? state.context.symbol : '';
+    var rows = [];
+    rows.push({ type: 'title', text: '圖表畫線' });
+    rows.push({ type: 'subtitle', text: total ? ('目前共 ' + total + ' 筆畫線') : '目前沒有畫線' });
+    rows.push({ type: 'sep' });
+    rows.push({ type: 'item', label: '一鍵清除全部畫線', disabled: !total, action: function () { doClearDrawings(''); } });
+    if (symbol) {
+      var symCount = drawingCount(symbol);
+      rows.push({ type: 'item', label: '只清除 ' + symbol + ' 的畫線', disabled: !symCount, action: function () { doClearDrawings(symbol); } });
+    }
+    return rows;
+  }
+  function doClearDrawings(scopeSymbol) {
+    var snapshot = clearDrawings(scopeSymbol);
+    if (!snapshot) { toast('沒有可清除的畫線', 'err'); return; }
+    var n = 0;
+    snapshot.forEach(function (pair) { n += pair[2] || 0; });
+    var scope = scopeSymbol ? ('（' + scopeSymbol + '）') : '';
+    toast('已清除 ' + n + ' 筆畫線' + scope, 'sticky', { label: '復原', fn: function () { restoreDrawings(snapshot); toast('已復原 ' + n + ' 筆畫線' + scope); } });
+  }
+  function ctxBuild(rows) {
+    ctxEl.textContent = '';
+    rows.forEach(function (row) {
+      if (row.type === 'title') { var t = document.createElement('div'); t.className = 'twe-ctx-title'; t.textContent = row.text; ctxEl.appendChild(t); return; }
+      if (row.type === 'subtitle') { var st = document.createElement('div'); st.className = 'twe-ctx-subtitle'; st.textContent = row.text; ctxEl.appendChild(st); return; }
+      if (row.type === 'sep') { var sep = document.createElement('div'); sep.className = 'twe-ctx-sep'; sep.setAttribute('role', 'separator'); ctxEl.appendChild(sep); return; }
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'twe-ctx-item'; b.setAttribute('role', 'menuitem');
+      if (row.disabled) { b.disabled = true; b.setAttribute('aria-disabled', 'true'); }
+      var lb = document.createElement('span'); lb.className = 'twe-ctx-label'; lb.textContent = row.label; b.appendChild(lb);
+      b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        ctxClose();
+        if (row.action) { try { row.action(); } catch (err) { toast('選單動作失敗：' + (err && err.message ? err.message : err), 'err'); } }
+      });
+      ctxEl.appendChild(b);
+    });
+  }
+  function ctxOpenAt(x, y) {
+    ctxEnsure();
+    ctxBuild(ctxRows());
+    ctxEl.hidden = false;
+    var mw = ctxEl.offsetWidth, mh = ctxEl.offsetHeight;
+    var left = Math.min(Math.max(8, x), Math.max(8, window.innerWidth - mw - 8));
+    var top = Math.min(Math.max(8, y), Math.max(8, window.innerHeight - mh - 8));
+    ctxEl.style.left = Math.round(left) + 'px';
+    ctxEl.style.top = Math.round(top) + 'px';
+    ctxIsOpen = true;
+  }
+  function onContextMenu(e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (!t.closest('.chart-shell.trading-chart')) return;
+    e.preventDefault();
+    ctxOpenAt(e.clientX, e.clientY);
+  }
   // ---------- 啟動 ----------
   function boot() {
     ensureUI();
@@ -819,6 +943,7 @@
     var resizeRaf = 0;
     window.addEventListener('resize', function () { if (state.panel !== 'indicators' || resizeRaf) return; resizeRaf = requestAnimationFrame(function () { resizeRaf = 0; if (state.panel === 'indicators') drawIndicators(); }); });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && state.panel) { var t = document.activeElement; if (t && /INPUT|SELECT|TEXTAREA/.test(t.tagName)) return; openPanel(null); } });
+    document.addEventListener('contextmenu', onContextMenu, true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();
