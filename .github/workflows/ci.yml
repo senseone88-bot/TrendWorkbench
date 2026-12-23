@@ -152,7 +152,7 @@ jobs:
           $f = Get-Item -LiteralPath $dst
           Write-Output ('SIZE ' + $f.Length)
           Write-Output ('SHA256 ' + (Get-FileHash -Algorithm SHA256 $dst).Hash)
-          if ($f.Length -ge 35000000) { throw ('安裝檔超過 35,000,000 bytes（' + $f.Length + '）。' }
+          if ($f.Length -ge 35000000) { throw ('安裝檔超過 35,000,000 bytes（' + $f.Length + '）。') }
           gh release view $env:TAG --repo $env:REPO *> $null
           if ($LASTEXITCODE -eq 0) {
             Write-Output 'Release 已存在，改為覆蓋上傳附件。'
