@@ -2282,22 +2282,40 @@
       loadCandles();
     });
     if (si) si.addEventListener('change', function () {
-      var v = (si.value || '').trim();
+      var v = (si.value || '').trim().toUpperCase();
+      if (!v) return;
+      si.value = v;
       var opts = si.list ? si.list.options : [];
-      var opt = Array.prototype.find.call(opts, function (o) { return o.value === v; });
-      if (opt && opt.label) setMsg('已選擇 ' + v + '（' + opt.label + '）', '');
+      var opt = Array.prototype.find.call(opts, function (o) { return String(o.value).toUpperCase() === v; });
+      if (v !== state.symbol || (!state.candles.length && !state.loading)) {
+        if (opt && opt.label) setMsg('已選擇 ' + v + '（' + opt.label + '），自動載入中…', '');
+        if (v !== state.symbol) { state.symbol = v; state.symbols[state.market] = v; savePrefs(); }
+        loadCandles();
+      } else if (opt && opt.label) setMsg('已選擇 ' + v + '（' + opt.label + '）', '');
+    });
+    if (si) si.addEventListener('input', function () {
+      var v = (si.value || '').trim();
+      if (!v) return;
+      var opts = si.list ? si.list.options : [];
+      var hit = Array.prototype.find.call(opts, function (o) { return String(o.value).toUpperCase() === v.toUpperCase(); });
+      if (hit) { si.value = v.toUpperCase(); si.dispatchEvent(new Event('change', { bubbles: true })); }
     });
     if (ms) ms.addEventListener('change', function () {
       state.market = ms.value;
       savePrefs();
-      setMsg('載入中…', '');
+      var saved = state.symbols[state.market];
+      var sym = saved || DEFAULT_SYMBOLS[state.market] || '';
+      if (si) si.value = sym;
+      state.symbol = sym;
+      if (sym) { setMsg('已切換市場，自動載入 ' + sym + '…', ''); loadCandles(); }
       loadPopular(state.market).then(function (results) {
-        var saved = state.symbols[state.market];
         var has = function (s) { return results.some(function (r) { return r.symbol === s; }); };
-        var sym = has(saved) ? saved : (DEFAULT_SYMBOLS[state.market] && has(DEFAULT_SYMBOLS[state.market]) ? DEFAULT_SYMBOLS[state.market] : (results[0] && results[0].symbol) || DEFAULT_SYMBOLS[state.market] || '');
-        if (si) si.value = sym;
-        state.symbol = sym;
-        if (sym) loadCandles(); else setMsg('請輸入標的代碼。', 'err');
+        if (state.market !== ms.value) return;
+        if (!state.symbol || (!has(state.symbol) && !state.candles.length)) {
+          var pick = (DEFAULT_SYMBOLS[state.market] && has(DEFAULT_SYMBOLS[state.market]) ? DEFAULT_SYMBOLS[state.market] : (results[0] && results[0].symbol) || DEFAULT_SYMBOLS[state.market] || '');
+          if (pick) { if (si) si.value = pick; state.symbol = pick; loadCandles(); }
+          else setMsg('請輸入標的代碼。', 'err');
+        }
       });
     });
     if (is) is.addEventListener('change', function () {
