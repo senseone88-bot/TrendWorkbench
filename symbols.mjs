@@ -9,7 +9,7 @@ import https from 'node:https';
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 // 快取格式版本：清單內容規則變更（例如移除權證）時遞增，舊快取立即失效重抓。
-const CACHE_SCHEMA = 2;
+const CACHE_SCHEMA = 3;
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36', Accept: 'application/json,text/plain,*/*' };
 const SUPPORTED = ['tw', 'us', 'crypto'];
 const LABEL = { tw: '台股（上市＋上櫃）', us: '美股', crypto: '加密貨幣' };
@@ -128,15 +128,32 @@ async function fetchUs() {
   return { rows, source: 'NasdaqTrader（NASDAQ＋NYSE＋AMEX）' };
 }
 
+// Binance 公開行情端點：data-api.binance.vision 不做地區封鎖（與取價同一來源），
+// api.binance.com 在部分地區會被阻擋，故依序嘗試多個端點直到取得完整清單。
+const CRYPTO_SOURCES = [
+  'https://data-api.binance.vision/api/v3/exchangeInfo?showPermissionSets=false',
+  'https://data-api.binance.vision/api/v3/exchangeInfo',
+  'https://api1.binance.com/api/v3/exchangeInfo',
+  'https://api.binance.us/api/v3/exchangeInfo',
+  'https://api.binance.com/api/v3/exchangeInfo'
+];
 async function fetchCrypto() {
-  const info = await fetchJson('https://api.binance.com/api/v3/exchangeInfo');
-  const rows = [];
-  for (const s of info.symbols || []) {
-    if (s.status !== 'TRADING' || s.quoteAsset !== 'USDT') continue;
-    if (!/^[A-Z0-9]{4,30}$/.test(s.symbol)) continue;
-    rows.push({ symbol: s.symbol, name: String(s.baseAsset || ''), exchange: 'Binance' });
+  let lastErr = null;
+  for (const url of CRYPTO_SOURCES) {
+    let info = null;
+    try { info = await fetchJson(url); }
+    catch (e) { lastErr = e; continue; }
+    const rows = [];
+    for (const s of (info && info.symbols) || []) {
+      if (s.status !== 'TRADING' || s.quoteAsset !== 'USDT') continue;
+      if (!/^[A-Z0-9]{4,30}$/.test(s.symbol)) continue;
+      rows.push({ symbol: s.symbol, name: String(s.baseAsset || ''), exchange: 'Binance' });
+    }
+    // 回應被擋截或只剩零星交易對時視為失敗，改試下一個端點
+    if (rows.length > 200) return { rows, source: 'Binance（USDT 計價交易對）' };
+    lastErr = new Error('來源回應的交易對過少：' + rows.length);
   }
-  return { rows, source: 'Binance（USDT 計價交易對）' };
+  throw lastErr || new Error('無法取得加密貨幣清單');
 }
 
 const FETCHERS = { tw: fetchTaiwan, us: fetchUs, crypto: fetchCrypto };

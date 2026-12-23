@@ -33,7 +33,7 @@ try {
   check('tw list keeps ETFs (0050.TW)', !!twHasEtf, JSON.stringify(twHasEtf || null));
   check('tw cache file written', existsSync(join(dataDir, 'symbols-tw.json')), 'dataDir=' + dataDir);
   const cacheRaw = JSON.parse(readFileSync(join(dataDir, 'symbols-tw.json'), 'utf8'));
-  check('tw cache file carries schema 2', cacheRaw.schema === 2, 'schema=' + cacheRaw.schema + ' n=' + (cacheRaw.symbols || []).length);
+  check('tw cache file carries schema 3', cacheRaw.schema === 3, 'schema=' + cacheRaw.schema + ' n=' + (cacheRaw.symbols || []).length);
   r = await get('/api/symbols?market=tw');
   check('second call served from cache', r.status === 200 && r.data.cached === true && (r.data.symbols || []).length === tw.length, 'cached=' + r.data.cached);
   r = await get('/api/symbols?market=us');
