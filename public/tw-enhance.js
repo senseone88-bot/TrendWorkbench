@@ -505,7 +505,7 @@
   var PAPER_EXCHANGES = [
     { id: 'binance', name: '幣安 Binance', url: 'https://www.binance.com/en/register?ref=RA1H0KB2&registerChannel=user_center' },
     { id: 'pionex', name: 'Pionex 派網', url: 'https://accounts.pionex.com/zh-TW/signUp?r=0y6ySFSJUJe' },
-    { id: 'mitrade', name: 'Mitrade', url: 'https://i.miactivitys.com/zephyr/invitations-landing?activityId=invite_Q4_500&inviteCode=VX3SU&shareType=line&position=invite_v2_footer&campaign=invitation&t=1797802004786', note: 'CFD 差價合約' }
+    { id: 'mitrade', name: 'Mitrade', url: 'https://i.miactivitys.com/zephyr/invitations-landing?activityId=invite_Q4_500&inviteCode=VX3SU&shareType=line&position=invite_v2_footer&campaign=invitation&t=1797802004785', note: 'CFD 差價合約' }
   ];
   function paperExchangeLinksHtml() {
     return PAPER_EXCHANGES.map(function (ex) {
