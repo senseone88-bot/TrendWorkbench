@@ -63,11 +63,25 @@ try {
   const lwOpts = await ev(`(()=>{ const sel=document.getElementById("lab-market"); return { opts:[...sel.options].map(o=>({v:o.value,t:o.textContent})), def:__lwLab.state.symbol }; })()`);
   check('standalone chart market select includes 各國指數 option', lwOpts && lwOpts.opts.some(o => o.v === 'index' && o.t === '各國指數'), JSON.stringify(lwOpts.opts).slice(0, 300));
   await ev(`(()=>{ const sel=document.getElementById("lab-market"); sel.value="index"; sel.dispatchEvent(new Event("change",{bubbles:true})); })()`);
-  const lwIdx = await waitEval(`(()=>{ const s=__lwLab.snapshot(); return { loading:s.loading, market:s.market, sym:s.symbol, candles:s.candles, inst:document.getElementById("lab-instrument").innerText, input:document.getElementById("lab-symbol").value, dl:[...document.getElementById("lab-symbols").options].map(o=>o.value) }; })()`, v => v && v.market === 'index' && v.sym === '^TWII' && v.candles > 0 && !v.loading, 100, 400);
+  const lwIdxExpr = `(()=>{ const s=__lwLab.snapshot(); return { loading:s.loading, market:s.market, sym:s.symbol, candles:s.candles, inst:document.getElementById("lab-instrument").innerText, input:document.getElementById("lab-symbol").value, dl:[...document.getElementById("lab-symbols").options].map(o=>o.value) }; })()`;
+  const lwIdxReady = v => v && v.market === 'index' && v.sym === '^TWII' && v.candles > 0 && !v.loading;
+  let lwIdx = await waitEval(lwIdxExpr, lwIdxReady, 150, 500);
+  if (!lwIdxReady(lwIdx)) {
+    // 上游暫時逾時時按一次重新載入再等，避免單次網路抖動就判定失敗
+    await ev('(()=>{ const b=document.getElementById("lab-reload"); if(b) b.click(); })()').catch(()=>{});
+    lwIdx = await waitEval(lwIdxExpr, lwIdxReady, 150, 500);
+  }
   console.log('LW_IDX', JSON.stringify(lwIdx).slice(0, 500));
+  console.log('LW_DIAG', JSON.stringify(await ev('(()=>{ const s=__lwLab.snapshot(); return { errors:s.errors, dlN:(document.getElementById("lab-symbols")||{options:[]}).options.length }; })()').catch(()=>null)).slice(0, 400));
   check('standalone chart switching to 各國指數 auto-loads default ^TWII', lwIdx && lwIdx.market === 'index' && lwIdx.sym === '^TWII' && lwIdx.input === '^TWII' && lwIdx.candles >= 600 && lwIdx.inst.indexOf('台灣加權指數') >= 0, JSON.stringify(lwIdx).slice(0, 300));
   await ev(`(()=>{ const si=document.getElementById("lab-symbol"); si.value="^GSPC"; si.dispatchEvent(new Event("change",{bubbles:true})); })()`);
-  const lwSp = await waitEval(`(()=>{ const s=__lwLab.snapshot(); return { loading:s.loading, sym:s.symbol, candles:s.candles, inst:document.getElementById("lab-instrument").innerText }; })()`, v => v && v.sym === '^GSPC' && v.candles > 0 && !v.loading, 80, 400);
+  const lwSpExpr = `(()=>{ const s=__lwLab.snapshot(); return { loading:s.loading, sym:s.symbol, candles:s.candles, inst:document.getElementById("lab-instrument").innerText }; })()`;
+  const lwSpReady = v => v && v.sym === '^GSPC' && v.candles > 0 && !v.loading;
+  let lwSp = await waitEval(lwSpExpr, lwSpReady, 120, 500);
+  if (!lwSpReady(lwSp)) {
+    await ev('(()=>{ const b=document.getElementById("lab-reload"); if(b) b.click(); })()').catch(()=>{});
+    lwSp = await waitEval(lwSpExpr, lwSpReady, 120, 500);
+  }
   console.log('LW_SP', JSON.stringify(lwSp));
   check('standalone chart loads another index code (^GSPC) with Chinese name', lwSp && lwSp.sym === '^GSPC' && lwSp.candles >= 600 && lwSp.inst.indexOf('標普 500 指數') >= 0, JSON.stringify(lwSp));
   check('no runtime exceptions on standalone chart with index market', errs.length === 0, errs.slice(0,3).join(' ;; ').slice(0, 300));

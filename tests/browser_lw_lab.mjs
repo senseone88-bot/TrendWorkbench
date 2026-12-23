@@ -31,7 +31,12 @@ try {
   await send('Page.navigate', { url: base + '/lw-lab.html' });
   const ev = async expr => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result?.value; };
   let snap = null;
-  for (let i=0;i<60;i++) { await delay(500); try { snap = await ev('window.__lwLab ? __lwLab.snapshot() : null'); } catch {} if (snap && snap.candles > 0 && !snap.loading) break; }
+  for (let i=0;i<150;i++) { await delay(500); try { snap = await ev('window.__lwLab ? __lwLab.snapshot() : null'); } catch {} if (snap && snap.candles > 0 && !snap.loading) break; }
+  if (!snap || snap.candles === 0 || snap.loading) {
+    // 上游暫時逾時時按一次重新載入再等，避免單次網路抖動就判定失敗
+    await ev('(()=>{ const b=document.getElementById("lab-reload"); if(b) b.click(); })()').catch(()=>{});
+    for (let i=0;i<150;i++) { await delay(500); try { snap = await ev('window.__lwLab ? __lwLab.snapshot() : null'); } catch {} if (snap && snap.candles > 0 && !snap.loading) break; }
+  }
   console.log('SNAP', JSON.stringify(snap).slice(0, 700));
   check('vendor lightweight-charts 5.4.0 + indicator module loaded', await ev('!!(window.LightweightCharts && LightweightCharts.version && LightweightCharts.version()==="5.4.0" && window.LWLabInd && window.__lwLab)'));
   check('page renamed to 獨立圖表 (title + brand + no 實驗圖表)', await ev('document.title.includes("獨立圖表") && document.querySelector(".lab-brand").innerText.includes("獨立圖表") && !document.body.innerText.includes("實驗圖表")'));
@@ -44,7 +49,16 @@ try {
   check('panes have non-zero heights and main is tallest', heights.length===4 && heights.every(h=>h>0) && heights[0] > heights[1] && heights[0] > heights[2] && heights[0] > heights[3], JSON.stringify(heights));
   const cmp = await ev(`(async () => {
     const lab = window.__lwLab;
-    const raw = await (await fetch('/api/candles?market=tw&symbol=2330.TW&interval=1d&limit=800')).json();
+    let raw = null;
+    for (let i=0;i<4;i++) {
+      try {
+        const r = await fetch('/api/candles?market=tw&symbol=2330.TW&interval=1d&limit=800');
+        const j = await r.json();
+        if (j && Array.isArray(j.candles) && j.candles.length) { raw = j; break; }
+      } catch {}
+      await new Promise(r=>setTimeout(r,3000));
+    }
+    if (!raw) return { rawN:0, barN:0, wsCount:0, error:'no candles from /api/candles' };
     const norm = lab.normalizeCandles(raw.candles);
     const all = lab.series.main.data();
     const bars = all.filter(b => typeof b.close === 'number');

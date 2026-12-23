@@ -174,7 +174,7 @@ node server.mjs --port 43137
 ### 執行測試
 
 ```powershell
-# 完整回歸（21 個測試檔，逐一執行並彙整結果）
+# 完整回歸（22 個測試檔，逐一執行並彙整結果）
 node tests/run-regression.mjs
 
 # 只跑檔名含關鍵字者
@@ -193,7 +193,7 @@ node tests/browser_lw_lab.mjs
 
 | 工作 | 觸發 | 內容 |
 |---|---|---|
-| 回歸測試 | push / PR / 手動 | Windows + Node 24 執行 `node tests/run-regression.mjs`（21 個測試檔）。首次失敗會自動重試一次（外部行情來源可能暫時性失敗），並上傳 `regression.log` 為 artifact |
+| 回歸測試 | push / PR / 手動 | Windows + Node 24 執行 `node tests/run-regression.mjs`（22 個測試檔）。失敗時會自動重試一次（外部行情來源可能暫時性失敗），**任一次全部通過即視為通過**，並上傳 `regression.log` 為 artifact（失敗時會列出所有失敗斷言） |
 | 安裝檔建置 | push / PR / 手動 | 下載與隨附版本一致的 Node 執行環境（僅取 `node.exe`）後建置 Windows 安裝檔，並驗證 **小於 35,000,000 bytes**，產物以 artifact 上傳 |
 | 建立 Release 並附上安裝檔 | 僅 `v*` 標籤 | 與測試工作並行，**安裝檔建置成功且通過大小守門後**立即執行：把產物改名為 `TrendWorkbench-<版本>-Setup-x64.exe` 並自動建立 GitHub Release（Release 已存在則改為覆蓋附件） |
 
@@ -219,6 +219,8 @@ git push origin v3.11.5
 > Release 附件檔名為 `TrendWorkbench-<版本>-Setup-x64.exe`，同樣受 **35,000,000 bytes** 守門保護。
 >
 > 自動發佈的**硬性關卡是「安裝檔建置成功且通過大小守門」**，發佈工作只依賴建置工作、不等待回歸測試（否則會被外部行情來源的網路失敗卡住約 30 分鐘）。回歸測試在 GitHub runner 上常因外部行情來源（Yahoo／證交所／Nasdaq）可用性不足而失敗（與本機執行結果不同），其結果仍會呈現於同一個 CI 頁面；本機回歸仍應跑過後再打標籤。
+>
+> 為降低跨國連線的失誤率，程式端已加入：服務在仍有視窗或 API 使用者時不會自行結束、Yahoo 取價序列化（最小間隔 220ms）、限流或逾時自動重試一次、上游逾時放寬至 20 秒；測試端則在載入失敗時自動重試並延長等待。
 
 ### 依賴自動更新（Dependabot）
 
@@ -380,7 +382,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\趨勢交易分析工
 │   └── vendor/lightweight-charts.*            TradingView Lightweight Charts 5.4.0
 ├── meme-radar/             獨立子程式（GNU AGPL v3）
 ├── installer/              建置腳本（版號遞增／Windows 安裝檔）
-├── tests/                  測試套件（21 個檔案 + 回歸執行器）
+├── tests/                  測試套件（22 個檔案 + 回歸執行器）
 ├── runtime/                隨附的 Node.js 執行環境（不進版控，會打包進安裝檔）
 ├── data/                   本機狀態（模擬帳戶、警示設定、trials.csv、AI 設定）
 ├── logs/                   執行日誌
@@ -414,7 +416,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\趨勢交易分析工
 
 | 版本 | 重點 |
 |---|---|
-| 3.11.6 | 主介面圖表右鍵選單：新增「一鍵清除全部畫線」與「只清除〈標的〉的畫線」，清除後可一鍵復原 |
+| 3.11.6 | 主介面圖表右鍵選單：新增「一鍵清除全部畫線」與「只清除〈標的〉的畫線」，清除後可一鍵復原。CI 韌性：Yahoo 取價序列化與限流重試、上游逾時放寬、獨立圖表切換市場不再重複載入、教學頁返回改為確定性導覽、CI 失敗時自動重試一次 |
 | 3.11.5 | 新增 Dependabot 依賴更新；`v*` 標籤推送時由 CI 自動建置安裝檔並建立 Release（附 `TrendWorkbench-<版本>-Setup-x64.exe`）；加密清單改用 `data-api.binance.vision` 公開行情端點並加多端點後備（`api.binance.com` 會被地區封鎖） |
 | 3.11.3 | 移除獨立圖表標題列的 lightweight-charts 徽章 |
 | 3.11.2 | 移除獨立圖表頁的 lightweight-charts 版本字號 |

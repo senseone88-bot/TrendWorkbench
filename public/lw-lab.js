@@ -1409,7 +1409,11 @@
   function liveAllowed() { return !!(state.show.live && LIVE_MARKETS[state.market] && LIVE_INTERVALS[state.interval] && state.candles.length && !state.loading); }
 
   function loadCandles() {
-    var token = ++state.token;
+    // 以「市場＋標的＋週期＋筆數」標記載入意圖：同一意圖的重複請求不再互相丟棄，
+    // 只有切換標的或週期才會讓先前的回應失效（避免慢速網路下重複載入互相覆蓋）。
+    var intent = state.market + '|' + state.symbol + '|' + state.interval + '|' + state.limit;
+    state.token++;
+    state.loadIntent = intent;
     stopLive();
     state.loading = true;
     state.liveBusy = false;
@@ -1419,15 +1423,18 @@
     setMsg('載入中…', '');
     var q = '/api/candles?market=' + encodeURIComponent(state.market) + '&symbol=' + encodeURIComponent(state.symbol) + '&interval=' + encodeURIComponent(state.interval) + '&limit=' + state.limit;
     getJson(q).then(function (data) {
-      if (token !== state.token) return;
+      if (state.loadIntent !== intent) return;
       state.loading = false;
       if (btn) btn.disabled = false;
       try { applyPayload(data); } catch (e) { onLoadError(e); return; }
+      state.loadedIntent = intent;
       if (state.show.live && LIVE_MARKETS[state.market] && LIVE_INTERVALS[state.interval]) startLive();
     }).catch(function (e) {
-      if (token !== state.token) return;
+      if (state.loadIntent !== intent) return;
       state.loading = false;
       if (btn) btn.disabled = false;
+      // 同一意圖已有資料時保留舊資料，只是不再顯示錯誤訊息
+      if (state.loadedIntent === intent) return;
       onLoadError(e);
     });
   }
@@ -1610,13 +1617,19 @@
       state.symbolPopular = results;
       fillDatalist(results);
       return results;
-    }).catch(function () { state.symbolPopular = []; fillDatalist([]); return []; });
+    }).catch(function () {
+      // 搜尋失敗時保留既有清單，避免整份標的清單被清空而無法選取
+      state.symbolPopular = [];
+      var dl = $('lab-symbols');
+      if (!dl || !dl.options.length) fillDatalist([]);
+      return [];
+    });
   }
   // 完整清單：台股（上市＋上櫃）、美股、加密貨幣，來源為交易所公開資料
   function loadFullList(market) {
     if (['tw', 'us', 'crypto'].indexOf(market) < 0) return Promise.resolve([]);
     var url = '/api/symbols?market=' + encodeURIComponent(market);
-    return getJson(url, 25000).catch(function () { return getJson(url, 25000); }).then(function (data) {
+    return getJson(url, 50000).catch(function () { return getJson(url, 50000); }).then(function (data) {
       var rows = Array.isArray(data && data.symbols) ? data.symbols : [];
       if (!rows.length) return [];
       state.symbolDirectory = mergeRows(rows, state.symbolPopular);
@@ -1628,8 +1641,13 @@
       return state.symbolDirectory;
     }).catch(function () { return []; });
   }
-  function loadMarketList(market) {
-    return Promise.all([loadPopular(market), loadFullList(market)]).then(function (both) {
+  function loadMarketList(market, delayMs) {
+    // 完整清單較慢，切換市場時先讓 K 線請求取得連線，
+    // 避免同源連線池被同時塞滿而排隊逾時（跨國網路尤甚）。
+    var wait = delayMs ? new Promise(function (resolve) { setTimeout(resolve, delayMs); }) : Promise.resolve();
+    return wait.then(function () {
+      return Promise.all([loadPopular(market), loadFullList(market)]);
+    }).then(function (both) {
       return both[1] && both[1].length ? both[1] : both[0];
     });
   }
@@ -2361,7 +2379,10 @@
       var sym = saved || DEFAULT_SYMBOLS[state.market] || '';
       if (si) si.value = sym;
       state.symbol = sym;
-      loadMarketList(state.market).then(function (results) {
+      // 先載入 K 線，再於短暫延遲後補上完整標的清單：
+      // 清單請求較慢，若與 K 線同時送出會佔滿瀏覽器同源連線而互相排隊逾時。
+      if (sym) { setMsg('已切換市場，自動載入 ' + sym + '…', ''); loadCandles(); }
+      loadMarketList(state.market, 700).then(function (results) {
         var has = function (s) { return results.some(function (r) { return r.symbol === s; }); };
         if (state.market !== ms.value) return;
         if (!state.symbol || (!has(state.symbol) && !state.candles.length)) {
@@ -2370,7 +2391,6 @@
           else setMsg('請輸入標的代碼。', 'err');
         }
       });
-      if (sym) { setMsg('已切換市場，自動載入 ' + sym + '…', ''); loadCandles(); }
     });
     if (is) is.addEventListener('change', function () {
       state.interval = is.value;
@@ -2427,6 +2447,8 @@
 
   // ---------- 啟動 ----------
   function boot() {
+    // 與主介面相同：頁面開著時保持本機服務連線，避免服務在無其他視窗時自動結束
+    try { window.__lwSession = new EventSource('/session'); } catch (e) {}
     readPrefs();
     readQuery();
     buildMarketSelect();

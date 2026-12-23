@@ -95,6 +95,8 @@ function openRadar(){
 }
 let exitTimer;
 async function shutdown(){
+  // 仍有工作台視窗連線時不結束服務（例如由主介面切換到獨立圖表）
+  if(windows.size)return;
   alerts.stop();paper.stop();
   try{await Promise.all([alerts.flush(),paper.flush()]);}catch{}
   if(radar?.child.connected)radar.child.disconnect();
@@ -129,6 +131,8 @@ const server=http.createServer(async(req,res)=>{
   }
   try{
     const url=new URL(req.url||'/',origin);
+    // 仍有 API 使用者時延長自動結束計時（/health 由啟動器輪詢，不列入）
+    if(url.pathname!=='/health'&&!windows.size)scheduleExit(90000);
     if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.11.6',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
     if(url.pathname==='/session'){
       if(req.method!=='GET')return json(res,405,{error:'GET required'});

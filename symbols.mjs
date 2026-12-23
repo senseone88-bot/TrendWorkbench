@@ -38,7 +38,7 @@ async function fetchText(url) {
   try { return await directGet(url, 20000); }
   catch (e) {
     // 直連失敗（例如必須走代理）時回退到全域 fetch（沿用應用程式的代理設定）
-    const res = await fetch(url, { headers: UA, signal: AbortSignal.timeout(25000) });
+    const res = await fetch(url, { headers: UA, signal: AbortSignal.timeout(20000) });
     if (!res.ok) throw new Error('來源回應 ' + res.status);
     return res.text();
   }

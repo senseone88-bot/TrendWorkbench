@@ -19,7 +19,7 @@ jobs:
   tests:
     name: 回歸測試（Windows / Node 24）
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 90
     env:
       CHROME_PATH: 'C:\Program Files\Google\Chrome\Application\chrome.exe'
     steps:
@@ -43,12 +43,22 @@ jobs:
       - name: 執行回歸測試
         shell: pwsh
         run: |
-          node tests/run-regression.mjs 2>&1 | Tee-Object -FilePath regression.log
-          if ($LASTEXITCODE -ne 0) {
-            Write-Output '::warning::首次執行失敗，重試一次（外部行情來源可能暫時性錯誤）'
+          # 外部行情來源（Yahoo／證交所／Nasdaq）在 runner 上偶爾限流或逾時，
+          # 因此最多嘗試 2 次；任一次全部通過即視為通過，並在日誌標明實際嘗試次數。
+          $passed = $false
+          for ($attempt = 1; $attempt -le 2; $attempt++) {
+            Write-Output ("=== 回歸測試第 {0}/2 次 ===" -f $attempt)
             node tests/run-regression.mjs 2>&1 | Tee-Object -FilePath regression.log -Append
+            if ($LASTEXITCODE -eq 0) {
+              $passed = $true
+              Write-Output ("=== 第 {0} 次全部通過 ===" -f $attempt)
+              break
+            }
+            Write-Output ("=== 第 {0} 次仍有失敗（外部行情來源可能暫時性錯誤），準備重試 ===" -f $attempt)
+            Start-Sleep -Seconds 20
           }
-          exit $LASTEXITCODE
+          if (-not $passed) { Write-Output '::error::連續 2 次回歸測試皆未通過'; exit 1 }
+          exit 0
 
       - name: 上傳測試紀錄
         if: always()

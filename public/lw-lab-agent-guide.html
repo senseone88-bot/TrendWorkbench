@@ -336,8 +336,9 @@
   (function () {
     var btn = document.getElementById('guide-back');
     if (btn) btn.addEventListener('click', function () {
-      if (window.history.length > 1) window.history.back();
-      else window.location.href = '/lw-lab.html';
+      // 直接回到獨立圖表，不依賴瀏覽紀錄：
+      // 上一頁可能是外部頁面，或同源連線忙碌時 history.back() 會停滯在教學頁。
+      window.location.assign('/lw-lab.html');
     });
   })();
 </script>

@@ -20,13 +20,19 @@ let failed = 0, ran = 0;
 for (const f of LIST) {
   if (filter && !f.includes(filter)) continue;
   ran++;
-  const r = spawnSync(NODE, [join(HERE, f)], { encoding: 'utf8', timeout: 300000, windowsHide: true, cwd: ROOT });
+  const r = spawnSync(NODE, [join(HERE, f)], { encoding: 'utf8', timeout: 600000, windowsHide: true, cwd: ROOT });
   const out = (r.stdout || '') + (r.stderr || '');
   const sum = (out.split(/\r?\n/).filter(l => l.includes('SUMMARY'))).pop() || (out.split(/\r?\n/).filter(Boolean).pop() || '');
   const ok = r.status === 0;
   if (!ok) failed++;
   console.log('[' + (ok ? 'OK  ' : 'FAIL') + '] ' + f.padEnd(28) + ' ' + sum.trim());
-  if (!ok) console.log(out.split(/\r?\n/).slice(-14).map(l => '        ' + l).join('\n'));
+  if (!ok) {
+    // 失敗時列出所有 FAIL／例外行，並附上檔尾內容，方便定位上游限流或時序問題
+    const lines = out.split(/\r?\n/);
+    const flagged = lines.filter(l => /^FAIL/.test(l) || /TEST ERROR/.test(l));
+    if (flagged.length) console.log(flagged.map(l => '        ' + l).join('\n'));
+    console.log(lines.slice(-20).map(l => '        ' + l).join('\n'));
+  }
 }
 console.log('REGRESSION_FILES=' + ran + ' FAILED_FILES=' + failed);
 process.exit(failed ? 1 : 0);

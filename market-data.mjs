@@ -3986,22 +3986,44 @@ async function cached(key2, ttl, fn) {
 }
 async function upstream(url, encoding = "utf-8") {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12e3);
+  const timer = setTimeout(() => controller.abort(), 20e3);
   try {
     const response = await fetch(url, { signal: controller.signal, headers: { "User-Agent": "Mozilla/5.0 (compatible; ChanObservatory/1.0)", Accept: "application/json,text/plain,*/*" } });
     if (!response.ok) throw new MarketError(response.status === 429 ? "\u884C\u60C5\u6E90\u9650\u6D41\uFF0C\u8ACB\u7A0D\u5F8C\u91CD\u8A66\u3002" : `\u884C\u60C5\u6E90\u8FD4\u56DE HTTP ${response.status}\u3002`, response.status === 404 ? 404 : 502, response.status);
     return new TextDecoder(encoding).decode(await response.arrayBuffer());
   } catch (error) {
     if (error instanceof MarketError) throw error;
-    throw new MarketError("\u884C\u60C5\u6E90\u66AB\u6642\u7121\u6CD5\u9023\u7DDA\u6216\u8ACB\u6C42\u8D85\u6642\uFF0C\u8ACB\u91CD\u8A66\u3002");
+    throw new MarketError("\u884C\u60C5\u6E90\u66AB\u6642\u7121\u6CD5\u9023\u7DDA\u6216\u8ACB\u6C42\u8D85\u6642\uFF0C\u8ACB\u91CD\u8A66\u3002", 504);
   } finally {
     clearTimeout(timer);
   }
 }
+async function json2Once(url) {
+  return JSON.parse(await upstream(url));
+}
+// Yahoo Finance rate limits a single IP: serialize chart and search requests
+// with a small gap so bursts end in HTTP 429 instead of cascading failures.
+var yahooGate = { last: 0, chain: Promise.resolve() };
+function yahooThrottled(run) {
+  const step = yahooGate.chain.then(async function () {
+    const wait = 220 - (Date.now() - yahooGate.last);
+    if (wait > 0) await new Promise(function (resolve) { setTimeout(resolve, wait); });
+    try { return await run(); } finally { yahooGate.last = Date.now(); }
+  });
+  yahooGate.chain = step.then(function () {}, function () {});
+  return step;
+}
 async function json2(url) {
+  const yahoo = url.indexOf("finance.yahoo.com") >= 0;
+  const attempt = function () { return yahoo ? yahooThrottled(function () { return json2Once(url); }) : json2Once(url); };
   try {
-    return JSON.parse(await upstream(url));
+    return await attempt();
   } catch (error) {
+    // A rate limit is usually transient: retry once after the gate delay.
+    if (yahoo && error instanceof MarketError && (error.upstreamStatus === 429 || error.status === 504)) {
+      await new Promise(function (resolve) { setTimeout(resolve, 1500); });
+      try { return await attempt(); } catch (retryError) { if (retryError instanceof MarketError) throw retryError; throw error; }
+    }
     if (error instanceof MarketError) throw error;
     throw new MarketError("\u884C\u60C5\u6E90\u8FD4\u56DE\u683C\u5F0F\u7570\u5E38\uFF0C\u672A\u4F7F\u7528\u66FF\u4EE3\u50F9\u683C\u3002");
   }

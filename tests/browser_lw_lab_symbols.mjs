@@ -30,7 +30,7 @@ try {
   await send('Runtime.enable'); await send('Page.enable');
   await send('Page.navigate', { url: base + '/lw-lab.html' });
   const ev = async expr => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result?.value; };
-  const waitFor = async (expr, ms = 90000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { if (await ev(expr)) return true; } catch {} await delay(400); } return false; };
+  const waitFor = async (expr, ms = 120000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { if (await ev(expr)) return true; } catch {} await delay(400); } return false; };
   const count = () => ev('document.getElementById("lab-symbols").options.length');
   const dirLen = () => ev('__lwLab.state.symbolDirectory.length');
   const has = (sym) => ev('!!document.getElementById("lab-symbols").querySelector(\'option[value="' + sym + '"]\')');

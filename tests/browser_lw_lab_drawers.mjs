@@ -214,7 +214,7 @@ try {
   await delay(200);
   check('news close button closes drawer', await ev('document.getElementById("lab-news-panel").hidden === true && document.getElementById("lab-news-toggle").getAttribute("aria-expanded")==="false"'));
   await send('Page.navigate', { url: base + '/lw-lab-agent-guide.html' });
-  await delay(1200);
+  await delay(2500);
   const guide = await ev(`(()=>{ const cards=[...document.querySelectorAll(".prov")].map(x=>x.id); const toc=[...document.querySelectorAll(".toc a")].map(a=>a.getAttribute("href")); return { title:document.title, h1:document.querySelector("h1")?.innerText||"", cards:cards, toc:toc, links:{ gemini: !!document.querySelector('a[href="https://aistudio.google.com/apikey"]'), groq: !!document.querySelector('a[href="https://console.groq.com/keys"]'), openrouter: !!document.querySelector('a[href="https://openrouter.ai/keys"]'), ollama: !!document.querySelector('a[href="https://ollama.com/download"]') }, back:document.querySelector(".back")?.getAttribute("href"), text:document.body.innerText, tables:document.querySelectorAll("table").length, extBlank:[...document.querySelectorAll("a[target=_blank]")].length>0 && [...document.querySelectorAll("a[target=_blank]")].every(a=>a.rel.includes("noopener")) }; })()`);
   console.log('GUIDE', JSON.stringify({title: guide?.title, h1: guide?.h1, cards: guide?.cards, tables: guide?.tables, links: guide?.links}).slice(0, 800));
   check('guide page loads with 9 provider cards, sections, anchors and external links', !!guide && guide.title.includes('設定引導教學') && guide.h1.includes('圖表智能體設定引導') && guide.cards.join(',') === 'gemini,groq,openrouter,ollama,cloudflare,pollinations,siliconflow,cerebras,directory' && guide.toc.join(',') === '#quick,#providers,#ollama-local,#fields,#errors,#privacy' && guide.links.gemini && guide.links.groq && guide.links.openrouter && guide.links.ollama && guide.back === '/lw-lab.html' && guide.tables === 2 && guide.extBlank, JSON.stringify({cards: guide?.cards, tables: guide?.tables, toc: guide?.toc}));
@@ -223,7 +223,7 @@ try {
   console.log('GUIDE-BACK', JSON.stringify(gb));
   check('guide page has 返回上一頁 button and 返回獨立圖表 link', gb && gb.exists && gb.text.includes('返回上一頁') && gb.href === '/lw-lab.html' && gb.h >= 26, JSON.stringify(gb));
   await ev('document.getElementById("guide-back").click()');
-  await delay(1800);
+  await delay(3500);
   const backPath = await ev('location.pathname + " | " + document.title');
   check('guide 返回上一頁 returns to independent chart', !!backPath && backPath.startsWith('/lw-lab.html') && backPath.includes('獨立圖表'), backPath);
   check('no runtime exceptions on lab page (news/agent/guide)', errs.length === 0, errs.slice(0,3).join(' ;; ').slice(0, 300));
