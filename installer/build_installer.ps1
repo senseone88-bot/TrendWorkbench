@@ -147,6 +147,8 @@ if ($file.Length -le 0) { throw '輸出檔案大小為 0，已保留 build 檔�
 if ($file.Length -ge 35000000) { throw ('安裝檔超過 35,000,000 bytes（' + $file.Length + '），可能被系統安全軟體清除。') }
 Remove-Item -LiteralPath $payloadDat -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $gen -Force -ErrorAction SilentlyContinue
+# 成功後清除系統 TEMP 內的暫存區（每輪建置約 94MB）；失敗時保留供診斷
+Remove-Item -LiteralPath $build -Recurse -Force -ErrorAction SilentlyContinue
 $hash = (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256).Hash
 Write-Output ('OK ' + $file.FullName)
 Write-Output ('VERSION ' + $version)
