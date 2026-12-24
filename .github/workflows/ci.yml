@@ -154,14 +154,28 @@ jobs:
             throw '安裝檔的 Icon 表沒有 AppIcon，捷徑會沒有圖示。'
           }
           Write-Output 'ICON_TABLE_OK AppIcon'
-          # Shortcut 表第 1 欄是捷徑 ID、第 9 欄是 Icon_（指向 Icon 表的識別碼）
-          $shortcuts = @(MsiRows 'SELECT * FROM Shortcut' @(1, 9))
+          # 用具名欄位查詢，不寫死欄位索引（索引會隨 MSI schema／工具版本位移，v3.11.12 是寫死第 9 欄）
+          $shortcuts = @(MsiRows 'SELECT Shortcut, Icon_ FROM Shortcut' @(1, 2))
           if ($shortcuts.Count -lt 2) { throw '安裝檔的 Shortcut 表少於 2 筆。' }
           foreach ($s in $shortcuts) {
+            if (-not $s[0]) { throw 'Shortcut 表有捷徑沒有名稱。' }
             if ($s[1] -ne 'AppIcon') { throw ('捷徑沒有掛上 AppIcon：' + $s[0]) }
             Write-Output ('SHORTCUT_ICON_OK ' + $s[0] + ' -> ' + $s[1])
           }
           Write-Output 'SHORTCUT_ICON_GUARD_OK'
+          # 舊版 .NET 安裝器留在開始功能表根目錄的死捷徑必須真的在建出來的 MSI 裡
+          # （v3.11.12 只驗了 Icon 綁定，沒驗 LegacyStartMenuCleanup 的實際效果）
+          $comp = @(MsiRows 'SELECT * FROM Component' @(1))
+          if (-not ($comp | Where-Object { $_[0] -eq 'LegacyStartMenuCleanup' })) {
+            throw '安裝檔沒有 LegacyStartMenuCleanup 元件，舊死捷徑不會被清除。'
+          }
+          # RemoveFile 表欄位順序固定為 FileKey／Component_／Name／DirProperty。
+          # 這裡只能取欄序用具名查詢無效：MSI 的 SQL 解析器把 Name 當成保留字（用來指表名），
+          # SELECT Component_, Name FROM RemoveFile 會直接被 OpenView 拒絕（已實測）。
+          $rmRows = @(MsiRows 'SELECT * FROM RemoveFile' @(1, 2, 3))
+          $rmLnk = @($rmRows | Where-Object { $_[1] -eq 'LegacyStartMenuCleanup' -and $_[2] -match '\.lnk$' })
+          if ($rmLnk.Count -lt 1) { throw '安裝檔的 RemoveFile 表沒有清除舊開始功能表捷徑的紀錄。' }
+          Write-Output 'LEGACY_SHORTCUT_CLEANUP_OK'
 
       - name: 上傳建置結果
         if: always()

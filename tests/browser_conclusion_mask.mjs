@@ -1,6 +1,10 @@
 // 主介面結論遮罩測試（Tier 2 乙案：tw-enhance.js 前端遮罩）
-// 驗證：① 遮罩規則的轉換結果 ② 主介面結論面板內不再出現方向／結構結論文字
-// ③ 多空百分比（bias-numbers／bias-bar）不顯示 ④ 無執行期例外
+// 驗證：① 遮罩規則的轉換結果（中英文對照）② 主介面結論面板內不再出現方向／結構結論文字
+// ③ 多空百分比（bias-numbers／bias-bar）不顯示 ④ 多空之戰對話框 ⑤ 後續插入的文字同樣被遮
+// ⑥ 英文語系同樣被遮 ⑦ 全頁不殘留結構信號名稱與方案方向標籤
+//
+// 3.11.13 修：原本 ② 的斷言是恆真的（Array.isArray(scopeText) || typeof scopeText === 'string'，
+// scopeText 必定是字串），真正算出的 hit 完全沒被拿來斷言；④ 在資料沒載入時也會真空通過。
 import { spawn, spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -21,6 +25,7 @@ const errs = [];
 const send = (method, params = {}) => new Promise((resolve, reject) => { const i = ++id; pending.set(i, { resolve, reject }); ws.send(JSON.stringify({ id: i, method, params })); });
 const ev = async expr => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result?.value; };
 const waitFor = async (expr, ok, tries = 120, ms = 500) => { let v = null; for (let i = 0; i < tries; i++) { await delay(ms); try { v = await ev(expr); } catch {} if (ok(v)) return v; } return v; };
+const SCOPE = ".bias-card, .market-battle, .forecast-panel, .trade-setups-panel";
 
 try {
   server = spawn(NODE, ['server.mjs', '--port', String(PORT)], { cwd: ROOT, env: { ...process.env, TREND_WORKBENCH_DATA: dataDir }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
@@ -41,7 +46,7 @@ try {
   check('main chart ready', ready === true);
   await delay(2500);
 
-  // ① 遮罩規則轉換（純函式，不依賴行情）
+  // ① 遮罩規則轉換（純函式，不依賴行情）：中文 + 英文對照
   const cases = [
     ['日線 偏多', '日線 方向不評級'],
     ['結構偏多', '結構方向不評級'],
@@ -51,8 +56,32 @@ try {
     ['主動買入佔優', '方向不評級'],
     ['回踩後做多 · 106.30', '回踩後入場參考 · 106.30'],
     ['跌破後做空 · 106.28', '跌破後入場參考 · 106.28'],
+    ['突破後做多', '突破後入場參考'],
+    ['反彈後做空', '反彈後入場參考'],
     ['Bullish structure', 'Structure direction not rated'],
-    ['bullish', 'direction not rated']
+    ['bullish', 'direction not rated'],
+    // 3.11.13：英文語系對稱（原本只認 bullish／bearish 單字，組合句與標題都漏網）
+    ['Daily bullish', 'Daily direction not rated'],
+    ['Buyers lead the tape', 'Tape flow not rated'],
+    ['Sellers lead the tape', 'Tape flow not rated'],
+    ['Bull case', 'Scenario not rated'],
+    ['Bear case', 'Scenario not rated'],
+    ['Buy after breakout', 'Entry reference after breakout'],
+    ['Buy after pullback', 'Entry reference after pullback'],
+    ['Short after breakdown', 'Entry reference after breakdown'],
+    ['Short after rebound', 'Entry reference after rebound'],
+    ['Long setup', 'Setup reference'],
+    ['Short setup', 'Setup reference'],
+    // 3.11.13：結構信號名稱與方案方向標籤（中文版原本也漏網）
+    ['類三買', '型態參考'],
+    ['三買觀察', '型態觀察參考'],
+    ['三賣觀察', '型態觀察參考'],
+    ['中樞買觀察', '型態觀察參考'],
+    ['中樞賣觀察', '型態觀察參考'],
+    ['做多方案', '方案參考'],
+    ['做空方案', '方案參考'],
+    ['多方觀察', '場景參考'],
+    ['空方觀察', '場景參考']
   ];
   const applied = await ev('(()=>{ const m=window.__twConclusionMask; if(!m||!m.apply) return null; return ' + JSON.stringify(cases.map(c => c[0])) + '.map(s=>[s,m.apply(s)]); })()');
   let ruleOk = Array.isArray(applied);
@@ -63,15 +92,17 @@ try {
       if (got !== cases[i][1]) { ruleOk = false; ruleDetail.push(cases[i][0] + ' => ' + got); }
     }
   }
-  check('遮罩規則：方向／結構結論與做多做空字樣轉為中性說法', ruleOk, ruleDetail.join(' | '));
+  check('遮罩規則：方向／結構結論與做多做空字樣轉為中性說法（中英文對稱）', ruleOk, ruleDetail.join(' | '));
 
-  // ② 結論面板內不再出現結論文字
-  const scopeTexts = await ev('(()=>{ const scope=".bias-card, .market-battle, .forecast-panel, .trade-setups-panel"; return [...document.querySelectorAll(scope)].map(e=>e.innerText||""); })()');
+  // ② 結論面板內不再出現結論文字（先確認面板真的有渲染，避免選擇器失配造成空轉通過）
+  const scopeTexts = await ev('(()=>{ const scope=' + JSON.stringify(SCOPE) + '; return [...document.querySelectorAll(scope)].map(e=>e.innerText||""); })()');
   const scopeText = (scopeTexts || []).join('\n');
-  const forbidden = ['偏多', '偏空', '方向待明', '結構偏多', '結構偏空', '結構均衡', '主動買入佔優', '主動賣出佔優', '後做多', '後做空'];
+  check('結論面板已渲染（前置守門）', (scopeTexts || []).length > 0 && scopeText.length > 0,
+    'panels=' + (scopeTexts || []).length + ' len=' + scopeText.length);
+  const forbidden = ['偏多', '偏空', '方向待明', '結構偏多', '結構偏空', '結構均衡', '主動買入佔優', '主動賣出佔優',
+    '後做多', '後做空', '做多方案', '做空方案', '多方觀察', '空方觀察', '類三買', '三買觀察', '三賣觀察'];
   const hit = (scopeText || '').split('\n').filter(line => forbidden.some(w => line.includes(w)));
-  check('結論面板內不再出現多空結論文字', Array.isArray(scopeText) || typeof scopeText === 'string', 'hit=' + hit.slice(0, 3).join(' / '));
-  check('結論面板文字已套用遮罩', !(scopeText || '').includes('偏多') && !(scopeText || '').includes('偏空'), 'len=' + (scopeText || '').length);
+  check('結論面板內不再出現多空結論文字', hit.length === 0, 'hit=' + hit.slice(0, 3).join(' / '));
 
   // ③ 多空百分比不顯示
   const bias = await ev('(()=>{ const n=document.querySelector(".bias-card .bias-numbers"), b=document.querySelector(".bias-card .bias-bar"); const disp=e=>e?getComputedStyle(e).display:"missing"; return { numbers: disp(n), bar: disp(b), hasCard: !!document.querySelector(".bias-card") }; })()');
@@ -79,16 +110,38 @@ try {
 
   // ④ 開啟「多空之戰」確認對話框內的結論也被遮罩
   await ev('(()=>{ const all=[...document.querySelectorAll("button,a,span,div")].filter(e=>e.children.length===0 && e.textContent.trim()==="多空之戰"); const e=all[0]; if(e) (e.closest("button")||e).click(); return true; })()');
-  await delay(1500);
-  const battle = await ev('(()=>{ const d=document.querySelector(".market-battle"); if(!d) return null; return { ev:[...d.querySelectorAll(".battle-evidence b")].map(x=>x.innerText.trim()), sc:[...d.querySelectorAll(".battle-scenario-grid article b")].map(x=>x.innerText.trim()), txt:(d.innerText||"").slice(0,600) }; })()');
-  const battleOk = battle && battle.ev.every(t => !/偏多|偏空|方向待明/.test(t)) && battle.sc.every(t => !/做多|做空/.test(t));
+  await waitFor('(()=>{const d=document.querySelector(".market-battle"); if(!d) return false; const b=[...d.querySelectorAll(".battle-evidence b")].map(x=>x.innerText.trim()); return b.length>0;})()', v => v === true, 40, 500);
+  const battle = await ev('(()=>{ const d=document.querySelector(".market-battle"); if(!d) return null; return { ev:[...d.querySelectorAll(".battle-evidence b")].map(x=>x.innerText.trim()), sc:[...d.querySelectorAll(".battle-scenario-grid article b")].map(x=>x.innerText.trim()), txt:(d.innerText||"") }; })()');
+  const battleHit = (battle && battle.txt ? battle.txt : '').split('\n').filter(line => forbidden.some(w => line.includes(w)));
+  check('多空之戰對話框已開啟且內文不再出現多空結論文字', !!battle && battleHit.length === 0,
+    'hit=' + battleHit.slice(0, 3).join(' / ') + ' txtLen=' + (battle && battle.txt ? battle.txt.length : 0));
+  const battleOk = battle && battle.ev.every(t => !/偏多|偏空|方向待明|做多|做空/.test(t)) && battle.sc.every(t => !/偏多|偏空|方向待明|做多|做空/.test(t));
   check('多空之戰對話框：方向結論與做多做空字樣已遮罩', !!battleOk, JSON.stringify({ ev: battle?.ev, sc: battle?.sc }).slice(0, 300));
 
   // ⑤ 新插入的結論文字也要被遮罩（MutationObserver 路徑）
   const injected = await ev('(()=>{ const card=document.querySelector(".bias-card"); if(!card) return null; const d=document.createElement("div"); d.textContent="偏多"; card.appendChild(d); return new Promise(res=>setTimeout(()=>res(d.textContent),500)); })()');
   check('遮罩對後續插入的結論文字同樣生效（MutationObserver）', injected === '方向不評級', 'got=' + injected);
 
+  // ⑥ 全頁不殘留結構信號名稱與方案方向標籤（這些用語只出現在結論面板，應整頁清乾淨）
+  const docHit = await ev('(()=>{ const bad=' + JSON.stringify(['類三買', '三買觀察', '三賣觀察', '中樞買觀察', '中樞賣觀察', '做多方案', '做空方案', '多方觀察', '空方觀察']) + '; const t=(document.body&&document.body.innerText)||""; return bad.filter(w=>t.includes(w)); })()');
+  check('全頁不殘留結構信號名稱與方案方向標籤', Array.isArray(docHit) && docHit.length === 0, JSON.stringify(docHit));
+
   check('no runtime exceptions on main page', errs.length === 0, errs.slice(0, 3).join(' ;; ').slice(0, 300));
+
+  // ⑦ 英文語系：同一套遮罩規則同樣生效（3.11.13 修：原本英文版幾乎沒遮到）
+  await ev('(()=>{ try { localStorage.setItem("chan-language-v1","en"); } catch (e) {} return true; })()');
+  await send('Page.reload');
+  const readyEn = await waitFor('(()=>{const p=document.querySelector(".draw-picker");return !!(p&&!p.disabled);})()', v => v === true, 120, 500);
+  check('英文語系：主介面載入完成', readyEn === true);
+  await delay(3000);
+  const enState = await ev('(()=>{ const els=[...document.querySelectorAll(' + JSON.stringify(SCOPE) + ')]; const text=els.map(e=>e.innerText||"").join("\\n"); return { panels: els.length, len: text.length, hasBias: !!document.querySelector(".bias-card"), text }; })()');
+  check('英文語系：結論面板有渲染（前置守門）', !!(enState && enState.hasBias && enState.len > 0),
+    'panels=' + (enState && enState.panels) + ' len=' + (enState && enState.len));
+  const enForbidden = ['bullish', 'bearish', 'bull case', 'bear case', 'buy after breakout', 'buy after pullback',
+    'short after breakdown', 'short after rebound', 'long setup', 'short setup', 'buyers lead the tape', 'sellers lead the tape'];
+  const enText = (enState && enState.text) || '';
+  const enHit = enText.toLowerCase().split('\n').filter(line => enForbidden.some(w => line.toLowerCase().includes(w)));
+  check('英文語系：結論面板內不再出現方向／結構結論文字', enHit.length === 0, 'hit=' + enHit.slice(0, 3).join(' / '));
 } catch (e) { console.log('TEST ERROR', e && e.stack || e); out.push(['FAIL', 'exception', String(e)]); }
 finally {
   try { ws?.close(); } catch {}

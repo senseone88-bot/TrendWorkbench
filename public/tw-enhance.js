@@ -1193,7 +1193,6 @@
   function boot() {
     ensureUI();
     initConclusionMask();
-    initLiveQuoteWatcher();
     initLiveStatus();
     applyRedUp();
     initAlertPolling();
@@ -1226,7 +1225,26 @@
     [/反彈後做空/g, '反彈後入場參考'],
     [/Bullish structure|Bearish structure|Balanced structure/g, 'Structure direction not rated'],
     [/多空結構傾向/g, '多空結構參考'],
-    [/Long \/ short bias/g, 'Long \/ short reference']
+    [/Long \/ short bias/g, 'Long \/ short reference'],
+    // 3.11.13：英文語系對稱。原本只認 bullish／bearish 單字（且要整個文字節點剛好等於它），
+    // 但 app.js 實際產出的是組合句與標題（Daily bullish／Bull case／Buy after breakout…）→ 英文版幾乎沒遮到。
+    [/Bull case|Bear case/g, 'Scenario not rated'],
+    [/Buyers lead the tape|Sellers lead the tape/g, 'Tape flow not rated'],
+    [/Buy after breakout/g, 'Entry reference after breakout'],
+    [/Buy after pullback/g, 'Entry reference after pullback'],
+    [/Short after breakdown/g, 'Entry reference after breakdown'],
+    [/Short after rebound/g, 'Entry reference after rebound'],
+    [/Long setup|Short setup/g, 'Setup reference'],
+    [/\bbullish\b|\bbearish\b/gi, 'direction not rated'],
+    // 3.11.13：結構信號名稱與方案方向標籤（中文版原本也漏網，
+    // 與 README「不對個別證券輸出多空結論」的宣稱有落差）
+    [/類三買/g, '型態參考'],
+    [/(中樞|三)買觀察/g, '型態觀察參考'],
+    [/(中樞|三)賣觀察/g, '型態觀察參考'],
+    [/做多方案/g, '方案參考'],
+    [/做空方案/g, '方案參考'],
+    [/多方觀察/g, '場景參考'],
+    [/空方觀察/g, '場景參考']
   ];
   var CONCLUSION_EXACT = ['bullish', 'bearish', 'Bullish', 'Bearish', 'unclear', 'undecided', 'Mixed'];
   function applyConclusionMask(text) {
@@ -1254,11 +1272,23 @@
   }
   function initConclusionMask() {
     if (window.__twConclusionMask) return;
-    var queue = [], pending = false;
+    var queue = [], pending = false, retry = [];
     function flush() {
       pending = false;
       var items = queue.splice(0, queue.length);
-      for (var i = 0; i < items.length; i++) scrubConclusion(items[i]);
+      for (var i = 0; i < items.length; i++) {
+        try { scrubConclusion(items[i]); }
+        catch (e) {
+          // 單一節點失敗不得讓整批待處理節點被丟棄：那些節點已經在 DOM 中、不會再觸發 mutation，
+          // 一旦被吞掉就永遠不會再被遮罩（3.11.13 修：原本 splice 後逐筆處理，一筆例外會丟掉整批）。
+          if (retry.length < 100) retry.push(items[i]);
+          else console.warn('[tw] 結論遮罩：節點處理失敗且已達重試上限', e);
+        }
+      }
+      if (retry.length) {
+        var again = retry.splice(0, retry.length);
+        for (var j = 0; j < again.length; j++) { try { scrubConclusion(again[j]); } catch (e) {} }
+      }
     }
     function schedule(node) {
       if (!node || queue.indexOf(node) >= 0) return;
@@ -1279,14 +1309,21 @@
         for (var j = 0; j < r.addedNodes.length; j++) schedule(r.addedNodes[j]);
       }
     });
-    try { mo.observe(document.body, { childList: true, subtree: true, characterData: true }); } catch (e) {}
-    window.__twConclusionMask = { scan: scanAll, scope: CONCLUSION_SCOPE, apply: applyConclusionMask };
+    var observed = true;
+    try { mo.observe(document.body, { childList: true, subtree: true, characterData: true }); }
+    catch (e) {
+      // 遮罩不可靜默失效：observer 起不來就降級成輪詢補掃，並留下可觀測的痕跡。
+      observed = false;
+      console.warn('[tw] 結論遮罩：MutationObserver 啟動失敗，改用輪詢補掃', e);
+    }
+    if (!observed) window.setInterval(function () { try { scanAll(); } catch (e) {} }, 2000);
+    window.__twConclusionMask = { scan: scanAll, scope: CONCLUSION_SCOPE, apply: applyConclusionMask, observerOk: observed };
   }
   // ===== 主介面即時報價狀態明示 =====
   // app.js 只在「有報價」時顯示 TWSE 最新報價那一行；休市、來源失效或本機服務未回應時，
   // 畫面不會說明原因，使用者只會看到靜態收盤價。這裡攔截 app.js 自己的 /api/live-quote 回應，
   // 只在 app 沒有顯示報價時補一行說明（不重複顯示、不改動 app.js 本體）。
-  var liveWatch = { status: '', symbol: '', at: 0, failed: false };
+  var liveWatch = { status: '', symbol: '', at: 0, failCount: 0, lastFailAt: 0, lastFailStatus: 0 };
   var LIVE_STATUS_INFO = {
     closed: { cls: 'warn', text: '目前休市 · 畫面顯示最後收盤價' },
     stale: { cls: 'warn', text: '即時報價來源暫不可用 · 畫面顯示最後收盤價' },
@@ -1304,36 +1341,58 @@
       var p = orig.apply(this, arguments);
       var url = '';
       try { url = typeof input === 'string' ? input : (input && input.url) || ''; } catch (e) {}
-      if (url && url.indexOf('/api/live-quote') >= 0) {
+      var pathname = '';
+      try { pathname = new URL(url, location.href).pathname; } catch (e) {}
+      if (pathname === '/api/live-quote') {
         p.then(function (res) {
-          try {
-            var clone = res.clone();
-            clone.text().then(function (txt) {
-              var j = null;
-              try { j = JSON.parse(txt); } catch (e) {}
-              if (j && typeof j === 'object') {
-                liveWatch.status = String(j.status || '');
-                liveWatch.symbol = String(j.symbol || '');
-                liveWatch.at = Date.now();
-                liveWatch.failed = false;
-                renderLiveStatus();
-              }
-            }).catch(function () {});
-          } catch (e) {}
-        }).catch(function () {
-          liveWatch.status = 'offline';
-          liveWatch.at = Date.now();
-          liveWatch.failed = true;
-          renderLiveStatus();
+          if (!res || !res.ok) { markLiveHttpFailure(res && res.status); return; }
+          var clone = null;
+          try { clone = res.clone(); } catch (e) { markLiveHttpFailure(0); return; }
+          clone.text().then(function (txt) {
+            var j = null;
+            try { j = JSON.parse(txt); } catch (e) {}
+            if (j && typeof j === 'object' && j.status) {
+              liveWatch.status = String(j.status);
+              liveWatch.symbol = String(j.symbol || '');
+              liveWatch.at = Date.now();
+              liveWatch.failCount = 0;
+              renderLiveStatus();
+            } else {
+              // 回應格式不符預期：服務是活的，只是這次報價不可用 → 不得把狀態清成空字串。
+              markLiveHttpFailure(res.status);
+            }
+          }).catch(function () { markLiveHttpFailure(0); });
+        }).catch(function (e) {
+          // 使用者主動中止（切標的／分頁隱藏／斷網重連）或逾時都不是「本機服務未回應」。
+          // app.js 自己用 b===P 守衛排除 abort，這一層原本沒有 → 每次切標的都會閃紅字。
+          if (e && (e.name === 'AbortError' || e.name === 'TimeoutError')) return;
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+          markLiveTransportFailure();
         });
       }
       return p;
     };
     window.__twLiveWatcher = liveWatch;
   }
+  // 連線層失敗（fetch 被 reject）：服務可能真的沒在回應。連續 2 次才升級為 offline。
+  function markLiveTransportFailure() {
+    liveWatch.failCount = (liveWatch.failCount || 0) + 1;
+    liveWatch.lastFailAt = Date.now();
+    liveWatch.lastFailStatus = 0;
+    if (liveWatch.failCount >= 2) liveWatch.status = 'offline';
+    renderLiveStatus();
+  }
+  // HTTP 層失敗：服務是活的，只是這次報價不可用。不得抹掉先前正確的狀態。
+  function markLiveHttpFailure(httpStatus) {
+    liveWatch.lastFailAt = Date.now();
+    liveWatch.lastFailStatus = httpStatus || 0;
+    liveWatch.failCount = 0;
+    if (liveWatch.status !== 'closed' && liveWatch.status !== 'unconfigured') liveWatch.status = 'unavailable';
+    renderLiveStatus();
+  }
   function liveStatusInfo() {
-    if (!liveWatch.at) return null;
-    var appLine = document.querySelector('.source-quote-line');
+    if (!liveWatch.at && !liveWatch.lastFailAt) return null;
+    var appLine = appQuoteLine();
     var hasAppQuote = !!(appLine && appLine.textContent && appLine.textContent.trim());
     var st = liveWatch.status;
     var sym = liveWatch.symbol ? liveWatch.symbol + '：' : '';
@@ -1342,10 +1401,29 @@
       if (Date.now() - liveWatch.at > 45000) return { cls: 'warn', text: sym + '報價更新已暫停 · 畫面顯示最後收盤價' };
       return null;
     }
+    if (st === 'offline') {
+      var code = liveWatch.lastFailStatus ? '（HTTP ' + liveWatch.lastFailStatus + '）' : '';
+      return { cls: 'err', text: sym + '本機服務未回應 · 報價暫停（畫面保留最後資料）' + code };
+    }
     var hit = LIVE_STATUS_INFO[st];
     if (!hit) return null;
     if (st === 'closed' && hasAppQuote) return null;
+    // app.js 自己已經用 .futures-access-line 說明「此行情源不提供即時報價／為延遲資料」時不再重複一行。
+    if ((st === 'unconfigured' || st === 'delayed') && document.querySelector('.futures-access-line')) return null;
     return { cls: hit.cls, text: sym + hit.text };
+  }
+  // app.js 把 .source-quote-line 同時用在兩種元素：
+  //   ①「正在顯示本機儲存的已完成K線」提示（role=status，沒有 <strong>）
+  //   ②真正的報價列（含場站名 <strong> 與最新報價）
+  // 原本用 querySelector 取第一個，會抓到①而誤判成「app 已經有報價」→ 狀態列反而不出聲。
+  function appQuoteLine() {
+    var list = document.querySelectorAll('.source-quote-line');
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i];
+      if (el.getAttribute('role') === 'status') continue;
+      if (el.querySelector('strong')) return el;
+    }
+    return null;
   }
   function renderLiveStatus() {
     var host = document.querySelector('.quote-readings');
@@ -1369,15 +1447,42 @@
     }
   }
   function initLiveStatus() {
-    var timer = 0;
+    if (window.__twLiveStatus) return;
+    window.__twLiveStatus = true;
+    var timer = 0, beat = 0;
     function tick() { renderLiveStatus(); }
     var mo = new MutationObserver(function () {
       var host = document.querySelector('.quote-readings');
       if (host && !host.querySelector('.twe-live-status')) renderLiveStatus();
     });
-    try { mo.observe(document.body, { childList: true, subtree: true }); } catch (e) {}
+    try { mo.observe(document.body, { childList: true, subtree: true }); }
+    catch (e) { console.warn('[tw] 報價狀態列：MutationObserver 啟動失敗，改用 5 秒輪詢', e); }
     timer = window.setInterval(tick, 5000);
+    // 心跳：app.js 在休市時最長 60 秒才輪詢一次，原本「本機服務未回應」要等那麼久才會出現。
+    // 這裡自己每 15 秒打一次 /health，連續 2 次失敗才升級 → 最長約 30 秒可偵測到服務中斷。
+    beat = window.setInterval(heartbeat, 15000);
+    window.__twLiveStatusCleanup = function () {
+      try { window.clearInterval(timer); } catch (e) {}
+      try { window.clearInterval(beat); } catch (e) {}
+    };
     renderLiveStatus();
+    heartbeat();
   }
+  function heartbeat() {
+    var p;
+    try { p = nativeFetch('/health', { cache: 'no-store' }); } catch (e) { markLiveTransportFailure(); return; }
+    p.then(function (r) {
+      if (!r || !r.ok) { markLiveTransportFailure(); return; }
+      liveWatch.failCount = 0;
+      if (liveWatch.status === 'offline') liveWatch.status = '';
+      renderLiveStatus();
+    }).catch(function (e) {
+      if (e && (e.name === 'AbortError' || e.name === 'TimeoutError')) return;
+      markLiveTransportFailure();
+    });
+  }
+  // 於模組層安裝報價攔截層（不等 DOMContentLoaded）：app.js 是 type="module"（deferred），
+  // 會先於 DOMContentLoaded 執行；等到 boot 才包裝會漏掉 app.js 的第一次 /api/live-quote 回應。
+  initLiveQuoteWatcher();
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

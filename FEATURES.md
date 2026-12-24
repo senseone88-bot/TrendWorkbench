@@ -1,3 +1,72 @@
+# 程式碼審查後的全面修補（3.11.13）
+
+## 背景
+v3.11.9～v3.11.12 三版的累積變更經過品質／安全／靜默失敗三個角度的獨立審查，
+再配合本機實測驗證，確認 6 項 High、8 項 Medium 與多項 Low 缺陷，本版一次修完。
+
+## High 修正
+- **與台股盤中綁定的回歸測試**（`tests/browser_live_quote_status.mjs`）
+  舊版把「伺服器回 `status:'quote'`」當成必要條件，但台股時段只有 09:00–13:30 台北，
+  一天有 19.5 小時是休市 → 休市時必然失敗（實測 `pass=6 fail=9`），CI 一天紅 19.5 小時，
+  而且重試無效（是時間相依，不是行情偶發）。現在把休市視為合法終態，
+  驗的是「畫面有沒有說清楚為何沒有即時報價」，休市與盤中都可通過（休市實測 `17/17`）。
+- **使用者主動中止被誤判為服務中斷**（`public/tw-enhance.js`）
+  app.js 的 live-quote 輪詢在切換標的／分頁隱藏／斷網重連時會主動 abort，
+  app.js 自己用 `b===P` 守衛排除 abort，overlay 原本沒有 → 每次切標的都閃紅字
+  「本機服務未回應」。現在 abort／timeout／離線都不算服務中斷。
+- **HTTP 層失敗會清空狀態**（`public/tw-enhance.js`）
+  攔截層原本不檢查 `res.ok`，伺服器 4xx／5xx 的 `{error:…}` 沒有 `status` 欄位，
+  `String(j.status||'')` 會把狀態清成空字串並抹掉先前正確的狀態。
+  現在改為記錄失敗時間與 HTTP 碼，保留既有狀態。
+- **結論遮罩中英文不對稱**（`public/tw-enhance.js`）
+  原本 10 條規則只有 2 條是英文，`CONCLUSION_EXACT` 只認「整個文字節點剛好等於 bullish／bearish」，
+  但 app.js 實際產出的是組合句與標題 → 英文版幾乎沒遮到。
+  現在英文與中文對稱（Daily bullish／Bull case／Buy after breakout／Long setup…），
+  中文版也補上結構信號名稱與方案方向標籤（類三買／三買觀察／三賣觀察／做多方案／多方觀察…）。
+- **遮罩可無聲失效**（`public/tw-enhance.js`）
+  兩處 `try { mo.observe(...) } catch (e) {}` 空 catch：observer 起不來時遮罩退化成「開機掃一次」，
+  React 重繪後結論復現且沒有任何提示。現在會降級成 2 秒輪詢補掃並留下 console 警語；
+  遮罩佇列改為逐筆 try/catch（一筆例外不再丟掉整批待處理節點）。
+- **週K／月K 的「當期」用年齡視窗判定**（`public/lw-lab.js`）
+  原本以「距今幾天」（1w 7 天／1M 32 天）猜當期，會在每月 1～2 日跨期時
+  把上一個已完成的月 K 當成當期而覆寫（實測 2027-01-01／01-02 仍判定為當期）。
+  現在改以伺服器實際回傳的最後一根 bar 為對齊基準推算當期起點
+  （週＝市場當地時間的週一 00:00；月＝當月 1 號 00:00），只有最後一根正好是當期起點才合成。
+- **合成失敗仍顯示綠色「即時報價」**（`public/lw-lab.js`）
+  合成失敗時原本 fallback 把狀態設成 `quote`，畫面顯示綠色「即時報價」但圖上 K 線停在舊值。
+  現在改為 `quote-no-bar`，狀態列明說「本期間 K 線未更新（最後更新 …）」並改用警告色。
+
+## Medium／Low 修正
+- 報價狀態列改用 overlay 自己的 15 秒心跳，不再受 app.js 休市時 60 秒輪詢節奏支配，
+  「本機服務未回應」最長約 30 秒可偵測（原為最長 60 秒）。
+- `.source-quote-line` 在 app.js 對應兩種語意（本機快取提示 vs 真報價列），
+  原先用 `querySelector` 取第一個會抓到提示；現在只認帶 `<strong>` 且非 `role=status` 的報價列。
+- app.js 已有 `.futures-access-line` 說明時不再重複一行狀態。
+- 攔截層改用具名路徑比對（`new URL(...).pathname`），並改在模組層安裝，
+  才涵蓋 app.js 的第一次 live-quote 回應。
+- `initLiveStatus()` 補冪等守衛、interval 可清除；狀態列的 observer 失敗時降級為 5 秒輪詢。
+- `pollLive()` 末端改用 `finally` 復位 `liveBusy`（原本前段拋例外會讓即時輪詢永久停擺）。
+- 合成 bar 標示「成交量沿用上一期間值」。
+- `tests/browser_conclusion_mask.mjs`：修掉兩處假陽性守門
+  （`Array.isArray(scopeText) || typeof scopeText === 'string'` 恆為真；
+  資料沒載入時 `[].every()` 真空通過），改成真正斷言 `hit.length === 0` 並加上前置守門。
+- 新增英文語系對稱測試與全頁禁用詞掃描。
+- `tests/browser_live_quote_status.mjs`：finally 補 `taskkill /T /F` 與 `rmSync`
+  （原本會在 %TEMP% 累積暫存目錄）。
+- CI 的 MSI 圖示守門改用具名欄位（`SELECT Shortcut, Icon_ FROM Shortcut`），
+  並新增 LegacyStartMenuCleanup 元件與 RemoveFile `.lnk` 紀錄的驗證
+  （3.11.12 只驗 Icon 綁定，沒驗死捷徑清除是否真的在建出來的 MSI 裡）。
+- `installer/build_installer.ps1`：圖示複製後比對 SHA256（關閉複製到 WiX 讀取之間的置換時間窗），
+  並明示斷言暫存路徑為純 ASCII。
+
+## 已知限制（文件揭露）
+- 結論遮罩是**顯示層**控制：多方／空方百分比與比例條以 CSS 隱藏，數值仍存在 DOM 與 API 回應中，
+  可用瀏覽器主控台還原。若要資料層根除，需向外部 bundle 的作者取得原始碼重新建置（Tier 2 甲案）。
+- 「本機服務未回應」的偵測上限約 30 秒（overlay 心跳 15 秒 × 連續 2 次失敗）。
+- 週K／月K 的即時報價僅在台股盤中（09:00–13:30 台北）有值；休市時顯示「即時更新：休市中」。
+
+---
+
 # 桌面與開始功能表捷徑加入程式圖示（3.11.12）
 
 ## 問題
@@ -40,7 +109,7 @@
   - `LIVE_INTERVALS` 補上 `1w`、`1M`，週K／月K 開始輪詢即時報價
   - 新增 `synthPeriodBar()`：伺服器對週K／月K 刻意不提供即時 bar（避免月線套用未核驗的月首 OHLC），
     改以最後一根「當期」K 線合成，只帶入即時價格與高低點、成交量維持歷史值；
-    當期判定為 1w 以 7 天、1M 以 32 天為界，超過就不覆寫已完成 K 線
+    當期判定原本為 1w 以 7 天、1M 以 32 天為界（3.11.13 已改為日曆推算當期起點，詳見 3.11.13）
   - 狀態列改為「即時報價 2,120 · 週 K 線 · 10:01」
 - `public/tw-enhance.js`（overlay，不動 `app.js`）
   - 攔截 `app.js` 自己的 `/api/live-quote` 回應：app 有顯示報價時不重複顯示；
@@ -48,7 +117,7 @@
 - `public/tw-enhance.css`：`.twe-live-status` 樣式（一般／注意／錯誤三種色）
 
 ## 測試
-- 新增 `tests/browser_live_quote_status.mjs`（15/15）
+- 新增 `tests/browser_live_quote_status.mjs`（3.11.13 重寫後休市 17/17、盤中同樣全綠；3.11.11～3.11.12 的舊斷言只在盤中成立）
   - 獨立圖表週K／月K：確實送出 live-quote 請求、狀態列顯示即時報價、最後一根 K 線收盤價＝即時報價
   - 主介面：有報價時不重複顯示狀態列；服務中斷時顯示「本機服務未回應」；服務恢復後狀態列自動消失且報價回來
   - 全流程無執行期例外

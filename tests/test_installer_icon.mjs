@@ -69,7 +69,10 @@ check('MSI 定義檔的 Icon 來源為建置腳本傳入的變數',
   /<Icon\b[^>]*SourceFile="\$\(AppIconSource\)"/.test(wxs));
 
 const shortcuts = [...wxs.matchAll(/<Shortcut\b[\s\S]*?\/>/g)].map((m) => m[0]);
-check('MSI 定義檔有兩個捷徑（開始功能表＋桌面）', shortcuts.length === 2, 'count=' + shortcuts.length);
+check('MSI 定義檔有兩個捷徑（開始功能表＋桌面）', shortcuts.length >= 2, 'count=' + shortcuts.length);
+check('MSI 定義檔的捷徑分別在開始功能表與桌面',
+  /<Component\s+Id="StartMenuShortcut"[^>]*Directory="AppMenuFolder"/.test(wxs) &&
+  /<Component\s+Id="DesktopShortcut"[^>]*Directory="DesktopFolder"/.test(wxs));
 const withIcon = shortcuts.filter((s) => /Icon="AppIcon"/.test(s));
 check('兩個捷徑都掛上 Icon="AppIcon"', withIcon.length === shortcuts.length && shortcuts.length > 0,
   'withIcon=' + withIcon.length + '/' + shortcuts.length);
@@ -80,9 +83,12 @@ check('舊版 .NET 安裝器留在開始功能表根目錄的死捷徑有清除�
 
 // ---- 3. 建置腳本確實把圖示傳進 WiX ----------------------------------
 check('建置腳本以 installer/app.ico 為圖示來源', /installer\\app\.ico/.test(buildScript));
-check('建置腳本在缺少圖示檔時中止建置',
-  /app\.ico[\s\S]{0,120}throw/.test(buildScript) ||
-  /throw[^\n]*app\.ico/.test(buildScript));
+check('建置腳本在缺少圖示檔時中止建置（比對具體錯誤訊息，不只是關鍵字）',
+  /找不到捷徑圖示/.test(buildScript) && /throw/.test(buildScript));
+check('建置腳本複製圖示後比對 SHA256（避免暫存圖示被置換）',
+  /Get-FileHash/.test(buildScript) && /iconHash/.test(buildScript) && /SHA256/.test(buildScript));
+check('建置腳本明示斷言圖示暫存路徑是純 ASCII（WiX 預處理器對中文路徑敏感）',
+  /notmatch/.test(buildScript) && /x00/.test(buildScript) && /x7F/.test(buildScript));
 check('建置腳本把圖示複製到 ASCII 暫存路徑再傳入（WiX 預處理器對中文路徑敏感）',
   /iconStaged/.test(buildScript) && /iconArg/.test(buildScript) &&
   /AppIconSource=/.test(buildScript));

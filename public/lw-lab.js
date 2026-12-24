@@ -638,13 +638,17 @@
   function fmtNumber(v, d) { return Number(v).toLocaleString('en-US', { maximumFractionDigits: d == null ? 2 : d, minimumFractionDigits: 0 }); }
   function fmtClock(sec) { try { return new Date(sec * 1000).toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit' }); } catch (e) { return String(sec); } }
   function fmtDateTime(iso) { var d = new Date(iso); return isNaN(d.getTime()) ? String(iso || '') : d.toLocaleString('zh-TW', { hour12: false }); }
+  function fmtDay(sec) { try { return new Date(sec * 1000).toLocaleDateString('zh-TW', { hour12: false }); } catch (e) { return String(sec); } }
   function liveText() {
     var li = state.liveInfo;
     if (!LIVE_MARKETS[state.market] || !LIVE_INTERVALS[state.interval]) return '此市場或週期不提供即時 bar（僅顯示歷史 K 線）';
     if (!state.show.live) return '即時更新已關閉';
     if (state.liveError) return '即時更新失敗：' + state.liveError;
     if (!li) return '即時更新：等待首次輪詢…';
-    if (li.status === 'quote' && li.price != null) return '即時報價 ' + fmtNumber(li.price, 4) + (li.barLabel ? ' · ' + li.barLabel : (li.barTime ? ' · bar ' + fmtClock(li.barTime) : '')) + ' · ' + fmtClock(li.quoteTime || Math.floor(Date.now() / 1000));
+    if (li.status === 'quote-no-bar') {
+      return '即時報價 ' + fmtNumber(li.price, 4) + ' · 但本期間 K 線未更新（最後更新 ' + (li.barTime ? fmtDay(li.barTime) : '—') + '）· ' + fmtClock(li.quoteTime || Math.floor(Date.now() / 1000));
+    }
+    if (li.status === 'quote' && li.price != null) return '即時報價 ' + fmtNumber(li.price, 4) + (li.barLabel ? ' · ' + li.barLabel : (li.barTime ? ' · bar ' + fmtClock(li.barTime) : '')) + (li.volumeStale ? ' · 成交量沿用上一期間值' : '') + ' · ' + fmtClock(li.quoteTime || Math.floor(Date.now() / 1000));
     if (li.status === 'closed') return '即時更新：休市中（僅顯示已收盤 K 線）';
     if (li.status === 'unconfigured') return '即時更新：此市場未提供即時報價';
     if (li.status === 'stale') return '即時更新：即時報價暫時不可用';
@@ -654,7 +658,7 @@
     if (state.liveError) return 'live-err';
     var li = state.liveInfo;
     if (li && li.status === 'quote' && li.price != null) return 'live-on';
-    if (li && (li.status === 'stale' || li.status === 'closed' || li.status === 'unconfigured')) return 'live-warn';
+    if (li && (li.status === 'stale' || li.status === 'closed' || li.status === 'unconfigured' || li.status === 'quote-no-bar')) return 'live-warn';
     return '';
   }
   function renderMeta() {
@@ -1490,8 +1494,16 @@
     var last = list[list.length - 1];
     var now = Math.floor(Date.now() / 1000);
     if (!Number.isFinite(last.time) || now < last.time) return null;
-    var span = iv === '1w' ? 7 * 86400 : 32 * 86400;
-    if (now - last.time > span) return null;
+    var tz = MARKET_TZ[state.market] || 'Asia/Taipei';
+    var ps = currentPeriodStart(iv, tz, now);
+    if (ps == null || last.time !== ps) {
+      // 伺服器的期間對齊不是「週一 00:00／每月 1 號 00:00」（例如期貨週別可能從週日起算）時，
+      // 退回以最後一根為基準的保守判斷：最後一根必須仍落在「當前期間」內才允許合成。
+      var lp = tzParts(last.time, tz), np = tzParts(now, tz);
+      if (!lp || !np) return null;
+      if (iv === '1M') { if (lp.year !== np.year || lp.month !== np.month) return null; }
+      else if (now - last.time >= 7 * 86400) return null;
+    }
     var o = Number(last.open), h = Number(last.high), l = Number(last.low);
     return {
       start: last.time,
@@ -1499,8 +1511,47 @@
       high: Math.max(Number.isFinite(h) ? h : px, px),
       low: Math.min(Number.isFinite(l) ? l : px, px),
       close: px,
-      volume: last.volume
+      volume: last.volume,
+      volumeIsStale: true
     };
+  }
+  // 市場時區（用於日曆推算「當期」起點）
+  var MARKET_TZ = { tw: 'Asia/Taipei', hk: 'Asia/Hong_Kong', cn: 'Asia/Shanghai', us: 'America/New_York', cnf: 'America/New_York', usf: 'America/New_York', commodity: 'America/New_York' };
+  function tzParts(epochSec, tz) {
+    var p = { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0 };
+    try {
+      var fmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      fmt.formatToParts(new Date(epochSec * 1000)).forEach(function (x) {
+        if (x.type === 'year') p.year = +x.value;
+        else if (x.type === 'month') p.month = +x.value;
+        else if (x.type === 'day') p.day = +x.value;
+        else if (x.type === 'hour') p.hour = +(x.value === '24' ? '00' : x.value);
+        else if (x.type === 'minute') p.minute = +x.value;
+        else if (x.type === 'second') p.second = +x.value;
+      });
+    } catch (e) { return null; }
+    return p;
+  }
+  function tzOffsetSec(epochSec, tz) {
+    var p = tzParts(epochSec, tz);
+    if (!p) return 0;
+    return Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - epochSec * 1000) / 1000);
+  }
+  function tzEpoch(year, month, day, hour, minute, second, tz) {
+    var wall = Date.UTC(year, month - 1, day, hour, minute, second);
+    var off = tzOffsetSec(wall / 1000, tz);
+    var guess = Math.round((wall - off * 1000) / 1000);
+    off = tzOffsetSec(guess, tz);
+    return Math.round((wall - off * 1000) / 1000);
+  }
+  // 當期起點：週 = 市場當地時間的週一 00:00；月 = 當月 1 號 00:00
+  function currentPeriodStart(iv, tz, nowSec) {
+    var p = tzParts(nowSec, tz);
+    if (!p) return null;
+    if (iv === '1M') return tzEpoch(p.year, p.month, 1, 0, 0, 0, tz);
+    var dow = new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay();
+    var delta = (dow + 6) % 7;
+    return tzEpoch(p.year, p.month, p.day - delta, 0, 0, 0, tz);
   }
   function applyLiveBar(bar, quote, barLabel) {
     if (!bar || !state.candles.length) return false;
@@ -1525,7 +1576,7 @@
     if (state.show.range_extremes) updateRangeExtremes();
     applyMarkers();
     renderDrawings();
-    state.liveInfo = { status: 'quote', price: c, barTime: t, quoteTime: (quote && quote.time) || Math.floor(Date.now() / 1000), barLabel: barLabel || '' };
+    state.liveInfo = { status: 'quote', price: c, barTime: t, quoteTime: (quote && quote.time) || Math.floor(Date.now() / 1000), barLabel: barLabel || '', volumeStale: !!bar.volumeIsStale };
     renderMeta();
     return true;
   }
@@ -1546,7 +1597,10 @@
         }
         var applied = bar ? applyLiveBar(bar, data.quote, barLabel) : false;
         if (!applied) {
-          state.liveInfo = { status: 'quote', price: data.quote.price, quoteTime: data.quote.time };
+          // 合成失敗（伺服器尚未給出當期週／月 K 線）時不可沿用綠色「即時報價」：
+          // 畫面看起來是即時的，圖上 K 線其實停在上一個已收盤期間 → 改用使用者看得見的警告狀態。
+          var lastBar = state.candles[state.candles.length - 1] || null;
+          state.liveInfo = { status: 'quote-no-bar', price: data.quote.price, quoteTime: data.quote.time, barTime: lastBar ? lastBar.time : 0 };
           renderMeta();
         }
       } else {
@@ -1557,7 +1611,7 @@
       if (token !== state.token) return;
       state.liveError = e && e.message ? e.message : String(e);
       renderMeta();
-    }).then(function () { state.liveBusy = false; });
+    }).finally(function () { state.liveBusy = false; });
   }
 
   // ---------- 市場清單（datalist）：熱門清單 ＋ 交易所完整清單 ＋ 輸入即搜尋 ----------

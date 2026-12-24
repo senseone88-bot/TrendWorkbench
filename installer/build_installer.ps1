@@ -213,6 +213,14 @@ $iconStaged = Join-Path $build 'app.ico'
 Copy-Item -LiteralPath $iconSource -Destination $iconStaged -Force
 $iconArg = $iconStaged.Replace('\', '/')
 Write-Output ('WIX_ICON ' + $iconArg)
+# 複製到 WiX 讀取之間有時間窗，同使用者的其他行程可能置換暫存圖示
+# （只影響圖示外觀、不涉提權，但會讓使用者看到錯的圖示）→ 複製後比對 SHA256。
+$iconHashSrc = (Get-FileHash -LiteralPath $iconSource -Algorithm SHA256).Hash
+$iconHashStg = (Get-FileHash -LiteralPath $iconStaged -Algorithm SHA256).Hash
+if ($iconHashSrc -ne $iconHashStg) { throw '捷徑圖示複製後 SHA256 不一致，中止建置。' }
+Write-Output ('WIX_ICON_SHA256 ' + $iconHashStg)
+# WiX 預處理器對非 ASCII 路徑敏感：明示斷言暫存路徑是純 ASCII，失敗時歸因明確
+if ($iconArg -notmatch '^[\x00-\x7F]+$') { throw ('圖示暫存路徑含非 ASCII 字元，WiX 預處理器會失敗：' + $iconArg) }
 
 $payloadArg = $staging.Replace('\', '/')
 Write-Output ('WIX_BUILD payload=' + $payloadArg)
