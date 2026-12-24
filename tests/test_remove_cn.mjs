@@ -55,6 +55,6 @@ try{
   check('tw tab renders instruments', /2330\.TW/.test(body3) && /台積電/.test(body3));
   check('no runtime errors', errs.length===0, errs.slice(0,3).join(' ;; ').slice(0,300));
 }catch(e){ console.log('TEST ERR', e && e.stack || e); out.push(['FAIL','exception',String(e)]); }
-finally{ try{ws?.close();}catch{} if(chrome?.pid) try{spawnSync('taskkill',['/PID',String(chrome.pid),'/T','/F'],{stdio:'ignore'});}catch{} if(server?.pid) try{spawnSync('taskkill',['/PID',String(server.pid),'/T','/F'],{stdio:'ignore'});}catch{} try{rmSync(dataDir,{recursive:true,force:true});}catch{} }
+finally{ try{ws?.close();}catch{} if(chrome?.pid) try{spawnSync('taskkill',['/PID',String(chrome.pid),'/T','/F'],{stdio:'ignore'});}catch{} if(server?.pid) try{spawnSync('taskkill',['/PID',String(server.pid),'/T','/F'],{stdio:'ignore'});}catch{} try{rmSync(dataDir,{recursive:true,force:true});}catch{} try{rmSync(profile,{recursive:true,force:true});}catch{} }
 const fails=out.filter(x=>x[0]==='FAIL'); console.log('SUMMARY pass='+(out.length-fails.length)+' fail='+fails.length);
 process.exit(fails.length?1:0);
