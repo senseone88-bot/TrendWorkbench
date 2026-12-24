@@ -1,3 +1,28 @@
+# 桌面與開始功能表捷徑加入程式圖示（3.11.12）
+
+## 問題
+- MSI 建立的桌面與開始功能表捷徑沒有設定 Icon，IconLocation 是空的（`,0`），
+  Windows 只能顯示預設的 .cmd 圖示，完全看不出是哪個程式。
+- 舊版 .NET 安裝器留在「開始功能表」根目錄的捷徑（指向已不存在的 `啟動.exe`）也還在，點了沒有反應。
+
+## 修正
+- `installer/app.ico`：v3.11.4 起納入版控卻從未被任何檔案引用，內容是與網頁 favicon 同一個 logo
+  （含 16／24／32／48／64／128／256 七種尺寸）；本次比對 256px 圖層確認三個主色
+  （底色 `101d24`、綠線 `65dbb4`、金 `c6aa72`）與 `public/favicon.svg` 完全一致。
+- `installer/TrendWorkbench.wxs`：新增 `<Icon Id="AppIcon" SourceFile="$(AppIconSource)" />`，
+  桌面與開始功能表兩個捷徑掛上 `Icon="AppIcon"`；圖示只進 MSI 的 Icon 表，不安裝到程式目錄。
+- `installer/build_installer.ps1`：圖示先複製到 ASCII 暫存路徑再以預處理器變數傳入
+  （WiX 預處理器對中文路徑敏感），並在缺少圖示檔時直接中止建置。
+- 同時在升級時清除舊版 .NET 安裝器留在開始功能表根目錄的死捷徑。
+
+## 驗證
+- 升級後桌面捷徑 IconLocation 不再為空、開始功能表捷徑同步有圖示，舊死捷徑已移除
+- 新增 `tests/test_installer_icon.mjs`（16 項）守住圖示素材與 MSI 綁定；
+  CI 的 installer job 另會直接查建出來的 MSI 資料庫，確認 Icon 表有 `AppIcon`、
+  兩個捷徑的 `Icon_` 都指向它（靜態測試只驗得定義檔，資料庫層才驗得到最終結果）
+- 其餘驗收同前版：`/health` 版本、使用者資料 9/9 檔 SHA256 一致、防毒零判定
+
+---
 # 台股即時報價：週K／月K 補齊 ＋ 主介面報價狀態明示（3.11.11）
 
 ## 問題

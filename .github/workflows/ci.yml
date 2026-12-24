@@ -122,6 +122,47 @@ jobs:
           }
           Write-Output 'SIZE_GUARD_OK'
 
+      - name: 驗證安裝檔的捷徑圖示綁定（Icon 表）
+        shell: pwsh
+        run: |
+          # 靜態測試只能確認「定義檔寫了 Icon」；這裡直接查建出來的 MSI 資料庫，
+          # 確認 Icon 表真的有 AppIcon，且桌面與開始功能表兩個捷徑的 Icon_ 都指向它。
+          # 若圖示沒有真的綁上，Windows 會顯示預設的 .cmd 圖示。
+          $out = Join-Path $env:RUNNER_TEMP 'TrendWorkbench-ci.msi'
+          $inst = New-Object -ComObject WindowsInstaller.Installer
+          # 顯式轉型：PowerShell 會把 cmdlet 輸出值包成 PSObject，直接丟給 COM 延遲繫結會收到 DISP_E_TYPE_MISMATCH
+          $db = $inst.GetType().InvokeMember('OpenDatabase','InvokeMethod',$null,$inst,@([string]$out,0))
+          # 只取需要的字串欄位：Icon 表的 Data 欄是 Binary，用 StringData 取會直接例外。
+          function MsiRows([string]$sql, [int[]]$fields) {
+            $view = $db.GetType().InvokeMember('OpenView','InvokeMethod',$null,$db,@($sql))
+            $view.GetType().InvokeMember('Execute','InvokeMethod',$null,$view,$null) | Out-Null
+            $rows = @()
+            while ($true) {
+              $rec = $view.GetType().InvokeMember('Fetch','InvokeMethod',$null,$view,$null)
+              if ($null -eq $rec) { break }
+              $row = @()
+              foreach ($f in $fields) {
+                $row += [string]$rec.GetType().InvokeMember('StringData','GetProperty',$null,$rec,@($f))
+              }
+              $rows += ,$row
+            }
+            $view.GetType().InvokeMember('Close','InvokeMethod',$null,$view,$null) | Out-Null
+            return $rows
+          }
+          $icons = @(MsiRows 'SELECT * FROM Icon' @(1))
+          if (-not ($icons | Where-Object { $_[0] -eq 'AppIcon' })) {
+            throw '安裝檔的 Icon 表沒有 AppIcon，捷徑會沒有圖示。'
+          }
+          Write-Output 'ICON_TABLE_OK AppIcon'
+          # Shortcut 表第 1 欄是捷徑 ID、第 9 欄是 Icon_（指向 Icon 表的識別碼）
+          $shortcuts = @(MsiRows 'SELECT * FROM Shortcut' @(1, 9))
+          if ($shortcuts.Count -lt 2) { throw '安裝檔的 Shortcut 表少於 2 筆。' }
+          foreach ($s in $shortcuts) {
+            if ($s[1] -ne 'AppIcon') { throw ('捷徑沒有掛上 AppIcon：' + $s[0]) }
+            Write-Output ('SHORTCUT_ICON_OK ' + $s[0] + ' -> ' + $s[1])
+          }
+          Write-Output 'SHORTCUT_ICON_GUARD_OK'
+
       - name: 上傳建置結果
         if: always()
         uses: actions/upload-artifact@v7

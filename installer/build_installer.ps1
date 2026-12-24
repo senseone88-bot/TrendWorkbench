@@ -205,13 +205,22 @@ $stamped = [ordered]@{
 $wxs = Join-Path $here 'TrendWorkbench.wxs'
 if (!(Test-Path -LiteralPath $wxs -PathType Leaf)) { throw ('找不到 MSI 定義檔：' + $wxs) }
 if (Test-Path -LiteralPath $OutputPath) { Remove-Item -LiteralPath $OutputPath -Force }
+# 捷徑圖示：installer\app.ico 只進 MSI 的 Icon 表，不隨程式安裝。
+# 先複製到 ASCII 暫存路徑（WiX 預處理器對中文路徑敏感），再以預處理器變數傳入。
+$iconSource = Join-Path $ProjectRoot 'installer\app.ico'
+if (!(Test-Path -LiteralPath $iconSource)) { throw '找不到捷徑圖示 installer\app.ico。' }
+$iconStaged = Join-Path $build 'app.ico'
+Copy-Item -LiteralPath $iconSource -Destination $iconStaged -Force
+$iconArg = $iconStaged.Replace('\', '/')
+Write-Output ('WIX_ICON ' + $iconArg)
+
 $payloadArg = $staging.Replace('\', '/')
 Write-Output ('WIX_BUILD payload=' + $payloadArg)
 $previousPreference = $ErrorActionPreference
 $wixExit = 1
 try {
     $ErrorActionPreference = 'Continue'
-    & $wix build -arch x64 $extensionArgs ('-d') ('PayloadDir=' + $payloadArg) ('-d') ('AppVersion=' + $version) ('-d') ('ProductCode=' + $productCode) '-o' $OutputPath $wxs 2>&1 | ForEach-Object { Write-Output ('WIX_LOG ' + $_) }
+    & $wix build -arch x64 $extensionArgs ('-d') ('PayloadDir=' + $payloadArg) ('-d') ('AppIconSource=' + $iconArg) ('-d') ('AppVersion=' + $version) ('-d') ('ProductCode=' + $productCode) '-o' $OutputPath $wxs 2>&1 | ForEach-Object { Write-Output ('WIX_LOG ' + $_) }
     $wixExit = $LASTEXITCODE
 }
 finally { $ErrorActionPreference = $previousPreference }

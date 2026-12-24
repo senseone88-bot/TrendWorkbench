@@ -71,12 +71,18 @@
       <RegistryValue Root="HKCU" Key="Software\趨勢交易分析工具" Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
     </Component>
 
+    <!-- 捷徑圖示：installer\app.ico（16／24／32／48／64／128／256 七種尺寸，
+         與網頁 favicon 同一個 logo）。圖示只進 MSI 的 Icon 表，不安裝到程式目錄；
+         由 build_installer.ps1 以 ASCII 暫存路徑傳入（WiX 預處理器對中文路徑敏感）。 -->
+    <Icon Id="AppIcon" SourceFile="$(AppIconSource)" />
+
     <!-- 開始功能表與桌面捷徑 -->
     <Component Id="StartMenuShortcut" Directory="AppMenuFolder" Guid="{3E7C5B91-0D62-4F85-A3C7-9B14E2D86F30}">
       <Shortcut Id="StartMenuApp"
                 Name="趨勢交易分析工具"
                 Target="[INSTALLFOLDER]啟動.cmd"
                 WorkingDirectory="INSTALLFOLDER"
+                Icon="AppIcon"
                 Description="趨勢交易分析工具：啟動本機服務並開啟應用視窗" />
       <RemoveFolder Id="RemoveAppMenuFolder" Directory="AppMenuFolder" On="uninstall" />
       <RegistryValue Root="HKCU" Key="Software\趨勢交易分析工具\StartMenu" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
@@ -86,8 +92,16 @@
                 Name="趨勢交易分析工具"
                 Target="[INSTALLFOLDER]啟動.cmd"
                 WorkingDirectory="INSTALLFOLDER"
+                Icon="AppIcon"
                 Description="趨勢交易分析工具：啟動本機服務並開啟應用視窗" />
       <RegistryValue Root="HKCU" Key="Software\趨勢交易分析工具\Desktop" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <!-- 舊版 .NET 安裝器留在「開始功能表」根目錄的捷徑（指向已不存在的 啟動.exe），
+         升級時一併清掉，免得點了沒有反應。 -->
+    <Component Id="LegacyStartMenuCleanup" Directory="ProgramMenuFolder" Guid="{5C0B1D77-3F42-4A19-8E62-7B1D0A94C3E8}">
+      <RemoveFile Id="RemoveLegacyStartMenuShortcut" Name="趨勢交易分析工具.lnk" On="install" />
+      <RegistryValue Root="HKCU" Key="Software\趨勢交易分析工具\StartMenuLegacy" Name="Cleaned" Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
     <!--
