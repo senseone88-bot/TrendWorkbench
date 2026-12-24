@@ -84,7 +84,7 @@
       if (!fromCache) state.mainKey = got;
       else return;
     } else if (!state.mainKey) state.mainKey = got;
-    setContext({ market: d.instrument.market, symbol: d.instrument.symbol, name: d.instrument.name || d.instrument.symbol, exchange: d.instrument.exchange || '', currency: d.instrument.currency || '', interval: d.interval, source: d.source || '', adjustment: d.adjustment || '', asOf: d.asOf || '', candles: d.candles });
+    setContext({ market: d.instrument.market, symbol: d.instrument.symbol, name: d.instrument.name || d.instrument.symbol, exchange: d.instrument.exchange || '', currency: d.instrument.currency || '', interval: d.interval, source: d.source || '', adjustment: d.adjustment || '', contract: d.instrument.contract || '', asOf: d.asOf || '', candles: d.candles });
   }
   function readClonePayload(res, fromCache) {
     if (!res || !res.ok || typeof res.clone !== 'function') return;
@@ -941,6 +941,7 @@
         var item = quicks[Number(b.getAttribute('data-agent-quick'))];
         if (!item) return;
         if (item.question === '__analyze__') agentQuickAction();
+        else if (item.question === '__structure__') { openPanel('agent'); agentStructureAction(); }
         else { openPanel('agent'); agentSend(item.question); }
       };
     });
@@ -1063,11 +1064,132 @@
     });
     return rows;
   }
+  // ---------- 主介面：把智能體結構畫到主程式圖表 ----------
+  // 主程式把畫線存在 localStorage（鍵前綴 trend-chart-drawings-v1:，複合鍵為 JSON 陣列
+  // [模式, 市場, 代碼, 週期, 調整, 合約]），寫入後 dispatch workbench-drawings-changed 讓主程式重畫。
+  // 這裡重現主程式的複合鍵公式；寫入前會比對既有鍵，確保落在主程式正在讀的那一把。
+  var AGENT_MARK_PREFIX = 'agent-';
+  function isAgentMark(mark) { return !!(mark && String(mark.id || '').indexOf(AGENT_MARK_PREFIX) === 0); }
+  // 主程式的複合鍵：[模式, 市場, 代碼, 週期, 調整, 合約]
+  // 調整值在加密貨幣是空字串、其餘是資料來源的 adjustment 描述；合約僅商品／美股期貨會帶。
+  function mainDrawingKey(contract) {
+    var ctx = state.context; if (!ctx || !ctx.symbol) return '';
+    var adjustment = ctx.market === 'crypto' ? '' : (ctx.adjustment || '');
+    return DRAW_KEY_PREFIX + JSON.stringify(['market', ctx.market, ctx.symbol, ctx.interval, adjustment, contract || '']);
+  }
+  // 候選鍵：先放主程式自己寫過的那一把（同市場／代碼／週期），
+  // 再放依公式重建的鍵（含／不含合約）。寫入後會實際驗證有沒有畫出來，寫錯就換下一把。
+  function mainDrawingKeyCandidates() {
+    var ctx = state.context; if (!ctx || !ctx.symbol) return [];
+    var out = [], seen = {};
+    function push(key) { if (key && !seen[key]) { seen[key] = 1; out.push(key); } }
+    drawingKeys().forEach(function (k) {
+      var info = null;
+      try { info = JSON.parse(k.slice(DRAW_KEY_PREFIX.length)); } catch (e) {}
+      if (!Array.isArray(info)) return;
+      if (info[1] === ctx.market && info[2] === ctx.symbol && info[3] === ctx.interval) push(k);
+    });
+    push(mainDrawingKey(ctx.contract || ''));
+    if (ctx.contract) push(mainDrawingKey(''));
+    // 匯入本機 CSV 時主程式用 'csv' 模式，且第 5 欄放的是資料來源
+    if (ctx.source) push(DRAW_KEY_PREFIX + JSON.stringify(['csv', ctx.market, ctx.symbol, ctx.interval, ctx.source, ctx.contract || '']));
+    return out;
+  }
+  function mainAgentMarkCount(scopeSymbol) {
+    var n = 0;
+    drawingKeys().forEach(function (k) {
+      if (scopeSymbol && drawingSymbol(k) !== scopeSymbol) return;
+      drawingMarks(k).forEach(function (m) { if (isAgentMark(m)) n++; });
+    });
+    return n;
+  }
+  function clearMainAgentDrawings(scopeSymbol) {
+    var snapshot = [], removed = 0;
+    drawingKeys().forEach(function (k) {
+      if (scopeSymbol && drawingSymbol(k) !== scopeSymbol) return;
+      var marks = drawingMarks(k); if (!marks.length) return;
+      var kept = marks.filter(function (m) { return !isAgentMark(m); });
+      if (kept.length === marks.length) return;
+      removed += marks.length - kept.length;
+      var raw = null; try { raw = localStorage.getItem(k); } catch (e) {}
+      snapshot.push([k, raw, marks.length]);
+      try { var obj = JSON.parse(raw || '{}'); obj.marks = kept; localStorage.setItem(k, JSON.stringify(obj)); } catch (e) {}
+    });
+    if (!removed) return { removed: 0, snapshot: [] };
+    try { window.dispatchEvent(new Event(DRAWINGS_EVENT)); } catch (e) {}
+    return { removed: removed, snapshot: snapshot };
+  }
+  // 主程式把畫線畫在 [data-testid=manual-chart-drawings]，用來驗證「真的有畫出來」
+  function mainRenderedMarkStats() {
+    var groups = document.querySelectorAll('[data-testid="manual-chart-drawings"] > *');
+    var total = groups.length, geom = 0;
+    Array.prototype.forEach.call(groups, function (g) { if (g.querySelector('line,rect,path')) geom++; });
+    return { total: total, geom: geom };
+  }
+  // 把結構線寫進主程式的畫線儲存；寫完會驗證主程式真的有畫出來，沒有就換下一把候選鍵。
+  // 回傳 { ok, count, message, key, marks }；ok=false 表示連候補鍵都沒被主程式採用。
+  function applyMainStructureDrawings(snapshot, done) {
+    done = done || function () {};
+    if (!snapshot || !snapshot.structure) { done({ ok: false, count: 0, message: '目前資料不足以做結構化分析（需要至少 30 根 K 線）。' }); return; }
+    if (!window.LWLabAgent || !window.LWLabAgent.structureMarks) { done({ ok: false, count: 0, message: '本機分析模組尚未載入，請重新整理頁面後再試。' }); return; }
+    var marks = window.LWLabAgent.structureMarks(snapshot.structure) || [];
+    if (!marks.length) { done({ ok: false, count: 0, message: '目前沒有可畫出的結構（轉折點不足）。' }); return; }
+    var candidates = mainDrawingKeyCandidates();
+    if (!candidates.length) { done({ ok: false, count: 0, message: '尚未載入標的，無法畫線。' }); return; }
+    var lines = marks.filter(function (m) { return m.tool === 'trend'; }).length;
+    var levels = marks.filter(function (m) { return m.tool === 'horizontal'; }).length;
+    var message = '已畫出 ' + marks.length + ' 筆結構線（' + lines + ' 條斜線、' + levels + ' 條水平位）。';
+    var idx = 0;
+    function tryNext() {
+      if (idx >= candidates.length) {
+        done({ ok: false, count: 0, message: '結構線已寫入，但主程式沒有畫出來（畫線儲存鍵不一致）。請改用獨立圖表的「結構分析（畫線）」。' });
+        return;
+      }
+      var key = candidates[idx++];
+      var raw = null; try { raw = localStorage.getItem(key); } catch (e) {}
+      var obj = null;
+      try { obj = JSON.parse(raw || '{}'); } catch (e) { obj = {}; }
+      if (!obj || typeof obj !== 'object') obj = {};
+      var existing = Array.isArray(obj.marks) ? obj.marks : [];
+      var kept = existing.filter(function (m) { return !isAgentMark(m); });
+      var next = kept.concat(marks);
+      if (next.length > 200) next = next.slice(-200);
+      obj.marks = next;
+      try { localStorage.setItem(key, JSON.stringify(obj)); } catch (e) { tryNext(); return; }
+      var before = mainRenderedMarkStats();
+      try { window.dispatchEvent(new Event(DRAWINGS_EVENT)); } catch (e) {}
+      setTimeout(function () {
+        var after = mainRenderedMarkStats();
+        if (after.total >= before.total + marks.length && after.geom >= before.geom + marks.length) {
+          done({ ok: true, count: marks.length, message: message, key: key, marks: marks });
+          return;
+        }
+        // 這把鍵不是主程式在讀的那一把 → 還原（原本沒有就刪掉），再試下一把
+        try { if (raw == null) localStorage.removeItem(key); else localStorage.setItem(key, raw); } catch (e) {}
+        try { window.dispatchEvent(new Event(DRAWINGS_EVENT)); } catch (e) {}
+        tryNext();
+      }, 240);
+    }
+    tryNext();
+  }
+  function agentStructureAction() {
+    var snap = agentSnapshot();
+    if (!snap) { agentAppend('assistant', '目前尚未載入可分析的 K 線資料，請先載入標的後再試。'); return; }
+    agentAppend('user', '結構分析（畫線）');
+    applyMainStructureDrawings(snap, function (res) {
+      if (!res.ok) { agentAppend('error', res.message); toast(res.message, 'err'); return; }
+      var text = window.LWLabAgent.structureText(snap.structure);
+      agentAppend('assistant', res.message + '\n\n' + text);
+      toast(res.message);
+    });
+  }
+
   function ctxAgentRows() {
     var quicks = (window.LWLabAgent && window.LWLabAgent.QUICK_QUESTIONS) || [];
     var quickRows = quicks.map(function (item) {
       return { type: 'item', label: item.label, action: function () {
         if (item.question === '__analyze__') agentQuickAction();
+        else if (item.question === '__structure__') { openPanel('agent'); agentStructureAction(); }
         else { openPanel('agent'); agentSend(item.question); }
       } };
     });
@@ -1112,11 +1234,19 @@
     rows.push({ type: 'title', text: '圖表畫線' });
     rows.push({ type: 'subtitle', text: total ? ('目前共 ' + total + ' 筆畫線') : '目前沒有畫線' });
     rows.push({ type: 'item', label: '一鍵清除全部畫線', disabled: !total, action: function () { doClearDrawings(''); } });
+    var agentTotal = mainAgentMarkCount(symbol);
+    rows.push({ type: 'item', label: '清除智能體畫線', disabled: !agentTotal, action: function () { doClearAgentDrawings(symbol); } });
     if (symbol) {
       var symCount = drawingCount(symbol);
       rows.push({ type: 'item', label: '只清除 ' + symbol + ' 的畫線', disabled: !symCount, action: function () { doClearDrawings(symbol); } });
     }
     return rows;
+  }
+  function doClearAgentDrawings(scopeSymbol) {
+    var res = clearMainAgentDrawings(scopeSymbol);
+    if (!res.removed) { toast('沒有可清除的智能體畫線', 'err'); return; }
+    var scope = scopeSymbol ? ('（' + scopeSymbol + '）') : '';
+    toast('已清除 ' + res.removed + ' 筆智能體畫線' + scope, 'sticky', { label: '復原', fn: function () { restoreDrawings(res.snapshot); toast('已復原 ' + res.removed + ' 筆智能體畫線' + scope); } });
   }
   function doClearDrawings(scopeSymbol) {
     var snapshot = clearDrawings(scopeSymbol);

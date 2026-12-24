@@ -10,6 +10,7 @@
   // 快速提問只問盤面事實，不問多空結論或買賣建議（軟體不對個別證券提供買賣指示）
   var QUICK_QUESTIONS = [
     { id: 'analyze', label: '快速分析', question: '__analyze__' },
+    { id: 'structure', label: '結構分析（畫線）', question: '__structure__' },
     { id: 'trend', label: '均線結構', question: '目前的均線位置與近期結構如何？' },
     { id: 'levels', label: '高低點區', question: '近期低點區與高點區在哪裡？' },
     { id: 'momentum', label: '指標數值', question: '目前的技術指標數值如何？' },
@@ -37,6 +38,163 @@
   }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function rsiZone(v) { return v >= 70 ? '超買' : v >= 55 ? '偏強' : v > 45 ? '中性' : v > 30 ? '偏弱' : '超賣'; }
+
+  // ---------- 結構化分析（客觀幾何事實；報告與畫線共用） ----------
+  // 只辨識能由 K 線直接驗證的東西：顯著轉折點、連接兩個轉折點的斜線、
+  // 近期被多次觸及的水平價位。不輸出方向結論、評分、停損或目標價，
+  // 與收費版的合規 stance 一致（只呈現盤面事實）。
+  var STRUCT_SPAN = 3;        // 轉折點：左右各 N 根內必須是唯一的高／低
+  var STRUCT_LOOKBACK = 160;  // 只看最近 N 根 K 線
+
+  function fmtDay(sec) {
+    var d = new Date(sec * 1000);
+    function p(x) { return String(x).padStart(2, '0'); }
+    return d.getFullYear() + '/' + p(d.getMonth() + 1) + '/' + p(d.getDate());
+  }
+
+  function structSwings(candles) {
+    var k = STRUCT_SPAN, out = [];
+    var from = Math.max(k, candles.length - STRUCT_LOOKBACK);
+    for (var i = from; i < candles.length - k; i++) {
+      var b = candles[i];
+      if (!b || !valid(b.high) || !valid(b.low)) continue;
+      var isHigh = true, isLow = true;
+      for (var j = i - k; j <= i + k; j++) {
+        if (j === i) continue;
+        var o = candles[j]; if (!o || !valid(o.high) || !valid(o.low)) continue;
+        if (o.high >= b.high) isHigh = false;
+        if (o.low <= b.low) isLow = false;
+      }
+      if (isHigh) out.push({ i: i, time: b.time, price: b.high, kind: 'high' });
+      else if (isLow) out.push({ i: i, time: b.time, price: b.low, kind: 'low' });
+    }
+    return out;
+  }
+
+  function structLines(swings) {
+    var out = [];
+    function mk(a, b, tag) {
+      if (!a || !b || a.i >= b.i) return;
+      var bars = b.i - a.i;
+      out.push({
+        id: 'line-' + tag + '-' + a.time + '-' + b.time,
+        tag: tag,
+        start: { time: a.time, price: a.price },
+        end: { time: b.time, price: b.price },
+        bars: bars,
+        perBarPct: a.price ? (b.price - a.price) / a.price / bars * 100 : null
+      });
+    }
+    var lows = swings.filter(function (s) { return s.kind === 'low'; });
+    var highs = swings.filter(function (s) { return s.kind === 'high'; });
+    if (lows.length >= 2) mk(lows[lows.length - 2], lows[lows.length - 1], 'low');
+    if (highs.length >= 2) mk(highs[highs.length - 2], highs[highs.length - 1], 'high');
+    return out;
+  }
+
+  function structLevels(candles, swings, close, atr) {
+    var tol = Math.max((valid(atr) ? atr : 0) * 0.6, close * 0.004);
+    var groups = [];
+    swings.forEach(function (s) {
+      var g = null;
+      for (var i = 0; i < groups.length; i++) if (Math.abs(groups[i].price - s.price) <= tol) { g = groups[i]; break; }
+      if (!g) { g = { price: s.price, sum: 0, count: 0, times: [], fromHigh: false }; groups.push(g); }
+      g.sum += s.price; g.count++;
+      g.price = g.sum / g.count;
+      g.times.push(s.time);
+      if (s.kind === 'high') g.fromHigh = true;
+    });
+    var from = Math.max(0, candles.length - STRUCT_LOOKBACK);
+    function touches(price) {
+      var count = 0;
+      for (var t = from; t < candles.length; t++) {
+        var bar = candles[t]; if (!bar || !valid(bar.low) || !valid(bar.high)) continue;
+        if (bar.low <= price + tol && bar.high >= price - tol) count++;
+      }
+      return count;
+    }
+    function pick(list) {
+      var out = [];
+      list.forEach(function (g) {
+        var tc = touches(g.price);
+        if (tc < 2) return;
+        out.push({
+          id: 'level-' + Math.round(g.price * 1000),
+          price: g.price, touches: tc, times: g.times,
+          lastTime: g.times[g.times.length - 1], fromHigh: g.fromHigh
+        });
+      });
+      return out;
+    }
+    var below = pick(groups.filter(function (g) { return g.price < close; }).sort(function (a, b) { return b.price - a.price; })).slice(0, 2);
+    var above = pick(groups.filter(function (g) { return g.price > close; }).sort(function (a, b) { return a.price - b.price; })).slice(0, 2);
+    return { below: below, above: above };
+  }
+
+  function buildStructure(candles, ind, meta, intervalKey) {
+    if (!Array.isArray(candles) || candles.length < 30) return null;
+    meta = meta || {};
+    var i = candles.length - 1, close = candles[i].close;
+    if (!valid(close)) return null;
+    var atr = ind && ind.atr ? ind.atr[i] : null;
+    var swings = structSwings(candles);
+    var lines = structLines(swings);
+    var lv = structLevels(candles, swings, close, atr);
+    return {
+      symbol: meta.symbol || '', market: meta.market || '', interval: intervalKey || '',
+      bars: candles.length, close: close,
+      swings: swings, lines: lines,
+      levels: lv.below.concat(lv.above), below: lv.below, above: lv.above
+    };
+  }
+
+  function structureItems(structure) {
+    if (!structure) return [];
+    var items = [], hi = 0, lo = 0;
+    structure.swings.forEach(function (s) { if (s.kind === 'high') hi++; else lo++; });
+    items.push('顯著轉折點（左右各 ' + STRUCT_SPAN + ' 根內唯一的高／低點）：近 ' + Math.min(structure.bars, STRUCT_LOOKBACK) + ' 根內共 ' + structure.swings.length + ' 個（高點 ' + hi + '、低點 ' + lo + '）');
+    if (!structure.lines.length) items.push('連接斜線：轉折點數不足，暫不畫斜線');
+    structure.lines.forEach(function (l) {
+      items.push((l.tag === 'low' ? '低點連線' : '高點連線') + '：' + fmtDay(l.start.time) + ' ' + fmt(l.start.price, 2) + ' → ' + fmtDay(l.end.time) + ' ' + fmt(l.end.price, 2) + '（跨 ' + l.bars + ' 根，每根 ' + signed(l.perBarPct, 2, '%') + '）');
+    });
+    if (structure.below.length) items.push('水平參考位（收盤下方）：' + structure.below.map(function (x) { return fmt(x.price, 2) + '（近 ' + STRUCT_LOOKBACK + ' 根觸及 ' + x.touches + ' 次）'; }).join('、'));
+    if (structure.above.length) items.push('水平參考位（收盤上方）：' + structure.above.map(function (x) { return fmt(x.price, 2) + '（近 ' + STRUCT_LOOKBACK + ' 根觸及 ' + x.touches + ' 次）'; }).join('、'));
+    if (!structure.below.length && !structure.above.length) items.push('水平參考位：近期沒有被反覆觸及的水平價位');
+    return items;
+  }
+
+  // 結構 → 畫線 mark：獨立圖表（lw-lab.js）與主介面（tw-enhance.js）共用同一格式
+  // 格式：{ id, tool, start:{time,price}, end?:{time,price} }
+  // tool 只用主程式既有的 'trend'（2 點）與 'horizontal'（1 點），
+  // 主程式 app.js 的 mark 檢查（gf/q1）要求 id 為字串、tool 存在、time 為安全整數秒。
+  function structureMarks(structure) {
+    if (!structure) return [];
+    var marks = [], i = 0;
+    (structure.lines || []).forEach(function (l) {
+      marks.push({
+        id: 'agent-line-' + l.tag + '-' + l.start.time + '-' + l.end.time,
+        tool: 'trend',
+        start: { time: Math.round(l.start.time), price: l.start.price },
+        end: { time: Math.round(l.end.time), price: l.end.price }
+      });
+    });
+    (structure.levels || []).forEach(function (lv) {
+      marks.push({
+        id: 'agent-level-' + (++i) + '-' + Math.round(lv.price * 1000),
+        tool: 'horizontal',
+        start: { time: Math.round(lv.lastTime || 0), price: lv.price }
+      });
+    });
+    return marks;
+  }
+
+  function structureText(structure) {
+    if (!structure) return '目前資料不足以做結構化分析（需要至少 30 根 K 線）。';
+    var out = ['【結構化分析】（由 K 線幾何推算的客觀事實）'];
+    structureItems(structure).forEach(function (t) { out.push('・' + t); });
+    out.push('（以上為 K 線幾何與歷史觸及次數的機械化整理，僅供學習與模擬研究使用，不構成投資建議，也不是建議價位。）');
+    return out.join('\n');
+  }
 
   function buildSnapshot(candles, ind, meta, intervalKey) {
     if (!Array.isArray(candles) || candles.length < 2 || !ind) return null;
@@ -206,6 +364,10 @@
     else levelItems.push('近期高點區：目前收盤上方沒有明顯的技術高點區。');
     sections.push({ title: '近期高低點區', items: levelItems });
 
+    // ---- 結構化分析（客觀幾何事實；不輸出方向結論、評分、停損或目標價） ----
+    var structure = buildStructure(candles, ind, meta, intervalKey);
+    if (structure) sections.push({ title: '結構化分析', items: structureItems(structure) });
+
     if (n < 200) risks.unshift('目前樣本僅 ' + n + ' 根 K 線（少於 200 根），統計代表性較低，解讀請保守。');
     sections.push({ title: '風險提醒', items: risks.slice() });
 
@@ -237,6 +399,7 @@
       close: close, chgPct: chgPct,
       signalMix: mix, signals: signals, summary: summary, sections: sections,
       levels: { lowZones: lowZones, highZones: highZones }, risks: risks,
+      structure: structure,
       atr: atr, atrPct: atrPct,
       disclaimer: '以上為技術指標規則的機械化整理，僅呈現盤面事實，不構成投資建議，也不提供任何買賣指示。'
     };
@@ -277,6 +440,10 @@
     }
     if (/新聞|消息|時事|利多|利空/.test(q)) {
       return '新聞面請點上方「新聞」按鈕查看目前標的的最新報導；本機分析只統計技術指標規則，不把新聞內容納入判讀。\n' + snapshot.summary;
+    }
+    if (/^__structure__$|結構分析|畫線|畫出|趨勢線|水平線|水平參考|斜線|結構線/.test(q)) {
+      if (!snapshot.structure) return '目前資料不足以做結構化分析，請先載入足夠的 K 線資料。\n\n' + snapshot.disclaimer;
+      return structureText(snapshot.structure) + '\n\n（可點「結構分析（畫線）」把這些結構直接畫到圖上；畫的是 K 線幾何事實，不是建議價位。）';
     }
     if (/低點|高點|支撐|壓力|價位|關鍵價|點位|高低/.test(q)) {
       return '近期高低點區（由技術指標推算的歷史價位，由近到遠）：\n' + levelLines(snapshot) + '\n\n完整區間與其餘指標請點「快速分析」。';
@@ -332,6 +499,9 @@
     buildSnapshot: buildSnapshot,
     buildReport: buildReport,
     answerQuestion: answerQuestion,
-    recentBarsText: recentBarsText
+    recentBarsText: recentBarsText,
+    buildStructure: buildStructure,
+    structureText: structureText,
+    structureMarks: structureMarks
   };
 })(window);

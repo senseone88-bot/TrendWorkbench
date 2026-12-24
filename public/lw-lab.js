@@ -1092,7 +1092,7 @@
     host.textContent = '';
     (window.LWLabAgent.QUICK_QUESTIONS || []).forEach(function (item) {
       var b = document.createElement('button'); b.type = 'button'; b.className = 'lab-chip-btn'; b.textContent = item.label;
-      b.addEventListener('click', function () { if (item.id === 'analyze') runQuickAnalysis(); else sendAgentQuestion(item.question); });
+      b.addEventListener('click', function () { if (item.id === 'analyze') runQuickAnalysis(); else if (item.id === 'structure') runStructureAnalysis(); else sendAgentQuestion(item.question); });
       host.appendChild(b);
     });
   }
@@ -2193,10 +2193,46 @@
     updateIndicatorUI();
     syncIndicatorChecks();
   }
+  // ---------- 智能體結構畫線（把結構化分析的結果畫到獨立圖表） ----------
+  // 結構線以 'agent-' 前綴標記，可與使用者手動畫的線分開管理，並支援一鍵清除。
+  var AGENT_MARK_PREFIX = 'agent-';
+  function isAgentMark(mark) { return !!(mark && String(mark.id || '').indexOf(AGENT_MARK_PREFIX) === 0); }
+  function agentMarkCount() { var n = 0; draw.marks.forEach(function (m) { if (isAgentMark(m)) n++; }); return n; }
+  function clearAgentDrawings() {
+    var before = draw.marks.length;
+    draw.marks = draw.marks.filter(function (m) { return !isAgentMark(m); });
+    var removed = before - draw.marks.length;
+    if (removed) { draw.selectedId = null; drawSave(); drawUpdateUI(); renderDrawings(); }
+    return removed;
+  }
+  // 套用結構線：每次重畫都先清掉舊的智能體線，避免重複疊圖
+  function applyStructureDrawings(snapshot) {
+    if (!snapshot || !snapshot.structure) return { ok: false, count: 0, message: '目前資料不足以做結構化分析（需要至少 30 根 K 線）。' };
+    if (!window.LWLabAgent || !window.LWLabAgent.structureMarks) return { ok: false, count: 0, message: '本機分析模組尚未載入，請重新整理頁面後再試。' };
+    var marks = window.LWLabAgent.structureMarks(snapshot.structure) || [];
+    if (!marks.length) return { ok: false, count: 0, message: '目前沒有可畫出的結構（轉折點不足）。' };
+    clearAgentDrawings();
+    var kept = draw.marks.slice();
+    draw.marks = kept.concat(marks);
+    if (draw.marks.length > DRAW_MAX_MARKS) draw.marks = draw.marks.slice(-DRAW_MAX_MARKS);
+    draw.selectedId = null;
+    drawSave(); drawUpdateUI(); renderDrawings();
+    return { ok: true, count: marks.length, message: '已畫出 ' + marks.length + ' 筆結構線（' + marks.filter(function (m) { return m.tool === 'trend'; }).length + ' 條斜線、' + marks.filter(function (m) { return m.tool === 'horizontal'; }).length + ' 條水平位）。' };
+  }
+  function runStructureAnalysis() {
+    if (state.agent.busy) return;
+    var snap = localSnapshot();
+    if (!snap) { appendAgent('error', localSnapshotError || '目前尚未載入 K 線資料，請先載入標的。'); return; }
+    var res = applyStructureDrawings(snap);
+    appendAgent('user', '結構分析（畫線）');
+    if (!res.ok) { appendAgent('assistant', res.message + '\n\n' + (snap.disclaimer || '')); return; }
+    appendAgent('assistant', res.message + '\n\n' + window.LWLabAgent.structureText(snap.structure));
+  }
+
   function ctxMenuRows() {
     var quicks = (window.LWLabAgent && window.LWLabAgent.QUICK_QUESTIONS) || [];
     var quickRows = quicks.map(function (item) {
-      return { type: 'item', label: item.label, action: function () { ctxOpenAgentDrawer(); if (item.id === 'analyze') runQuickAnalysis(); else sendAgentQuestion(item.question); } };
+      return { type: 'item', label: item.label, action: function () { ctxOpenAgentDrawer(); if (item.id === 'analyze') runQuickAnalysis(); else if (item.id === 'structure') runStructureAnalysis(); else sendAgentQuestion(item.question); } };
     });
     if (!quickRows.length) quickRows = [{ type: 'item', label: '快速分析報告', action: function () { ctxOpenAgentDrawer(); runQuickAnalysis(); } }];
     var customRows = [{ type: 'item', label: '輸入自訂問題…', action: function () { ctxAskAgent(); } }, { type: 'sep' }];
@@ -2222,6 +2258,7 @@
       { type: 'sep' },
       { type: 'item', id: 'lab-ctx-clear-ind', icon: '⌫', label: '清除指標', disabled: !hasActiveIndicators(), action: function () { clearChartIndicators(); } },
       { type: 'item', id: 'lab-ctx-clear-draw', icon: '⌫', label: '清除繪圖', disabled: !hasDrawingsToClear(), action: function () { drawClearAll(); } },
+      { type: 'item', id: 'lab-ctx-clear-agent-draw', icon: '⌫', label: '清除智能體畫線', disabled: !agentMarkCount(), action: function () { clearAgentDrawings(); } },
       { type: 'item', id: 'lab-ctx-clear-all', icon: '⌫', label: '全部清除', disabled: !hasActiveIndicators() && !hasDrawingsToClear(), action: function () { clearChartIndicators(); drawClearAll(); } }
     ];
   }
@@ -2539,6 +2576,10 @@
     drawUndo: drawUndo,
     drawDeleteSelected: drawDeleteSelected,
     drawClear: drawClearAll,
+    applyStructureDrawings: applyStructureDrawings,
+    runStructureAnalysis: runStructureAnalysis,
+    clearAgentDrawings: clearAgentDrawings,
+    agentMarkCount: agentMarkCount,
     renderDrawings: renderDrawings,
     overlays: function () { var m = {}; overlayEntries.forEach(function (g) { m[g.id] = g.entries.map(function (e) { return e.s; }); }); return m; },
     subs: function () { var m = {}; Object.keys(subEntries).forEach(function (id) { m[id] = subEntries[id].map(function (e) { return e.s; }); }); return m; },

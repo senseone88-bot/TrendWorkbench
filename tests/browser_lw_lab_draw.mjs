@@ -187,12 +187,12 @@ try {
   await rightClick(rc);
   const ctx0 = await ev(`(()=>{ const m=document.getElementById("lab-ctx-menu"); if(!m) return null; const sub=document.getElementById("lab-ctx-sub"); return { hidden:m.hidden, title:m.querySelector(".lab-ctx-title")?.textContent||"", items:[...m.querySelectorAll(".lab-ctx-item")].map(b=>({id:b.id||"", label:b.querySelector(".lab-ctx-label")?.textContent||"", arrow:!!b.querySelector(".lab-ctx-arrow"), haspopup:b.getAttribute("aria-haspopup")||"", icon:b.querySelector(".lab-ctx-ico")?.textContent||"", disabled:b.disabled})), seps:m.querySelectorAll(".lab-ctx-sep").length, subHidden:sub?sub.hidden:null, z:getComputedStyle(m).zIndex }; })()`);
   console.log('CTX0', JSON.stringify(ctx0).slice(0, 800));
-  check('right-click on chart opens context menu with AI 智能體 group + clear items', ctx0 && ctx0.hidden === false && ctx0.title === 'AI 智能體' && ctx0.items.map(i=>i.label).join(',') === '問 AI 智能體...,AI 快速分析,自訂提問,新增畫線,新增指標...,清除指標,清除繪圖,全部清除' && ctx0.items[1].arrow && ctx0.items[1].haspopup === 'menu' && ctx0.items[2].arrow && ctx0.items[3].arrow && ctx0.items[4].arrow === false && ctx0.seps === 2 && ctx0.subHidden === true && ctx0.items[0].icon.length > 0, JSON.stringify(ctx0).slice(0, 300));
+  check('right-click on chart opens context menu with AI 智能體 group + clear items', ctx0 && ctx0.hidden === false && ctx0.title === 'AI 智能體' && ctx0.items.map(i=>i.label).join(',') === '問 AI 智能體...,AI 快速分析,自訂提問,新增畫線,新增指標...,清除指標,清除繪圖,清除智能體畫線,全部清除' && ctx0.items[1].arrow && ctx0.items[1].haspopup === 'menu' && ctx0.items[2].arrow && ctx0.items[3].arrow && ctx0.items[4].arrow === false && ctx0.seps === 2 && ctx0.subHidden === true && ctx0.items[0].icon.length > 0, JSON.stringify(ctx0).slice(0, 300));
 
   let c = await menuItemCenter('lab-ctx-menu', 'AI 快速分析');
   await moveTo(c); await delay(200);
   const sub1 = await ev(`(()=>{ const s=document.getElementById("lab-ctx-sub"); return {hidden:s.hidden, labels:[...s.querySelectorAll(".lab-ctx-item .lab-ctx-label")].map(x=>x.textContent), left:parseFloat(s.style.left), top:parseFloat(s.style.top), w:s.offsetWidth}; })()`);
-  check('AI 快速分析 submenu lists quick analysis + quick questions', sub1 && sub1.hidden === false && sub1.labels.join(',') === '快速分析,均線結構,高低點區,指標數值,波動與風險,量能', JSON.stringify(sub1));
+  check('AI 快速分析 submenu lists quick analysis + structure + quick questions', sub1 && sub1.hidden === false && sub1.labels.join(',') === '快速分析,結構分析（畫線）,均線結構,高低點區,指標數值,波動與風險,量能', JSON.stringify(sub1));
   c = await menuItemCenter('lab-ctx-sub', '快速分析');
   await clickAt(c);
   await delay(350);
@@ -250,9 +250,10 @@ try {
   const hasBefore = await ev(`(()=>{ const st=__lwLab.state; return { onOv:__lwLab.OVERLAYS.filter(d=>st.show[d.id]).length, onSub:__lwLab.SUBS.filter(d=>st.show[d.id]).length, marks:__lwLab.drawState().marks.length, panes:__lwLab.snapshot().panes.length }; })()`);
   console.log('HASBEFORE', JSON.stringify(hasBefore));
   await rightClick(rc);
-  const ctxClear = await ev(`(()=>{ const m=document.getElementById("lab-ctx-menu"); const ids=["lab-ctx-clear-ind","lab-ctx-clear-draw","lab-ctx-clear-all"].map(id=>{ const b=document.getElementById(id); return b?{id, label:b.querySelector(".lab-ctx-label")?.textContent||"", disabled:b.disabled}:null; }); return { labels:[...m.querySelectorAll(".lab-ctx-item .lab-ctx-label")].map(x=>x.textContent), seps:m.querySelectorAll(".lab-ctx-sep").length, ids }; })()`);
+  const ctxClear = await ev(`(()=>{ const m=document.getElementById("lab-ctx-menu"); const ids=["lab-ctx-clear-ind","lab-ctx-clear-draw","lab-ctx-clear-agent-draw","lab-ctx-clear-all"].map(id=>{ const b=document.getElementById(id); return b?{id, label:b.querySelector(".lab-ctx-label")?.textContent||"", disabled:b.disabled}:null; }); return { labels:[...m.querySelectorAll(".lab-ctx-item .lab-ctx-label")].map(x=>x.textContent), seps:m.querySelectorAll(".lab-ctx-sep").length, ids }; })()`);
   console.log('CTXCLEAR', JSON.stringify(ctxClear).slice(0, 600));
-  check('context menu adds 清除指標 / 清除繪圖 / 全部清除 items (all enabled while data exists)', ctxClear && ctxClear.labels.slice(-3).join(',') === '清除指標,清除繪圖,全部清除' && ctxClear.seps === 2 && ctxClear.ids.length === 3 && ctxClear.ids.every(x => x && x.disabled === false), JSON.stringify(ctxClear).slice(0, 400));
+  // 清除智能體畫線只在真的有智能體線時才可按（此情境沒有智能體線 → 應為 disabled）
+  check('context menu adds 清除指標 / 清除繪圖 / 清除智能體畫線 / 全部清除 items', ctxClear && ctxClear.labels.slice(-4).join(',') === '清除指標,清除繪圖,清除智能體畫線,全部清除' && ctxClear.seps === 2 && ctxClear.ids.length === 4 && ctxClear.ids[0].disabled === false && ctxClear.ids[1].disabled === false && ctxClear.ids[3].disabled === false && ctxClear.ids[2].disabled === true, JSON.stringify(ctxClear).slice(0, 400));
   await ev(`document.getElementById("lab-ctx-clear-draw").click()`);
   await delay(200);
   const afterClearDraw = await ev(`(()=>{ const st=__lwLab.state; return { marks:__lwLab.drawState().marks.length, marksEl:document.querySelectorAll("#lab-draw-svg .lab-draw-mark").length, storage:localStorage.getItem("lw-lab:drawings-v1:tw:2330.TW:1d"), onOv:__lwLab.OVERLAYS.filter(d=>st.show[d.id]).length, onSub:__lwLab.SUBS.filter(d=>st.show[d.id]).length }; })()`);
