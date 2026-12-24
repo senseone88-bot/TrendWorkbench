@@ -1192,6 +1192,7 @@
   // ---------- 啟動 ----------
   function boot() {
     ensureUI();
+    initConclusionMask();
     applyRedUp();
     initAlertPolling();
     var resizeRaf = 0;
@@ -1207,6 +1208,77 @@
       openStandaloneChart();
     });
     document.addEventListener('contextmenu', onContextMenu, true);
+  }
+  // ===== 主介面結論遮罩（Tier 2 乙案：前端遮罩）=====
+  // public/app.js 為外部預先建置的 minified bundle（repo 內無原始碼），改在 overlay 層
+  // 把「方向／結構結論」換成中性說法；價位本身保留（3.11.9 已標示「（模擬參考）」）。
+  // 只作用於下列面板，避免動到回測說明（其中的「偏多遇漲」是方法描述，不是結論）。
+  var CONCLUSION_SCOPE = '.bias-card, .market-battle, .forecast-panel, .trade-setups-panel';
+  var CONCLUSION_RULES = [
+    [/結構偏多|結構偏空|結構均衡|結構無明顯偏向/g, '結構方向不評級'],
+    [/主動買入佔優|主動賣出佔優/g, '方向不評級'],
+    [/偏多|偏空|方向待明/g, '方向不評級'],
+    [/突破後做多/g, '突破後入場參考'],
+    [/跌破後做空/g, '跌破後入場參考'],
+    [/回踩後做多/g, '回踩後入場參考'],
+    [/反彈後做空/g, '反彈後入場參考'],
+    [/Bullish structure|Bearish structure|Balanced structure/g, 'Structure direction not rated'],
+    [/多空結構傾向/g, '多空結構參考'],
+    [/Long \/ short bias/g, 'Long \/ short reference']
+  ];
+  var CONCLUSION_EXACT = ['bullish', 'bearish', 'Bullish', 'Bearish', 'unclear', 'undecided', 'Mixed'];
+  function applyConclusionMask(text) {
+    var s = String(text == null ? '' : text);
+    var trimmed = s.trim();
+    if (CONCLUSION_EXACT.indexOf(trimmed) >= 0) return 'direction not rated';
+    var out = s;
+    for (var i = 0; i < CONCLUSION_RULES.length; i++) out = out.replace(CONCLUSION_RULES[i][0], CONCLUSION_RULES[i][1]);
+    return out;
+  }
+  function scrubConclusion(root) {
+    if (!root) return;
+    var el = root.nodeType === 1 ? root : root.parentElement;
+    if (!el || !el.closest) return;
+    var scope = el.matches && el.matches(CONCLUSION_SCOPE) ? el : el.closest(CONCLUSION_SCOPE);
+    if (!scope) return;
+    var walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, null, false);
+    var n;
+    while ((n = walker.nextNode())) {
+      var p = n.parentElement;
+      if (!p || p.tagName === 'SCRIPT' || p.tagName === 'STYLE') continue;
+      var out = applyConclusionMask(n.nodeValue);
+      if (out !== n.nodeValue) n.nodeValue = out;
+    }
+  }
+  function initConclusionMask() {
+    if (window.__twConclusionMask) return;
+    var queue = [], pending = false;
+    function flush() {
+      pending = false;
+      var items = queue.splice(0, queue.length);
+      for (var i = 0; i < items.length; i++) scrubConclusion(items[i]);
+    }
+    function schedule(node) {
+      if (!node || queue.indexOf(node) >= 0) return;
+      queue.push(node);
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(flush);
+    }
+    function scanAll() {
+      var list = document.querySelectorAll(CONCLUSION_SCOPE);
+      for (var i = 0; i < list.length; i++) scrubConclusion(list[i]);
+    }
+    scanAll();
+    var mo = new MutationObserver(function (records) {
+      for (var i = 0; i < records.length; i++) {
+        var r = records[i];
+        if (r.type === 'characterData') { schedule(r.target.parentElement); continue; }
+        for (var j = 0; j < r.addedNodes.length; j++) schedule(r.addedNodes[j]);
+      }
+    });
+    try { mo.observe(document.body, { childList: true, subtree: true, characterData: true }); } catch (e) {}
+    window.__twConclusionMask = { scan: scanAll, scope: CONCLUSION_SCOPE, apply: applyConclusionMask };
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

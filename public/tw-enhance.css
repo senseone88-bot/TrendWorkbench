@@ -185,3 +185,9 @@ html.tw-red-up .twe-badge-short { background: rgba(15, 177, 123, .2); color: #2b
 .twe-agent-input { display: flex; gap: 6px; margin-top: 6px; }
 .twe-agent-input input { flex: 1 1 auto; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border, rgba(140, 165, 200, .35)); background: rgba(10, 18, 32, .55); color: inherit; font: inherit; font-size: 13px; }
 .twe-agent-input input:focus { outline: 2px solid rgba(82, 229, 255, .5); outline-offset: 1px; }
+
+/* 主介面結論遮罩（Tier 2 乙案：前端遮罩）
+   多空百分比數字、比例條與方向色點不顯示；方向文字由 tw-enhance.js 換成中性說法。 */
+.bias-card .bias-numbers,
+.bias-card .bias-bar,
+.bias-card .bias-label .status-dot { display: none !important; }

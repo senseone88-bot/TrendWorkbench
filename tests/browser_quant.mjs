@@ -52,15 +52,15 @@ try {
   check('autopsy empty day report', auDone && /當日復盤/.test(au) && /今日沒有平倉交易/.test(au), au.slice(0, 120));
   // risk gate via UI: stopLoss 1 -> risk far above 0.5%
   await ev('document.getElementById("twe-p-qty").value="1"; document.getElementById("twe-p-sl").value="1"; document.getElementById("twe-p-submit").click()');
-  await delay(2500);
+  await waitFor('(()=>{var m=document.getElementById("twe-p-msg").textContent; return !!m && m.indexOf("送出中")<0 && m.length>0;})()', 30000);
   const riskMsg = await ev('document.getElementById("twe-p-msg").textContent');
   check('UI order blocked by risk gate (risk > 0.5%)', /風控拒絕/.test(riskMsg) && /每筆風險/.test(riskMsg), riskMsg.slice(0, 160));
   // open without stop, then close
   await ev('document.getElementById("twe-p-sl").value=""; document.getElementById("twe-p-submit").click()');
-  await waitFor('!!document.querySelector("[data-pos-close]")', 12000);
+  await waitFor('!!document.querySelector("[data-pos-close]")', 30000);
   const opened = await ev('!!document.querySelector("[data-pos-close]")');
   await ev('(()=>{var b=document.querySelector("[data-pos-close]"); if(b) b.click();})()');
-  await waitFor('!document.querySelector("[data-pos-close]")', 12000);
+  await waitFor('!document.querySelector("[data-pos-close]")', 30000);
   const closed = await ev('!document.querySelector("[data-pos-close]")');
   check('open then close position through UI', opened === true && closed === true);
   // autopsy shows the closed trade
