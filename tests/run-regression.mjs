@@ -13,7 +13,8 @@ export const LIST = [
   'test_lw_assets.mjs', 'test_remove_cn.mjs', 'test_symbols_api.mjs',
   'browser_lw_lab.mjs', 'browser_lw_lab_draw.mjs', 'browser_lw_lab_autoload.mjs', 'browser_lw_lab_drawers.mjs',
   'browser_lw_lab_symbols.mjs', 'browser_main_draw_clear.mjs', 'browser_main_ctx_menu.mjs', 'browser_features.mjs', 'browser_index_market.mjs', 'browser_fx_market.mjs',
-  'browser_quant.mjs', 'test_alert_engine.mjs', 'test_installer_av.mjs'
+  'browser_quant.mjs', 'test_alert_engine.mjs', 'test_installer_av.mjs',
+  'test_app_compliance.mjs'
 ];
 
 const filter = process.argv[2] || '';
