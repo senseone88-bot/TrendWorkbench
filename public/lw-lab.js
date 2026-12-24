@@ -50,7 +50,8 @@
   var ALL_INTERVALS = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'];
   var INTRADAY = { '1m': 1, '5m': 1, '15m': 1, '30m': 1, '1h': 1, '4h': 1 };
   var LIVE_MARKETS = { tw: 1, us: 1, hk: 1, cnf: 1, commodity: 1, usf: 1 };
-  var LIVE_INTERVALS = { '1m': 1, '5m': 1, '15m': 1, '30m': 1, '1h': 1, '4h': 1, '1d': 1 };
+  var LIVE_INTERVALS = { '1m': 1, '5m': 1, '15m': 1, '30m': 1, '1h': 1, '4h': 1, '1d': 1, '1w': 1, '1M': 1 };
+  var PERIOD_LABEL = { '1w': '週 K 線', '1M': '月 K 線' };
   var POLL_MS = 8000;
   var LS_RED_UP = 'tw-enhance:red-up';
   var LS_PREFS = 'lw-lab:prefs';
@@ -643,7 +644,7 @@
     if (!state.show.live) return '即時更新已關閉';
     if (state.liveError) return '即時更新失敗：' + state.liveError;
     if (!li) return '即時更新：等待首次輪詢…';
-    if (li.status === 'quote' && li.price != null) return '即時報價 ' + fmtNumber(li.price, 4) + (li.barTime ? ' · bar ' + fmtClock(li.barTime) : '') + ' · ' + fmtClock(li.quoteTime || Math.floor(Date.now() / 1000));
+    if (li.status === 'quote' && li.price != null) return '即時報價 ' + fmtNumber(li.price, 4) + (li.barLabel ? ' · ' + li.barLabel : (li.barTime ? ' · bar ' + fmtClock(li.barTime) : '')) + ' · ' + fmtClock(li.quoteTime || Math.floor(Date.now() / 1000));
     if (li.status === 'closed') return '即時更新：休市中（僅顯示已收盤 K 線）';
     if (li.status === 'unconfigured') return '即時更新：此市場未提供即時報價';
     if (li.status === 'stale') return '即時更新：即時報價暫時不可用';
@@ -1477,7 +1478,31 @@
       });
     });
   }
-  function applyLiveBar(bar, quote) {
+  // 週K／月K：伺服器刻意不提供即時 bar（避免月線套用未核驗的月首 OHLC），
+  // 改以最後一根「當期」K 線合成，只帶入即時價格與高低點，成交量維持歷史值。
+  function synthPeriodBar(quote) {
+    var iv = state.interval;
+    if (iv !== '1w' && iv !== '1M') return null;
+    var list = state.candles;
+    if (!list || !list.length) return null;
+    var px = Number(quote && quote.price);
+    if (!Number.isFinite(px) || px <= 0) return null;
+    var last = list[list.length - 1];
+    var now = Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(last.time) || now < last.time) return null;
+    var span = iv === '1w' ? 7 * 86400 : 32 * 86400;
+    if (now - last.time > span) return null;
+    var o = Number(last.open), h = Number(last.high), l = Number(last.low);
+    return {
+      start: last.time,
+      open: Number.isFinite(o) ? o : px,
+      high: Math.max(Number.isFinite(h) ? h : px, px),
+      low: Math.min(Number.isFinite(l) ? l : px, px),
+      close: px,
+      volume: last.volume
+    };
+  }
+  function applyLiveBar(bar, quote, barLabel) {
     if (!bar || !state.candles.length) return false;
     var t = Number(bar.start), o = Number(bar.open), h = Number(bar.high), l = Number(bar.low), c = Number(bar.close), v = Number(bar.volume);
     if (![t, o, h, l, c].every(Number.isFinite) || t <= 0) return false;
@@ -1500,7 +1525,7 @@
     if (state.show.range_extremes) updateRangeExtremes();
     applyMarkers();
     renderDrawings();
-    state.liveInfo = { status: 'quote', price: c, barTime: t, quoteTime: (quote && quote.time) || Math.floor(Date.now() / 1000) };
+    state.liveInfo = { status: 'quote', price: c, barTime: t, quoteTime: (quote && quote.time) || Math.floor(Date.now() / 1000), barLabel: barLabel || '' };
     renderMeta();
     return true;
   }
@@ -1513,7 +1538,13 @@
       if (token !== state.token) return;
       state.liveError = null;
       if (data && data.status === 'quote' && data.quote) {
-        var applied = data.quote.bar ? applyLiveBar(data.quote.bar, data.quote) : false;
+        var bar = data.quote.bar || null;
+        var barLabel = '';
+        if (!bar) {
+          bar = synthPeriodBar(data.quote);
+          if (bar) barLabel = PERIOD_LABEL[state.interval] || '';
+        }
+        var applied = bar ? applyLiveBar(bar, data.quote, barLabel) : false;
         if (!applied) {
           state.liveInfo = { status: 'quote', price: data.quote.price, quoteTime: data.quote.time };
           renderMeta();

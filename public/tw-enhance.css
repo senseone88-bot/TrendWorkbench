@@ -191,3 +191,10 @@ html.tw-red-up .twe-badge-short { background: rgba(15, 177, 123, .2); color: #2b
 .bias-card .bias-numbers,
 .bias-card .bias-bar,
 .bias-card .bias-label .status-dot { display: none !important; }
+
+/* 主介面即時報價狀態（休市／來源不可用／本機服務未回應時說明原因） */
+.twe-live-status { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11.5px; line-height: 1.5; color: var(--muted, #8fa3bd); white-space: nowrap; }
+.twe-live-status .twe-live-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .85; flex: none; }
+.twe-live-status.muted { color: var(--muted, #8fa3bd); }
+.twe-live-status.warn { color: #e0b341; }
+.twe-live-status.err { color: #e0556a; }

@@ -1193,6 +1193,8 @@
   function boot() {
     ensureUI();
     initConclusionMask();
+    initLiveQuoteWatcher();
+    initLiveStatus();
     applyRedUp();
     initAlertPolling();
     var resizeRaf = 0;
@@ -1279,6 +1281,103 @@
     });
     try { mo.observe(document.body, { childList: true, subtree: true, characterData: true }); } catch (e) {}
     window.__twConclusionMask = { scan: scanAll, scope: CONCLUSION_SCOPE, apply: applyConclusionMask };
+  }
+  // ===== 主介面即時報價狀態明示 =====
+  // app.js 只在「有報價」時顯示 TWSE 最新報價那一行；休市、來源失效或本機服務未回應時，
+  // 畫面不會說明原因，使用者只會看到靜態收盤價。這裡攔截 app.js 自己的 /api/live-quote 回應，
+  // 只在 app 沒有顯示報價時補一行說明（不重複顯示、不改動 app.js 本體）。
+  var liveWatch = { status: '', symbol: '', at: 0, failed: false };
+  var LIVE_STATUS_INFO = {
+    closed: { cls: 'warn', text: '目前休市 · 畫面顯示最後收盤價' },
+    stale: { cls: 'warn', text: '即時報價來源暫不可用 · 畫面顯示最後收盤價' },
+    unavailable: { cls: 'warn', text: '即時報價來源暫不可用 · 畫面顯示最後收盤價' },
+    denied: { cls: 'warn', text: '目前行情源不提供實時報價 · 畫面顯示最後收盤價' },
+    unconfigured: { cls: 'muted', text: '此市場未提供即時報價' },
+    delayed: { cls: 'muted', text: '行情源提供的是延遲資料' },
+    offline: { cls: 'err', text: '本機服務未回應 · 報價暫停（畫面保留最後資料）' }
+  };
+  function initLiveQuoteWatcher() {
+    if (window.__twLiveWatcher) return;
+    var orig = window.fetch;
+    if (typeof orig !== 'function') return;
+    window.fetch = function (input) {
+      var p = orig.apply(this, arguments);
+      var url = '';
+      try { url = typeof input === 'string' ? input : (input && input.url) || ''; } catch (e) {}
+      if (url && url.indexOf('/api/live-quote') >= 0) {
+        p.then(function (res) {
+          try {
+            var clone = res.clone();
+            clone.text().then(function (txt) {
+              var j = null;
+              try { j = JSON.parse(txt); } catch (e) {}
+              if (j && typeof j === 'object') {
+                liveWatch.status = String(j.status || '');
+                liveWatch.symbol = String(j.symbol || '');
+                liveWatch.at = Date.now();
+                liveWatch.failed = false;
+                renderLiveStatus();
+              }
+            }).catch(function () {});
+          } catch (e) {}
+        }).catch(function () {
+          liveWatch.status = 'offline';
+          liveWatch.at = Date.now();
+          liveWatch.failed = true;
+          renderLiveStatus();
+        });
+      }
+      return p;
+    };
+    window.__twLiveWatcher = liveWatch;
+  }
+  function liveStatusInfo() {
+    if (!liveWatch.at) return null;
+    var appLine = document.querySelector('.source-quote-line');
+    var hasAppQuote = !!(appLine && appLine.textContent && appLine.textContent.trim());
+    var st = liveWatch.status;
+    var sym = liveWatch.symbol ? liveWatch.symbol + '：' : '';
+    if (st === 'quote') {
+      if (hasAppQuote) return null;
+      if (Date.now() - liveWatch.at > 45000) return { cls: 'warn', text: sym + '報價更新已暫停 · 畫面顯示最後收盤價' };
+      return null;
+    }
+    var hit = LIVE_STATUS_INFO[st];
+    if (!hit) return null;
+    if (st === 'closed' && hasAppQuote) return null;
+    return { cls: hit.cls, text: sym + hit.text };
+  }
+  function renderLiveStatus() {
+    var host = document.querySelector('.quote-readings');
+    if (!host) return;
+    var el = host.querySelector('.twe-live-status');
+    var info = liveStatusInfo();
+    if (!info) { if (el && el.parentNode) el.parentNode.removeChild(el); return; }
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'twe-live-status';
+      host.appendChild(el);
+    }
+    el.className = 'twe-live-status ' + info.cls;
+    if (el.getAttribute('data-text') !== info.text) {
+      el.setAttribute('data-text', info.text);
+      el.textContent = '';
+      var dot = document.createElement('span');
+      dot.className = 'twe-live-dot';
+      el.appendChild(dot);
+      el.appendChild(document.createTextNode(info.text));
+    }
+  }
+  function initLiveStatus() {
+    var timer = 0;
+    function tick() { renderLiveStatus(); }
+    var mo = new MutationObserver(function () {
+      var host = document.querySelector('.quote-readings');
+      if (host && !host.querySelector('.twe-live-status')) renderLiveStatus();
+    });
+    try { mo.observe(document.body, { childList: true, subtree: true }); } catch (e) {}
+    timer = window.setInterval(tick, 5000);
+    renderLiveStatus();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();
