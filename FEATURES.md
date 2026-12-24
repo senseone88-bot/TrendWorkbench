@@ -644,3 +644,28 @@ v3.11.9～v3.11.12 三版的累積變更經過品質／安全／靜默失敗三�
 - `symbols.mjs`：清單來源逾時統一 20 秒；完整清單的客戶端逾時放寬至 50 秒（涵蓋伺服器端最壞情況）；**美股清單改以 Nasdaq screener API 為主**（NASDAQ＋NYSE＋AMEX＋ETF，約 11,600 檔）、NasdaqTrader SymDir 文字檔為後備，任一來源不足 3,000 檔就明確報錯而不再回傳空清單；`/` 轉 `-`（如 BRK/A → BRK-A）、ETF 名稱去掉「Trust Unit」尾綴；快取格式版本遞增；screener 端點改走全域 fetch（`node:https` 直連該主機會卡住逾時）、4 份清單以 allSettled 平行取得（單一清單失敗不影響其餘）、逾時放寬至 30 秒
 - 測試：載入失敗自動按「重新載入」重試並延長等待；取價失敗重試 3 次；失敗時列出所有失敗斷言
 - `.github/workflows/ci.yml`：回歸測試最多嘗試 3 輪，**第 2／3 輪只重跑失敗的測試檔**（`TW_ONLY_FAILED`），任一輪全部通過即視為通過；測試工作逾時放寬至 90 分鐘
+
+## 英文語系結論遮罩缺口修正（3.11.15）
+
+### 症狀
+`browser_conclusion_mask.mjs` 偶發失敗：
+`英文語系：結論面板內不再出現方向／結構結論文字 | hit=view short setup (alternative)`。
+同一份程式碼有時全過、有時失敗 → 與「當下載入到哪一組行情」有關（面板會渲染不同側的方案）。
+
+### 根因
+1. `public/tw-enhance.js` 的規則只認大寫的 `Long setup|Short setup`，但 app.js 的英文原文還有
+   `View long setup`／`View short setup`（方案切換按鈕的 `title`）與
+   `View long/short setup (alternative)`（摘要文字）→ 大小寫不符就不會被替換。
+2. 英文的「方向待明」是 `unclear`（`QI.neutral`）與 `undecided`，規則裡只有中文的「方向待明」；
+   英文的 `unclear` 原本只在「整個文字節點剛好等於 unclear」時才會被換掉，
+   出現在「4 hours unclear」這種句型裡就會漏。
+3. `scrubConclusion()` 只用 `TreeWalker(SHOW_TEXT)` 走文字節點，沒有處理屬性 →
+   `title`／`aria-label` 裡的方向用語（滑鼠提示與螢幕閱讀器）完全不遮。
+
+### 修正
+- `public/tw-enhance.js`
+  - 新增 `[/View (long|short) setup/gi, 'View setup reference']`、`[/Direction is unclear/gi, 'Direction is not rated']`、
+    `[/Long setup|Short setup/gi, 'Setup reference']`、`[/\bunclear\b|\bundecided\b/gi, 'direction not rated']`
+  - `scrubConclusion()` 改為同時遮 `title`／`aria-label` 屬性；`scanAll()` 初始掃描時再全頁補掃一次屬性
+- `tests/browser_conclusion_mask.mjs`：新增 7 筆英文規則案例、`unclear`／`undecided` 列入禁用詞，
+  並新增「方向用語不出現在 title／aria-label 屬性」檢查（實測 14/14 通過）

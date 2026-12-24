@@ -1364,7 +1364,13 @@
     [/Buy after pullback/g, 'Entry reference after pullback'],
     [/Short after breakdown/g, 'Entry reference after breakdown'],
     [/Short after rebound/g, 'Entry reference after rebound'],
-    [/Long setup|Short setup/g, 'Setup reference'],
+    // 3.11.15：英文語系再對稱。app.js 的英文原文另有「View long/short setup」
+    // （方案切換按鈕的 title 與摘要文字）與「unclear／undecided」（＝中文「方向待明」），
+    // 原規則只認大寫的 "Long setup|Short setup" → 英文版仍會漏出多空結論。
+    [/View (long|short) setup/gi, 'View setup reference'],
+    [/Direction is unclear/gi, 'Direction is not rated'],
+    [/Long setup|Short setup/gi, 'Setup reference'],
+    [/\bunclear\b|\bundecided\b/gi, 'direction not rated'],
     [/\bbullish\b|\bbearish\b/gi, 'direction not rated'],
     // 3.11.13：結構信號名稱與方案方向標籤（中文版原本也漏網，
     // 與 README「不對個別證券輸出多空結論」的宣稱有落差）
@@ -1385,20 +1391,37 @@
     for (var i = 0; i < CONCLUSION_RULES.length; i++) out = out.replace(CONCLUSION_RULES[i][0], CONCLUSION_RULES[i][1]);
     return out;
   }
+  var MASK_ATTRS = ['title', 'aria-label'];
+  function scrubAttrs(el) {
+    if (!el || !el.getAttribute) return;
+    for (var a = 0; a < MASK_ATTRS.length; a++) {
+      var v = el.getAttribute(MASK_ATTRS[a]);
+      if (!v) continue;
+      var out = applyConclusionMask(v);
+      if (out !== v) el.setAttribute(MASK_ATTRS[a], out);
+    }
+  }
   function scrubConclusion(root) {
     if (!root) return;
     var el = root.nodeType === 1 ? root : root.parentElement;
     if (!el || !el.closest) return;
     var scope = el.matches && el.matches(CONCLUSION_SCOPE) ? el : el.closest(CONCLUSION_SCOPE);
-    if (!scope) return;
-    var walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, null, false);
-    var n;
-    while ((n = walker.nextNode())) {
-      var p = n.parentElement;
-      if (!p || p.tagName === 'SCRIPT' || p.tagName === 'STYLE') continue;
-      var out = applyConclusionMask(n.nodeValue);
-      if (out !== n.nodeValue) n.nodeValue = out;
+    if (scope) {
+      var walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, null, false);
+      var n;
+      while ((n = walker.nextNode())) {
+        var p = n.parentElement;
+        if (!p || p.tagName === 'SCRIPT' || p.tagName === 'STYLE') continue;
+        var out = applyConclusionMask(n.nodeValue);
+        if (out !== n.nodeValue) n.nodeValue = out;
+      }
     }
+    // 3.11.15：title／aria-label 也會把方向用語送到 tooltip 與螢幕閱讀器，
+    // 只遮文字節點會漏掉（例如「View short setup」按鈕的 title）→ 屬性同樣要遮。
+    var attrRoot = scope || el;
+    scrubAttrs(attrRoot);
+    var attrNodes = attrRoot.querySelectorAll ? attrRoot.querySelectorAll('[title],[aria-label]') : [];
+    for (var k = 0; k < attrNodes.length; k++) scrubAttrs(attrNodes[k]);
   }
   function initConclusionMask() {
     if (window.__twConclusionMask) return;
@@ -1430,6 +1453,9 @@
     function scanAll() {
       var list = document.querySelectorAll(CONCLUSION_SCOPE);
       for (var i = 0; i < list.length; i++) scrubConclusion(list[i]);
+      // 3.11.15：全頁掃一次 title／aria-label（結論面板外的按鈕提示也要乾淨）
+      var all = document.querySelectorAll('[title],[aria-label]');
+      for (var j = 0; j < all.length; j++) scrubAttrs(all[j]);
     }
     scanAll();
     var mo = new MutationObserver(function (records) {

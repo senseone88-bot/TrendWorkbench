@@ -72,6 +72,15 @@ try {
     ['Short after rebound', 'Entry reference after rebound'],
     ['Long setup', 'Setup reference'],
     ['Short setup', 'Setup reference'],
+    // 3.11.15：英文語系再對稱。app.js 另有「View long/short setup」（按鈕 title 與摘要）
+    // 與「unclear／undecided」（＝中文「方向待明」），原本只認大寫的 setup → 英文版會漏出多空結論。
+    ['View long setup', 'View setup reference'],
+    ['View short setup', 'View setup reference'],
+    ['View short setup (alternative)', 'View setup reference (alternative)'],
+    ['unclear', 'direction not rated'],
+    ['undecided', 'direction not rated'],
+    ['4 hours unclear', '4 hours direction not rated'],
+    ['Direction is unclear. Watch support and resistance first.', 'Direction is not rated. Watch support and resistance first.'],
     // 3.11.13：結構信號名稱與方案方向標籤（中文版原本也漏網）
     ['類三買', '型態參考'],
     ['三買觀察', '型態觀察參考'],
@@ -138,10 +147,15 @@ try {
   check('英文語系：結論面板有渲染（前置守門）', !!(enState && enState.hasBias && enState.len > 0),
     'panels=' + (enState && enState.panels) + ' len=' + (enState && enState.len));
   const enForbidden = ['bullish', 'bearish', 'bull case', 'bear case', 'buy after breakout', 'buy after pullback',
-    'short after breakdown', 'short after rebound', 'long setup', 'short setup', 'buyers lead the tape', 'sellers lead the tape'];
+    'short after breakdown', 'short after rebound', 'long setup', 'short setup', 'buyers lead the tape', 'sellers lead the tape',
+    'unclear', 'undecided'];
   const enText = (enState && enState.text) || '';
   const enHit = enText.toLowerCase().split('\n').filter(line => enForbidden.some(w => line.toLowerCase().includes(w)));
   check('英文語系：結論面板內不再出現方向／結構結論文字', enHit.length === 0, 'hit=' + enHit.slice(0, 3).join(' / '));
+
+  // ⑧ 3.11.15：title／aria-label 屬性也會把方向用語送到 tooltip 與螢幕閱讀器 → 屬性同樣要乾淨
+  const attrHit = await ev('(()=>{ const bad=/long setup|short setup|bullish|bearish|\\bunclear\\b|\\bundecided\\b/i; const out=[]; document.querySelectorAll("[title],[aria-label]").forEach(e=>{ ["title","aria-label"].forEach(a=>{ const v=e.getAttribute(a)||""; if (bad.test(v)) out.push(a+"="+v); }); }); return [...new Set(out)]; })()');
+  check('方向用語不出現在 title／aria-label 屬性', Array.isArray(attrHit) && attrHit.length === 0, JSON.stringify(attrHit).slice(0, 300));
 } catch (e) { console.log('TEST ERROR', e && e.stack || e); out.push(['FAIL', 'exception', String(e)]); }
 finally {
   try { ws?.close(); } catch {}
