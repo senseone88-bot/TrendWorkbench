@@ -733,3 +733,35 @@ v3.11.9～v3.11.12 三版的累積變更經過品質／安全／靜默失敗三�
   原本的等待上限一到就直接往下跑，導致整串回放斷言全數失敗（實測於本機同時安裝 MSI、
   跑 CI 與本機服務時發生一次：`pass=4 fail=5`，K 線數為 0）。
   現在最多重試 3 次載入；仍拿不到 K 線時明確回報「上游行情未回應」並中止，而不是留下一堆無意義的失敗。
+
+## 主介面的畫線也能直接轉成價格警示（3.11.17）
+
+### 背景
+3.11.16 先在獨立圖表（lw-lab.js）接上「畫線 → 價格警示」；主介面的 `app.js` 是外部預先建置的 bundle（不可手改），
+主圖表當時只能用條件式警示（價格／指標交叉）。但主介面的畫線和獨立圖表一樣是水平線／趨勢線／射線這類參考線，
+把它們變成可執行條件是自然延伸，因此本版把主介面也接上。
+
+### 主程式的畫線資料格式（實測確認）
+- 儲存：`localStorage` 鍵前綴 `trend-chart-drawings-v1:`，內容為 `{ marks: [...] }`
+- 複合鍵：`JSON.stringify(['market'|'csv', 市場, 代碼, 週期, 調整, 合約])`
+- 每筆標記：`{ id, tool, start:{ time, barOffset, price }, end:{ time, barOffset, price } }`（`time` 為 UTC 秒）
+- 畫在 `[data-testid="manual-chart-drawings"]`，每筆為
+  `<g class="manual-chart-mark" data-drawing="<tool>" data-drawing-id="<id>">`
+
+### 實作（public/tw-enhance.js）
+- `MAIN_ALERTABLE_TOOLS`：水平線／水平射線 → `horizontal`、趨勢線／延長線 → `trendline`、射線 → `ray`；
+  通道、矩形、測量沒有單一參考價，不提供警示
+- `mainAlertableMarks()`：依目前圖表的複合鍵（市場＋代碼＋週期）挑出可轉換的線
+- `mainMarkUnderCursor(x, y)`：主程式的畫線是 `pointer-events:none` 的 SVG，事件目標抓不到線本身，
+  改以 `<line>` 的 `getScreenCTM()` 換算螢幕座標，與游標做線段距離判斷（6px 內視為選中）
+- 右鍵選單新增「🔔 畫線轉價格警示」：**游標壓在某條線上時只列那一條**，否則列出目前圖表最多 8 條可轉的線
+- `createMainDrawingAlert()`：`POST /api/alerts`（`kind` ＋ `geometry{p1,t1,p2,t2}`），
+  沿用目前圖表的市場／代碼／週期；成功後以 toast 提示並刷新警示面板
+
+### 測試（新增 tests/browser_main_draw_alert.mjs，12/12 通過）
+- 主程式自己的畫線工具畫出趨勢線與水平線 → 確認有寫入 localStorage 與畫在圖表上
+- 右鍵選單出現「🔔 畫線轉價格警示」，子選單列出兩條線的上穿／下穿
+- 點「上穿 · 水平線」→ 伺服器端警示的 `kind`／`op`／`geometry.p1` 與畫線一致，市場／代碼／週期沿用目前圖表
+- 直接在水平線上右鍵 → 子選單標題為「游標下的水平線 …」且只剩該線的上下穿
+- 主介面「警示」面板可看到「水平線 … 上穿／下穿」並可停用、刪除
+

@@ -1515,6 +1515,10 @@
     var mark = drawMarkBy(draw.selectedId);
     if (!mark || !ALERTABLE_TOOLS[mark.tool]) return null;
     if (ALERTABLE_TOOLS[mark.tool] !== 'horizontal' && !mark.end) return null;
+    // 參考價必須大於 0（與伺服器端 cleanDrawingGeometry 的驗證一致），
+    // 否則零價的線會被選單列出卻建立不了警示。
+    if (!(Number(mark.start && mark.start.price) > 0)) return null;
+    if (mark.end && !(Number(mark.end.price) > 0)) return null;
     return mark;
   }
   function alertableDrawing() { return !!alertableMark(); }

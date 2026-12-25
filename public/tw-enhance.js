@@ -22,7 +22,8 @@
     alerts: null, lastSeq: null, paper: null, agent: { log: [], busy: false },
     alertTimer: null, paperTimer: null, alertBusy: false, alertPollError: null,
     paperEpoch: 0, paperPointer: false, paperPendingRefresh: false, paperError: null, paperEdit: null,
-    indToggles: readJson(LS.ind, { ema20: true, ema60: true, boll: true, rsi: true, kdj: true, atr: true })
+    indToggles: readJson(LS.ind, { ema20: true, ema60: true, boll: true, rsi: true, kdj: true, atr: true }),
+    ctxPoint: null
   };
   function readJson(key, fallback) { try { var v = JSON.parse(localStorage.getItem(key) || 'null'); return v == null ? fallback : v; } catch (e) { return fallback; } }
   function saveJson(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {} }
@@ -1070,6 +1071,122 @@
     });
     return rows;
   }
+  // ---------- 主介面：畫線轉價格警示（3.11.17）----------
+  // 主程式把畫線存在 localStorage（鍵前綴 trend-chart-drawings-v1:），每筆標記格式為
+  // { id, tool, start:{ time, barOffset, price }, end:{ time, barOffset, price } }，time 為 UTC 秒。
+  // 水平線／水平射線→horizontal、趨勢線／延長線→trendline、射線→ray；
+  // 通道、矩形、測量等工具沒有單一參考價，不提供警示。
+  var MAIN_ALERTABLE_TOOLS = { horizontal: 'horizontal', hray: 'horizontal', trend: 'trendline', extended: 'trendline', ray: 'ray' };
+  var MAIN_DRAW_TOOL_LABEL = { horizontal: '水平線', hray: '水平射線', trend: '趨勢線', extended: '延長線', ray: '射線' };
+  function mainAlertableKind(tool) { return MAIN_ALERTABLE_TOOLS[String(tool || '')] || ''; }
+  function mainMarkGeometry(kind, mark) {
+    var s = mark && mark.start ? mark.start : null; if (!s) return null;
+    var p1 = Number(s.price), t1 = Number(s.time);
+    // 參考價必須大於 0（與伺服器端 cleanDrawingGeometry 的驗證一致），
+    // 否則零價／負價的線會被選單列出卻建立不了警示。
+    if (!Number.isFinite(p1) || !(p1 > 0) || !Number.isFinite(t1) || !(t1 > 0)) return null;
+    if (kind === 'horizontal') return { p1: p1, t1: t1, p2: null, t2: null };
+    var e = mark.end ? mark.end : null; if (!e) return null;
+    var p2 = Number(e.price), t2 = Number(e.time);
+    if (!Number.isFinite(p2) || !(p2 > 0) || !Number.isFinite(t2) || t2 <= t1) return null;
+    return { p1: p1, t1: t1, p2: p2, t2: t2 };
+  }
+  function mainDrawPrice(v) {
+    var n = Number(v); if (!Number.isFinite(n)) return '—';
+    return Math.abs(n) >= 1000 ? n.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(Number(n.toPrecision(7)));
+  }
+  function mainMarkLabel(kind, mark) {
+    var tool = String((mark && mark.tool) || '');
+    var name = MAIN_DRAW_TOOL_LABEL[tool] || (kind === 'horizontal' ? '水平線' : kind === 'trendline' ? '趨勢線' : '射線');
+    if (kind === 'horizontal') return name + ' ' + mainDrawPrice(mark.start && mark.start.price);
+    return name + ' ' + mainDrawPrice(mark.start && mark.start.price) + ' → ' + mainDrawPrice(mark.end && mark.end.price);
+  }
+  // 目前圖表（市場＋代碼＋週期）的畫線：依 localStorage 的複合鍵挑出可轉警示的那些
+  function mainAlertableMarks() {
+    var ctx = state.context; if (!ctx || !ctx.symbol) return [];
+    var out = [];
+    drawingKeys().forEach(function (k) {
+      var info = null; try { info = JSON.parse(k.slice(DRAW_KEY_PREFIX.length)); } catch (e) {}
+      if (!Array.isArray(info)) return;
+      if (info[1] !== ctx.market || info[2] !== ctx.symbol || info[3] !== ctx.interval) return;
+      drawingMarks(k).forEach(function (m) {
+        var kind = mainAlertableKind(m && m.tool); if (!kind) return;
+        var geo = mainMarkGeometry(kind, m); if (!geo) return;
+        out.push({ kind: kind, geometry: geo, label: mainMarkLabel(kind, m), id: String((m && m.id) || '') });
+      });
+    });
+    return out;
+  }
+  // 螢幕座標換算與線段距離：主程式的畫線是 pointer-events:none 的 SVG，
+  // 事件目標抓不到線本身，因此用各線段的螢幕座標與游標做幾何判斷。
+  function elPointToScreen(el, ux, uy) {
+    if (!Number.isFinite(ux) || !Number.isFinite(uy)) return null;
+    var ctm = null; try { ctm = el.getScreenCTM(); } catch (e) { return null; }
+    if (!ctm) return null;
+    try {
+      var p = new DOMPoint(ux, uy).matrixTransform(ctm);
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
+      return { x: p.x, y: p.y };
+    } catch (e) { return null; }
+  }
+  function pointSegDist(px, py, x1, y1, x2, y2) {
+    var dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy;
+    var t = len2 > 0 ? ((px - x1) * dx + (py - y1) * dy) / len2 : 0;
+    if (t < 0) t = 0; else if (t > 1) t = 1;
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+  // 游標下的畫線（6px 內視為選中）
+  function mainMarkUnderCursor(x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    var host = document.querySelector('[data-testid="manual-chart-drawings"]'); if (!host) return null;
+    var groups = host.querySelectorAll('g.manual-chart-mark');
+    var best = null, bestD = 6;
+    for (var i = 0; i < groups.length; i++) {
+      var shapes = groups[i].querySelectorAll('line');
+      for (var j = 0; j < shapes.length; j++) {
+        var el = shapes[j];
+        var p1 = elPointToScreen(el, Number(el.getAttribute('x1')), Number(el.getAttribute('y1')));
+        var p2 = elPointToScreen(el, Number(el.getAttribute('x2')), Number(el.getAttribute('y2')));
+        if (!p1 || !p2) continue;
+        var d = pointSegDist(x, y, p1.x, p1.y, p2.x, p2.y);
+        if (d < bestD) { bestD = d; best = groups[i]; }
+      }
+    }
+    if (!best) return null;
+    var id = best.getAttribute('data-drawing-id') || '';
+    var tool = best.getAttribute('data-drawing') || '';
+    var marks = mainAlertableMarks();
+    for (var k = 0; k < marks.length; k++) {
+      if (marks[k].id === id && MAIN_ALERTABLE_TOOLS[tool] === marks[k].kind) return marks[k];
+    }
+    return null;
+  }
+  // 右鍵選單的「畫線轉價格警示」子選單：游標在某條線上時只列那條線，否則列出目前圖表可轉的線
+  function ctxDrawingAlertRows() {
+    var marks = mainAlertableMarks();
+    if (!marks.length) return [{ type: 'item', label: '（目前圖表沒有可轉成警示的畫線）', disabled: true }];
+    var hit = state.ctxPoint ? mainMarkUnderCursor(state.ctxPoint.x, state.ctxPoint.y) : null;
+    var list = hit ? [hit] : marks.slice(0, 8);
+    var rows = [{ type: 'subtitle', text: hit ? ('游標下的' + hit.label) : ('共 ' + marks.length + ' 條線可轉成警示') }];
+    list.forEach(function (m) {
+      rows.push({ type: 'item', label: '上穿 · ' + m.label, action: function () { createMainDrawingAlert(m, 'cross_above'); } });
+      rows.push({ type: 'item', label: '下穿 · ' + m.label, action: function () { createMainDrawingAlert(m, 'cross_below'); } });
+    });
+    if (!hit && marks.length > 8) rows.push({ type: 'item', label: '（另有 ' + (marks.length - 8) + ' 條線，請把游標移到線上再試）', disabled: true });
+    return rows;
+  }
+  function createMainDrawingAlert(entry, op) {
+    var ctx = state.context;
+    if (!ctx || !ctx.symbol) { toast('尚未載入標的，無法建立警示。', 'err'); return; }
+    var body = { market: ctx.market, symbol: ctx.symbol, interval: ctx.interval, kind: entry.kind, op: op, geometry: entry.geometry };
+    api('/api/alerts', { method: 'POST', body: body }).then(function (res) {
+      if (!res || !res.alert) throw new Error('伺服器回應格式無效');
+      toast('已建立畫線警示：' + (res.alert.name || ''));
+      refreshAlerts(false);
+    }).catch(function (err) {
+      toast('建立畫線警示失敗：' + (err && err.message ? err.message : String(err)), 'err');
+    });
+  }
   // ---------- 主介面：把智能體結構畫到主程式圖表 ----------
   // 主程式把畫線存在 localStorage（鍵前綴 trend-chart-drawings-v1:，複合鍵為 JSON 陣列
   // [模式, 市場, 代碼, 週期, 調整, 合約]），寫入後 dispatch workbench-drawings-changed 讓主程式重畫。
@@ -1239,6 +1356,7 @@
     rows.push({ type: 'sep' });
     rows.push({ type: 'title', text: '圖表畫線' });
     rows.push({ type: 'subtitle', text: total ? ('目前共 ' + total + ' 筆畫線') : '目前沒有畫線' });
+    rows.push({ type: 'item', icon: '🔔', label: '畫線轉價格警示', sub: ctxDrawingAlertRows() });
     rows.push({ type: 'item', label: '一鍵清除全部畫線', disabled: !total, action: function () { doClearDrawings(''); } });
     var agentTotal = mainAgentMarkCount(symbol);
     rows.push({ type: 'item', label: '清除智能體畫線', disabled: !agentTotal, action: function () { doClearAgentDrawings(symbol); } });
@@ -1323,6 +1441,7 @@
     if (!t || !t.closest) return;
     if (!t.closest('.chart-shell.trading-chart')) return;
     e.preventDefault();
+    state.ctxPoint = { x: e.clientX, y: e.clientY };
     ctxOpenAt(e.clientX, e.clientY);
   }
   // ---------- 啟動 ----------
