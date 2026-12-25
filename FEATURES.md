@@ -1037,3 +1037,30 @@ GitHub Actions 建立 Release 時，`gh release create` 預設會把「新建的
   **離線零對外請求**（注入候選清單時完全不連網，用不存在的 repo 仍成功）、
   CI 設定帶 `--latest=false` 且會呼叫判定腳本、腳本為 UTF-8 with BOM
 - 完整回歸：`REGRESSION_FILES=40 FAILED_FILES=0`
+## 校正 workflow：舊版標籤也不再搶走 Latest（3.11.24）
+
+### 為什麼 3.11.23 的修正還不夠
+GitHub 的 `tag` push 事件用的是**該 tag commit 裡的 workflow 檔案**。所以：
+- 從最新 main 打標籤 → 跑的是含修正的 workflow → 不搶 Latest ✓（v3.11.23 發布時已實測驗證）
+- **從舊 commit 重新打一個舊版標籤** → 跑的是舊版 workflow（沒有 `--latest=false`）→ **仍會搶走 Latest** ✗
+
+實測比對 `git show v3.11.20:.github/workflows/ci.yml` 確認：v3.11.20 的 workflow 完全沒有 latest 相關處理。
+
+### 修法
+新增 `.github/workflows/sync-latest-release.yml`：
+- `on: schedule`（每日 03:17 UTC）＋ `on: workflow_dispatch`（可手動觸發、可指定要一併校正的標籤）
+- **schedule 與 workflow_dispatch 事件的 workflow 檔案一律取自 default branch**
+  → 這個校正流程永遠使用最新的 `tools/set-latest-release.ps1`，不論誰推了什麼標籤
+- `permissions: contents: write`；`concurrency` 避免重疊執行
+- checkout `ref: main` → 取到最新判定腳本
+
+### 實測
+- `tools/set-latest-release.ps1 -Tag v3.11.20` 對真實 repo 實跑 → `LATEST_DECISION KEEP v3.11.23 (tag=v3.11.20)`，
+  `gh release list` 確認 Latest 仍為 v3.11.23
+- `git push origin v3.11.20` → `Everything up-to-date`（該標籤與 Release 早在 v3.11.20 那一版就已在遠端）
+
+### 測試
+- `tests/test_release_latest.mjs`（18 項）：新增校正 workflow 的六項守門——
+  檔案存在、有 schedule 與 workflow_dispatch 觸發、會呼叫判定腳本、有 contents: write 權限、
+  取用 default branch 的原始碼、**v3.11.20 的 workflow 確實沒有 `--latest=false`（缺口存在）**
+- 完整回歸：`REGRESSION_FILES=40 FAILED_FILES=0`

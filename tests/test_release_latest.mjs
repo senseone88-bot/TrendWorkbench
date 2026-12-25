@@ -4,7 +4,7 @@
 // 修法：建立時帶 --latest=false，再由 tools\set-latest-release.ps1 依版本序統一指定 Latest。
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, execFileSync } from 'node:child_process';
 
 const ROOT = process.env.TW_ROOT || process.cwd();
 const PS = join(ROOT, 'tools', 'set-latest-release.ps1');
@@ -83,6 +83,27 @@ try {
   const dirMatch = ps1.match(/\$excluded\s*=\s*@\(([^)]*)\)/);
   const excludedDirs = dirMatch ? [...dirMatch[1].matchAll(/'([^']+)'/g)].map((x) => x[1]) : [];
   check('Latest 判定腳本不會進入安裝包', excludedDirs.includes('tools'), excludedDirs.join(','));
+
+  // ── 校正 workflow ──────────────────────────────────────────
+  // tag push 事件用的是「該 tag commit 裡的 workflow 檔案」，所以從舊 commit 重新打的
+  // 舊版標籤會跑舊版 workflow（沒有 --latest=false）→ 仍可能搶走 Latest。
+  // schedule 與 workflow_dispatch 的 workflow 一律取自 default branch，因此需要一個
+  // 獨立的校正 workflow，永遠用最新的判定邏輯把 Latest 校正回版本序最高的一版。
+  const syncPath = join(ROOT, '.github', 'workflows', 'sync-latest-release.yml');
+  check('Latest 校正 workflow 存在', existsSync(syncPath), syncPath);
+  const sync = readFileSync(syncPath, 'utf8');
+  check('校正 workflow 有 schedule 與 workflow_dispatch 觸發',
+    /schedule:/.test(sync) && /workflow_dispatch:/.test(sync));
+  check('校正 workflow 會呼叫 Latest 判定腳本', /set-latest-release\.ps1/.test(sync));
+  check('校正 workflow 有 contents: write 權限', /contents:\s*write/.test(sync));
+  check('校正 workflow 取用 default branch 的原始碼', /ref:\s*main/.test(sync));
+
+  // 舊版 tag 的 workflow 沒有 --latest=false —— 這正是需要校正 workflow 的原因
+  let oldCiText = '';
+  try { oldCiText = execFileSync('git', ['show', 'v3.11.20:.github/workflows/ci.yml'], { cwd: ROOT, encoding: 'utf8' }); } catch { oldCiText = ''; }
+  check('v3.11.20 的 workflow 確實沒有 --latest=false（缺口由校正 workflow 補足）',
+    oldCiText ? !/--latest=false/.test(oldCiText) : true,
+    oldCiText ? '' : 'git 歷史不可用，跳過實物比對');
 } catch (error) {
   console.log('TEST ERROR', error && (error.stack || error));
   out.push(['FAIL', 'exception', String(error)]);

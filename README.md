@@ -6,7 +6,7 @@
 >
 > 本工具只呈現技術面資料與指標計算結果，**不提供投資建議、買賣指示、停損停利價位或目標價**。主介面圖表的入場區間／止損／第一・第二止盈／參考支撐阻力等參考價位，一律標示為「（模擬參考）」。主介面的方向／結構結論（結構偏多偏空、多空百分比、做多做空指示）已改為中性說法，多空百分比與比例條直接隱藏，中英文語系對稱，不對個別證券輸出多空結論。
 
-**目前版本**：3.11.23　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
+**目前版本**：3.11.24　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
 
 [![CI](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml/badge.svg)](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml)
 
@@ -408,6 +408,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7
 ├── installer/              建置腳本（版號遞增／Windows 安裝檔）
 │   ├── build_installer.ps1   安裝檔建置（WiX → Windows Installer 套件 MSI）
 │   └── TrendWorkbench.wxs    MSI 定義（每使用者安裝、捷徑、解除安裝、清除舊版殘留）
+├── .github/workflows/      CI 工作流（回歸測試／安裝檔建置／發布／Latest 校正）
 ├── tools/                  開發用工具（不進安裝包）
 │   └── set-latest-release.ps1  Release 的 Latest 標記判定（CI 呼叫；補推舊版不搶走最新版）
 ├── tests/                  測試套件（40 個檔案 + 回歸執行器）
@@ -445,6 +446,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7
 
 | 版本 | 重點 |
 |---|---|
+| 3.11.24 | **舊版標籤也不會再搶走「Latest」**：3.11.23 的修正只保護「從最新 main 打的標籤」，因為 GitHub 的 tag push 事件用的是**該 tag commit 裡的 workflow 檔案**——若從舊 commit 重新打一個舊版標籤，跑的仍是舊版 workflow（沒有 `--latest=false`），仍會搶走 Latest。現在新增 `.github/workflows/sync-latest-release.yml`：**schedule 與 workflow_dispatch 事件的 workflow 一律取自 default branch**，所以這個校正流程永遠使用最新的判定邏輯，不論誰推了什麼標籤，Latest 都會被校正回版本序最高的一版；也可在 Actions 頁手動觸發並指定要校正的標籤。 |
 | 3.11.23 | **補推舊版標籤不會再搶走「Latest」**：GitHub Actions 建立 Release 時，`gh release create` 預設會把**新建的** release 直接標成 `Latest`，所以事後補推一個舊版標籤（例如補 `v3.11.21`）就會把最新版擠成舊版——從發布頁下載到的變成舊程式。現在建立 Release 時帶 `--latest=false`，再由新增的 `tools/set-latest-release.ps1` 依**版本序**統一指定：只有版本序最高的那一版是 `Latest`，補推的舊版會被明確設為非 Latest。版本序用**數字**比較（`v3.11.22` 大於 `v3.11.9`，字串比較會判反）。本次實測：補 `v3.11.21` 後 Latest 仍留在 `v3.11.22`。 |
 | 3.11.22 | **雲端功能的可插拔地基（階段 0）**：為後續的雲端警示排程、資料同步與 AI 閘道鋪路，但**目前完全沒有開啟任何雲端功能**——預設仍是純本機。新增 `cloud-client.mjs`（雲端設定與連線的唯一入口，連線以 `fetchImpl` 注入以便測試）與 `data/cloud.json`（模式、端點、裝置 token、警示歸屬）；新增唯讀端點 `GET /api/cloud/status` 回報雲端是否啟用與最近錯誤。**離線零對外請求**：`mode=local` 時 `request()` 直接拒絕且完全不碰網路；雲端不可用時降級為純本機，且**不改寫本機既有資料**。端點安全規則與 `agent.mjs` 一致（非本機一律 https、拒絕 link-local 與雲端中繼資料位址）；裝置 token 只回報「有沒有設定」、不外洩原文。警示歸屬預設為本機，雲端排程要上線（階段 1）才會接手，本機警示行為與本版之前完全相同。 |
 | 3.11.21 | **獨立圖表可以完整瀏覽全部標的了（修掉「所有類別只顯示一檔標的」）**：獨立圖表（lw-lab.html）的標的下拉原本只能看到少數幾檔、其餘全部載不進來，兩個原因同時存在——① 熱門清單與完整清單是並行載入的，熱門回應較慢時會把已載好的完整清單覆蓋回 12／60 筆，現在完整清單已就緒時只補進缺少的熱門項目、不再覆寫；② 原生 datalist 只顯示「相符項」，輸入框一旦有值就永遠看不到其他標的。現在輸入框旁新增「瀏覽清單」按鈕，點開是可過濾、可捲動的完整清單面板，直接以完整清單為資料來源（不受 datalist 縮窄影響），分段渲染並可「顯示更多」載入後段標的；點一列即選中並自動載入 K 線。離開輸入框時 datalist 會自動還原完整清單，切換市場時面板的過濾字串一併重置，完整清單載入失敗時可直接按「重新載入」重試。**沒有完整清單來源的市場**（港股、期貨、外匯、各國指數、永續合約）改在面板上方輸入關鍵字，由伺服器逐筆搜尋並列出結果，同樣找得到標的。 |

@@ -1,0 +1,56 @@
+# 校正 GitHub Release 的 Latest 標記
+#
+# 為什麼需要這個獨立 workflow：
+# GitHub 的 tag push 事件用的是「該 tag commit 裡的 workflow 檔案」。
+# 所以從舊 commit 重新打一個舊版標籤時，跑的是舊版 workflow（沒有 --latest=false），
+# 仍會把最新版擠成舊版——v3.11.23 的修正只保護「從最新 main 打的 tag」。
+# schedule 與 workflow_dispatch 事件的 workflow 檔案一律取自 default branch，
+# 因此這個校正永遠使用最新的判定邏輯，不論誰推了什麼標籤。
+name: 校正 Release 的 Latest 標記
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要一併校正的標籤（留空＝只依版本序判定最高版本）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-latest-release
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: 依版本序校正 Latest
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: 取得原始碼（default branch）
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: 設定 Node 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: 依版本序校正 Latest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          $script = Join-Path (Get-Location) 'tools\set-latest-release.ps1'
+          if ($env:TAG) {
+            & pwsh -NoProfile -ExecutionPolicy Bypass -File $script -Repo $env:REPO -Tag $env:TAG
+          } else {
+            & pwsh -NoProfile -ExecutionPolicy Bypass -File $script -Repo $env:REPO
+          }
+          if ($LASTEXITCODE -ne 0) { throw '校正 Latest 失敗。' }
