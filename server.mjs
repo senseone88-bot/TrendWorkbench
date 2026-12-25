@@ -15,6 +15,7 @@ import { createQuantService } from './quant.mjs';
 import { createSymbolDirectory } from './symbols.mjs';
 import { getNews } from './news.mjs';
 import { createAgentService } from './agent.mjs';
+import { createCloudClient } from './cloud-client.mjs';
 
 // Market adapters perform no requests at module load. Configure the existing
 // user network route before starting the listener or making any market request.
@@ -53,7 +54,11 @@ const paper=createPaperEngine({dataDir:featureDataDir,getCandles,getWorkbenchLiv
 const quant=createQuantService({dataDir:featureDataDir,getCandles,normalizeSymbol,parseMarket});
 const symbols=createSymbolDirectory({dataDir:featureDataDir});
 const agent=createAgentService({dataDir:featureDataDir});
-alerts.start();
+// 雲端可插拔地基（階段 0）：預設完全本機，mode=local 時不會對雲端發出任何請求。
+const cloud=createCloudClient({dataDir:featureDataDir});
+// 警示歸屬：交給雲端排程時本機不重複觸發，避免同一條件發兩次通知。
+// 階段 0 的 alertsOwner 固定為 local，因此本機警示行為與未加入雲端時完全相同。
+if(cloud.status().alertsOwner!=='cloud')alerts.start();
 paper.start();
 async function readJsonBody(req){
   const chunks=[];let size=0;
@@ -146,7 +151,7 @@ const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url||'/',origin);
     // 記錄活動時間：頁面切換的空檔不應讓服務結束（/health 由啟動器輪詢，不列入）
     if(url.pathname!=='/health'){ touchActivity(); scheduleIdleExit(); }
-    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.11.21',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
+    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.11.22',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
     if(url.pathname==='/session'){
       if(req.method!=='GET')return json(res,405,{error:'GET required'});
       const fetchSite=req.headers['sec-fetch-site'];
@@ -207,6 +212,11 @@ const server=http.createServer(async(req,res)=>{
         if(error instanceof RangeError)throw new MarketError(error.message,400);
         throw error;
       }
+    }
+    if(url.pathname==='/api/cloud/status'){
+      // 唯讀：雲端功能的狀態檢視。不在寫入白名單內，POST 一律 405。
+      if(req.method!=='GET'&&req.method!=='HEAD')return json(res,405,{error:'Read-only endpoint'});
+      return json(res,200,cloud.status());
     }
     if(/^\/api\/(?:alerts|notify|paper|agent|quant|symbols)(?:\/|$)/.test(url.pathname)){
       try {

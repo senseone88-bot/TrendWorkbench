@@ -956,3 +956,59 @@ datalist 中的相符項，於是輸入框有值時**永遠看不到完整清單
 - 既有 `tests/browser_lw_lab_symbols.mjs`（14 項）契約不變、全數通過
 - 完整回歸：`REGRESSION_FILES=36 FAILED_FILES=0`
 
+## 雲端功能的可插拔地基（3.11.22）
+
+### 背景
+這是「雲端功能實作規格.md」的**階段 0**：為後續的雲端警示排程（A）、雲端資料同步（B）、
+雲端 AI 閘道（D）鋪路。**本版完全沒有開啟任何雲端功能**——預設仍是純本機，行為與 3.11.21 逐位元相同。
+
+### ① 為什麼先做地基
+最大的功能缺口是「警示只在程式開著時有效」（`server.mjs` 的 `IDLE_EXIT_MS = 90000` 會在
+閒置 90 秒後 `shutdown()` → `alerts.stop()`）。但雲端化不能一開始就動 `alert-engine.mjs`：
+那會讓「判定邏輯」分裂成兩份。**先把「雲端」變成可插拔、且本機零改動**，後續三條路線才有安全的落點。
+
+### ② cloud-client.mjs（新增，根目錄）
+雲端設定與連線的**唯一入口**：
+- `readConfig()` / `writeConfig()` / `status()` / `isEnabled()`
+- `setMode()` / `setEndpoint()` / `setAlertsOwner()`：模式切換與持久化（原子寫入，0600）
+- `request(path, options)`：唯一會對外連線的函式，**`fetchImpl` 可注入**（測試可控）
+- `CloudUnavailable` 錯誤型別：雲端不可用時呼叫端能明確降級為純本機，而不是誤判成程式錯誤
+
+### ③ 離線零對外請求（本階段的核心驗收）
+`request()` 的三道關卡：
+1. `mode` 不是 `cloud` → 直接丟出 `CloudUnavailable`，**完全不碰 fetch**
+2. 端點不合法 → 同樣不連線
+3. 連線失敗 → 一律轉成 `CloudUnavailable`，且**不改寫本機既有資料**（同步是「合併」不是「覆蓋」）
+
+### ④ 資料安全基線
+- **端點規則與 `agent.mjs` 的 `baseUrlError()` 對齊**：非本機一律 https；拒絕 link-local
+  （169.254／100.64／fe80）、0.0.0.0、`[::]` 與雲端中繼資料位址（`metadata.google.internal` 等）
+- **token 不外洩**：`status()` 只回報 `deviceTokenSet`（有沒有設定），不回傳原文；
+  token 不進網址、不進錯誤訊息、不進日誌
+- **設定檔損壞不覆寫原檔**：改用預設值並在 `status().warning` 回報
+
+### ⑤ 狀態 API
+`GET /api/cloud/status`（**唯讀**，刻意不納入寫入白名單）：
+`{ mode, enabled, endpoint, endpointProblem, deviceTokenSet, deviceId, alertsOwner, lastSyncAt, lastError, updatedAt, warning }`
+
+### ⑥ 警示歸屬
+`alertsOwner`（`local`／`cloud`）取代原本「mode=cloud 就不啟動本機警示」的粗略規則：
+只有雲端排程真的接手時才由雲端判定，避免**本機警示無聲消失**。
+階段 0 的 `alertsOwner` 固定為 `local`，且 `setAlertsOwner('cloud')` 會先檢查雲端是否已啟用。
+切到 cloud 的前提是雲端已啟用且端點可用。
+
+### 測試
+- `tests/test_cloud_config.mjs`（新增，24 項）：預設設定、**離線零對外請求（fetch 次數 = 0）**、
+  端點拒絕規則、模式切換與持久化、雲端失敗不改寫本機資料（md5 比對）、token 不外洩、
+  設定檔損壞不覆寫、警示歸屬前置條件
+- `tests/test_cloud_api.mjs`（新增，16 項）：狀態端點契約、唯讀性（POST 一律 405）、
+  **既有安全守門未被放寬**（跨源讀寫 `/api/alerts` 仍 403）、啟動後產生 `cloud.json`、
+  既有 `/api/symbols` 端點不受影響、
+  **端到端離線零對外請求**（起一個假的雲端監聽器：預設本機模式與切到雲端模式後，本機服務連線次數皆為 0）
+- `tests/test_installer_modules.mjs`（新增，7 項）：**安裝包必須包含 server.mjs 依賴的每一個本機模組**——
+  新增模組若漏打包，安裝版會在 import 時直接起不來（從 repo 跑卻看不出來）。
+  測試解析 `build_installer.ps1` 的排除清單並模擬 staging 複製，逐一驗證相依模組都會進包、
+  沒被排除清單誤傷，且開發用文件（README／FEATURES／規格文件）不會被打包
+- 完整回歸：`REGRESSION_FILES=39 FAILED_FILES=0`
+
+

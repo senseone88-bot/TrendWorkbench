@@ -6,7 +6,7 @@
 >
 > 本工具只呈現技術面資料與指標計算結果，**不提供投資建議、買賣指示、停損停利價位或目標價**。主介面圖表的入場區間／止損／第一・第二止盈／參考支撐阻力等參考價位，一律標示為「（模擬參考）」。主介面的方向／結構結論（結構偏多偏空、多空百分比、做多做空指示）已改為中性說法，多空百分比與比例條直接隱藏，中英文語系對稱，不對個別證券輸出多空結論。
 
-**目前版本**：3.11.21　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
+**目前版本**：3.11.22　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
 
 [![CI](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml/badge.svg)](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml)
 
@@ -129,6 +129,7 @@ server.mjs ──── 路由 / 安全閘門 / gzip / 靜態檔案 / Session �
     ├── agent.mjs            AI 智能體（多供應商轉接與錯誤處理）
     ├── news.mjs             新聞 / RSS 解析
     ├── network-bootstrap.mjs 網路路由監看（代理失效自動復原）
+    ├── cloud-client.mjs     雲端功能可插拔客戶端（階段 0 地基；預設純本機，不對外連線）
     └── meme-radar/          獨立子程式（AGPL v3）
 ```
 
@@ -320,6 +321,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7
 | GET | `/session` | 工作階段資訊 | |
 | GET | `/api/search` | 標的／名稱搜尋 | |
 | GET | `/api/symbols?market=tw\|us\|crypto` | 交易所全量標的清單 | |
+| GET | `/api/cloud/status` | 雲端功能狀態（模式、是否啟用、端點、警示歸屬、最近錯誤） | |
 | GET | `/api/candles`、`/api/cached-candles` | K 線（含快取版本） | |
 | GET | `/api/history` | 更早的歷史資料 | |
 | GET | `/api/live-quote` | 即時報價 | |
@@ -393,6 +395,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7
 ├── agent.mjs               AI 智能體
 ├── news.mjs                新聞 / RSS
 ├── network-bootstrap.mjs   網路路由監看
+├── cloud-client.mjs        雲端功能可插拔客戶端（階段 0 地基，預設純本機）
 ├── launcher.ps1            本機服務啟動器（PowerShell 版本）
 ├── 啟動.cmd                啟動捷徑目標（啟動本機服務並開啟 Edge 視窗）
 ├── 停止本機服務.ps1        手動停止本機服務
@@ -405,9 +408,9 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7
 ├── installer/              建置腳本（版號遞增／Windows 安裝檔）
 │   ├── build_installer.ps1   安裝檔建置（WiX → Windows Installer 套件 MSI）
 │   └── TrendWorkbench.wxs    MSI 定義（每使用者安裝、捷徑、解除安裝、清除舊版殘留）
-├── tests/                  測試套件（33 個檔案 + 回歸執行器）
+├── tests/                  測試套件（39 個檔案 + 回歸執行器）
 ├── runtime/                隨附的 Node.js 執行環境（不進版控，會打包進安裝檔）
-├── data/                   本機狀態（模擬帳戶、警示設定、trials.csv、AI 設定）
+├── data/                   本機狀態（模擬帳戶、警示設定、trials.csv、AI 設定、cloud.json 雲端設定）
 ├── logs/                   執行日誌
 ├── build-info.json         版本與建置識別碼
 ├── LICENSE, NOTICE, Licenses/
@@ -420,6 +423,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7
 
 - `data/` 與 `logs/` **不進版控**（見 `.gitignore`），內容只留在本機磁碟
 - `data/agent.json` 內含 AI 供應商金鑰（**明文**），請勿分享整個資料夾
+- `data/cloud.json` 是雲端功能的本機設定（模式、端點、裝置 token）；**預設為純本機模式**，不會連到任何雲端服務，也不會上傳任何資料
 - 警示與模擬交易紀錄只寫入本機 `data/`
 - 模擬交易功能**不會**送出真實委託，也不會連線任何券商下單介面
 - 完整標的清單與行情來自交易所與公開資料源，僅對外發出讀取請求
@@ -439,6 +443,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7
 
 | 版本 | 重點 |
 |---|---|
+| 3.11.22 | **雲端功能的可插拔地基（階段 0）**：為後續的雲端警示排程、資料同步與 AI 閘道鋪路，但**目前完全沒有開啟任何雲端功能**——預設仍是純本機。新增 `cloud-client.mjs`（雲端設定與連線的唯一入口，連線以 `fetchImpl` 注入以便測試）與 `data/cloud.json`（模式、端點、裝置 token、警示歸屬）；新增唯讀端點 `GET /api/cloud/status` 回報雲端是否啟用與最近錯誤。**離線零對外請求**：`mode=local` 時 `request()` 直接拒絕且完全不碰網路；雲端不可用時降級為純本機，且**不改寫本機既有資料**。端點安全規則與 `agent.mjs` 一致（非本機一律 https、拒絕 link-local 與雲端中繼資料位址）；裝置 token 只回報「有沒有設定」、不外洩原文。警示歸屬預設為本機，雲端排程要上線（階段 1）才會接手，本機警示行為與本版之前完全相同。 |
 | 3.11.21 | **獨立圖表可以完整瀏覽全部標的了（修掉「所有類別只顯示一檔標的」）**：獨立圖表（lw-lab.html）的標的下拉原本只能看到少數幾檔、其餘全部載不進來，兩個原因同時存在——① 熱門清單與完整清單是並行載入的，熱門回應較慢時會把已載好的完整清單覆蓋回 12／60 筆，現在完整清單已就緒時只補進缺少的熱門項目、不再覆寫；② 原生 datalist 只顯示「相符項」，輸入框一旦有值就永遠看不到其他標的。現在輸入框旁新增「瀏覽清單」按鈕，點開是可過濾、可捲動的完整清單面板，直接以完整清單為資料來源（不受 datalist 縮窄影響），分段渲染並可「顯示更多」載入後段標的；點一列即選中並自動載入 K 線。離開輸入框時 datalist 會自動還原完整清單，切換市場時面板的過濾字串一併重置，完整清單載入失敗時可直接按「重新載入」重試。**沒有完整清單來源的市場**（港股、期貨、外匯、各國指數、永續合約）改在面板上方輸入關鍵字，由伺服器逐筆搜尋並列出結果，同樣找得到標的。 |
 | 3.11.20 | **「常用標的」的熱門順序改由市值排名決定，並可定期自動更新**：加密清單的長度本來就會跟著交易所掛牌自動更新，但前段的熱門順序原本是寫死的靜態名單（50 筆），市值一變就失真。現在排名改由伺服器提供——`GET /api/symbols?market=crypto` 多回一個 `popular` 欄位，前端依此排序，沒有排名時自動退回內建名單。排名檔 `config/crypto-popular.json` 由 `tools/refresh_crypto_popular.mjs` 產生（CoinGecko 市值排名 × Binance 可交易清單取交集，只列真的買得到的幣，排除穩定幣與錨定資產），並新增 CI 工作流每週一自動重跑、更新後跑守門測試、有變更才提交；來源失敗時不覆寫既有檔案。 |
 | 3.11.19 | **加密清單接進「常用標的」**：主介面左側「常用標的」與搜尋視窗的「常用標的」區塊，在加密貨幣市場改用 `/api/symbols?market=crypto` 的完整清單（Binance USDT 計價現貨，實測 539 檔，數量隨交易所浮動），常見熱門幣依市值名次排在最前面、其餘依代碼排序；抓取失敗時自動退回原本的 6 檔內建清單。**一併修掉「常用標的」清單的重複 id**（`tw:6488.TWO` 環球晶、`tw:8069.TWO` 元太各重複一次）：重複 id 會讓 React 在切換市場分類時留下舊節點，殘留列疊在新清單上（切到加密貨幣時多出 2 列台股、每切一次再累積），移除後加密清單不再混進台股列。 |
