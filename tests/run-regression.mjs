@@ -18,7 +18,8 @@ export const LIST = [
   'test_paper_fixed_point.mjs', 'test_alert_drawing.mjs', 'browser_lw_lab_replay.mjs',
   'browser_main_draw_alert.mjs', 'browser_crypto_popular.mjs', 'browser_lw_lab_browse.mjs',
   'test_crypto_popular_refresh.mjs',
-  'test_cloud_config.mjs', 'test_cloud_api.mjs', 'test_installer_modules.mjs'
+  'test_cloud_config.mjs', 'test_cloud_api.mjs', 'test_installer_modules.mjs',
+  'test_release_latest.mjs'
 ];
 
 const filter = process.argv[2] || '';

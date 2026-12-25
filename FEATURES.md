@@ -1012,3 +1012,28 @@ datalist 中的相符項，於是輸入框有值時**永遠看不到完整清單
 - 完整回歸：`REGRESSION_FILES=39 FAILED_FILES=0`
 
 
+## 修正 Release 的 Latest 標記（3.11.23）
+
+### 背景
+GitHub Actions 建立 Release 時，`gh release create` 預設會把「新建的 release」直接標成 `Latest`。
+所以事後補推一個舊版標籤（例如本輪補推 `v3.11.21`）時，最新版會被擠成舊版，
+使用者從發布頁下載到的變成舊程式——這是實際發生過的狀況，不是假設。
+
+### 修法
+1. `ci.yml` 的 release job：建立 Release 時帶 `--latest=false`，不再由 gh 自動標記。
+2. 新增 `tools/set-latest-release.ps1`：建立完成後由它依「版本序」統一指定 Latest。
+   - 發佈新版 → `LATEST_DECISION SET v3.11.23`（自己就是最新版）
+   - 補推舊版 → `LATEST_DECISION KEEP v3.11.23 (tag=v3.11.21)`（舊版明確設為非 Latest）
+3. 版本序必須用**數字**比較：字串比較會把 `v3.11.9` 誤判為大於 `v3.11.22`。
+
+### 實測
+- 本機實跑 `set-latest-release.ps1 -Tag v3.11.21` → `LATEST_DECISION KEEP v3.11.22`，
+  `gh release list` 確認 Latest 仍留在 v3.11.22；再以 `-Tag v3.11.22` 實跑 → `SET v3.11.22`。
+- 腳本位於 `tools/`，MSI 排除清單已含 `tools`，不會混進安裝包。
+
+### 測試
+- `tests/test_release_latest.mjs`（新增，12 項）：補推舊版保留最高版本為 Latest、發佈新版標記為 Latest、
+  **數字比較**（v3.11.22 > v3.11.9、v3.11.10 > v3.11.9）、非版本序 tag 被忽略、
+  **離線零對外請求**（注入候選清單時完全不連網，用不存在的 repo 仍成功）、
+  CI 設定帶 `--latest=false` 且會呼叫判定腳本、腳本為 UTF-8 with BOM
+- 完整回歸：`REGRESSION_FILES=40 FAILED_FILES=0`

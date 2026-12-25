@@ -229,6 +229,13 @@ jobs:
             Write-Output 'Release 已存在，改為覆蓋上傳附件。'
             gh release upload $env:TAG "$dst" --clobber --repo $env:REPO
           } else {
-            gh release create $env:TAG "$dst" --repo $env:REPO --title ("TrendWorkbench $env:TAG") --generate-notes
+            # --latest=false：gh release create 預設會把「新建的 release」直接標成 Latest。
+            # 事後補推舊版標籤（例如補 v3.11.21）時會把最新版擠成舊版，使用者下載到的變成舊程式。
+            # 所以建立時先不標，Latest 交給下一步依「版本序最高」統一決定。
+            gh release create $env:TAG "$dst" --repo $env:REPO --title ("TrendWorkbench $env:TAG") --generate-notes --latest=false
           }
+          # Latest 只給版本序最高的 release：補推舊版標籤時不得搶走最新版。
+          # tools\set-latest-release.ps1 算出版本序最高的 tag 才是 Latest；舊版 tag 則明確設為非 Latest。
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path (Get-Location) 'tools\set-latest-release.ps1') -Repo $env:REPO -Tag $env:TAG
+          if ($LASTEXITCODE -ne 0) { throw '設定 Latest 失敗。' }
           gh release view $env:TAG --repo $env:REPO --json tagName,url,assets
