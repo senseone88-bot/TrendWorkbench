@@ -820,3 +820,48 @@ flat               : f1 = (p1 + pf) / 2
   （游標壓在線上時子選單可用且帶線名；游標不在線上且未選取時該項停用；通道中心線幾何 = 預期值）
 - 完整回歸：`REGRESSION_FILES=33 FAILED_FILES=0`
 
+## 加密清單接進「常用標的」＋常用標的清單去重（3.11.19）
+
+### 背景
+主介面左側「常用標的」與搜尋視窗的「常用標的」區塊，讀的都是前端 bundle 內建的靜態陣列，
+加密貨幣只有 6 檔（BTC／ETH／SOL／BNB／XRP／DOGE），想找冷門幣只能改用搜尋框打字。
+但後端早就有完整清單：`/api/symbols?market=crypto` 會回 Binance USDT 計價且狀態為 TRADING 的全部現貨交易對
+（實測 539 檔；24 小時檔案快取＋記憶體快取，來源端點為 `data-api.binance.vision` 並有多端點後備），
+只是主介面一直沒接上去。
+
+### ① 加密清單接進「常用標的」（tools/patch_crypto_popular.mjs）
+`public/app.js` 是外部預先建置的 minified bundle（repo 內無原始碼），只能做字串層修補，
+做法沿用既有的 `tools/patch_app_compliance.mjs`：每條規則必須唯一命中否則中止、支援 `--dry-run`、
+寫入前用 `node --check` 驗語法（檢查的是「修補後」的內容，不是原檔）；已套用過的規則由守衛擋下，重跑不會重複套用。四條規則：
+
+1. `crypto-popular-state`：新增 `cpx`／`cpxSet` 兩個 useState
+2. `crypto-popular-fetch`：進入頁面後一次性抓 `/api/symbols?market=crypto`，映射成 watch item
+   （`id` 為 `crypto:<symbol>`、`market` 為 `crypto`、`exchange` 為 `Binance`、`currency` 為 `USDT`），
+   名稱取內建常用英文名（BTC→Bitcoin、ETH→Ethereum…），未對應者用底幣代碼；
+   依 `POPULAR_ORDER`（依市值常見名次）排序後寫入 `cpx`；
+   **抓取失敗或清單為空時不動作**，自動退回原本的靜態 6 檔
+3. `crypto-popular-sidebar`：側欄「常用標的」在加密市場改用 `cpx`，其他市場不變
+4. `crypto-popular-search`：搜尋視窗空查詢且市場＝加密貨幣時改用 `cpx`
+
+不動 `market-data.mjs`／`symbols.mjs`／`CACHE_SCHEMA`：既有端點已有快取與測試覆蓋，
+`/api/search` 空查詢的舊語意（回 12 檔）也保持不變。
+
+### ② 常用標的清單去重（tools/patch_popular_dedup.mjs）
+靜態陣列 `er` 內有 165 個 id，其中 2 個重複：`tw:6488.TWO`（環球晶）與 `tw:8069.TWO`（元太）各出現兩次。
+重複 id 會觸發 React duplicate key：切換市場分類時 React 留下舊節點，殘留列疊在新清單上
+（切到加密貨幣時多出 2 列台股，每切一次再累積 2 列）。
+這是**既有 bug**（以 git HEAD 的原始 bundle 實測同樣重現：8 列 → 10 列），不是本版改動造成，
+但它直接汙染本版的「常用標的」（加密清單裡混進台股列）且會持續累積，因此一併修掉：
+移除重複的那一筆（位置在 `er[0..11]` 之後，不影響預設自選清單引用前 12 筆）。
+
+### 測試（新增 tests/browser_crypto_popular.mjs，10/10 通過）
+- `/api/symbols?market=crypto` 回完整清單：n=539、無重複、全部 USDT 計價、含 BTC／ETH／SOL
+- 側欄「常用標的」列出 539 列，且熱門幣排在最前（BTC、ETH、BNB、SOL、XRP、DOGE、ADA、AVAX…）
+- 點清單中的冷門幣（實測 ADA）可切換主圖表
+- 搜尋視窗開啟後，市場篩選切到「加密貨幣」，「常用標的」列出 539 列且**沒有一列不是 USDT 計價**
+  （台股殘留列已消失）
+- 在搜尋視窗輸入關鍵字仍可篩選（實測 pepe → 9 筆）
+- 全程無執行期例外
+
+已加入 `tests/run-regression.mjs` 的測試清單。
+
