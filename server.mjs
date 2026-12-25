@@ -146,7 +146,7 @@ const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url||'/',origin);
     // 記錄活動時間：頁面切換的空檔不應讓服務結束（/health 由啟動器輪詢，不列入）
     if(url.pathname!=='/health'){ touchActivity(); scheduleIdleExit(); }
-    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.11.17',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
+    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.11.18',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
     if(url.pathname==='/session'){
       if(req.method!=='GET')return json(res,405,{error:'GET required'});
       const fetchSite=req.headers['sec-fetch-site'];

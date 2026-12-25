@@ -110,6 +110,30 @@ try {
   check('未選取畫線時警示子選單為停用', subNoSel && subNoSel.hidden === false && subNoSel.items.length === 2 && subNoSel.items.every(i => i.disabled), JSON.stringify(subNoSel));
   await closeCtx();
 
+  // ---- 6c) 游標下的線自動判斷（獨立圖表）----
+  await ev('(()=>{ const c=__lwLab.state.candles; __lwLab.draw.marks.push({ id:"m-cursor", tool:"horizontal", start:{ time:c[30].time, price:c[30].close } }); __lwLab.renderDrawings(); })()');
+  const lineBox = await ev('(()=>{ const g=document.querySelector("#lab-draw-svg g.lab-draw-mark[data-id=m-cursor]"); if(!g) return null; const l=g.querySelector("line"); if(!l) return null; const r=l.getBoundingClientRect(); return { x: Math.round(r.left + r.width/2), y: Math.round(r.top + r.height/2) }; })()');
+  console.log('LINE_BOX', JSON.stringify(lineBox));
+  check('獨立圖表的水平線可在畫面上定位', !!lineBox && lineBox.x > 0, JSON.stringify(lineBox));
+  // 在線上右鍵 → 警示子選單可用且帶線名
+  await ev('(()=>{ const el=document.getElementById("lab-chart"); el.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:' + (lineBox ? lineBox.x : 0) + ',clientY:' + (lineBox ? lineBox.y : 0) + ',button:2})); })()');
+  await delay(350);
+  await ev('(()=>{ const m=document.getElementById("lab-ctx-menu"); const btn=[...m.querySelectorAll(".lab-ctx-item")].find(x=>x.querySelector(".lab-ctx-label")?.textContent==="畫線轉價格警示"); if(btn) btn.dispatchEvent(new MouseEvent("mouseenter",{bubbles:true})); })()');
+  await delay(350);
+  const sub3 = await ev('(()=>{ const s=document.getElementById("lab-ctx-sub"); if(!s||s.hidden) return null; return { items:[...s.querySelectorAll(".lab-ctx-item")].map(b=>({text:b.textContent.trim(),disabled:!!b.disabled})) }; })()');
+  console.log('SUB3', JSON.stringify(sub3).slice(0, 400));
+  const s3 = ((sub3 && sub3.items) || []);
+  check('游標壓在線上時獨立圖表的警示子選單可用且標示線名', s3.length === 2 && s3.every(i => !i.disabled) && s3.some(i => i.text.includes('水平線')), JSON.stringify(s3).slice(0, 300));
+  // 在空白處右鍵 → 沒有選取中的線時應為停用
+  await ev('(()=>{ const el=document.getElementById("lab-chart"); el.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:20,clientY:20,button:2})); })()');
+  await delay(300);
+  await ev('(()=>{ const m=document.getElementById("lab-ctx-menu"); const btn=[...m.querySelectorAll(".lab-ctx-item")].find(x=>x.querySelector(".lab-ctx-label")?.textContent==="畫線轉價格警示"); if(btn) btn.dispatchEvent(new MouseEvent("mouseenter",{bubbles:true})); })()');
+  await delay(300);
+  const sub4 = await ev('(()=>{ const s=document.getElementById("lab-ctx-sub"); if(!s||s.hidden) return null; return { items:[...s.querySelectorAll(".lab-ctx-item")].map(b=>({text:b.textContent.trim(),disabled:!!b.disabled})) }; })()');
+  check('游標不在線上且未選取時警示子選單為停用', !!sub4 && sub4.items.length === 2 && sub4.items.every(i => i.disabled), JSON.stringify(sub4).slice(0, 300));
+  await ev('document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');
+  await delay(200);
+
   // ---- 7) 畫線轉警示：水平線 ----
   const hPrice = await ev('(()=>{ const c=__lwLab.state.candles; const p=Math.round(c[20].close*100)/100; window.__hPrice=p; window.__hTime=c[20].time; return p; })()');
   await ev('(()=>{ const c=__lwLab.state.candles; __lwLab.draw.marks.push({ id:"m-h", tool:"horizontal", start:{ time:c[20].time, price:window.__hPrice } }); __lwLab.selectDrawing("m-h"); })()');
@@ -146,6 +170,23 @@ try {
   await delay(600);
   const countAfter = (await getAlerts()).length;
   check('矩形等非警示工具不可轉成警示', canB === false && countAfter === countBefore, 'alertable=' + canB + ' ' + countBefore + '->' + countAfter);
+
+  // ---- 9) 通道類工具：以中心線當參考 ----
+  const chan = await ev('(()=>{ const c=__lwLab.state.candles; const g={ start:{ time:c[10].time, price:c[10].close }, end:{ time:c[30].time, price:c[30].close }, third:{ time:c[20].time, price:c[20].close } }; __lwLab.draw.marks.push({ id:"m-chan", tool:"parallel", start:g.start, end:g.end, third:g.third }); __lwLab.draw.alertTarget = null; __lwLab.selectDrawing("m-chan"); return g; })()');
+  const sl = (chan.end.price - chan.start.price) / (chan.end.time - chan.start.time);
+  const exp = {
+    p1: (chan.start.price + chan.third.price + sl * (chan.start.time - chan.third.time)) / 2,
+    p2: (chan.end.price + chan.third.price + sl * (chan.end.time - chan.third.time)) / 2,
+    t1: chan.start.time, t2: chan.end.time
+  };
+  const chanOk = await ev('__lwLab.alertableDrawing()');
+  check('平行通道可轉成警示（以中心線為參考）', chanOk === true, 'alertable=' + chanOk);
+  await ev('__lwLab.createDrawingAlert("cross_above")');
+  let chanAlerts = [];
+  for (let i=0;i<40;i++){ await delay(200); const r = await fetch(base+'/api/alerts'); const j = await r.json(); chanAlerts = j.alerts || []; if (chanAlerts.some(a => a.kind === 'trendline')) break; }
+  const trendAlerts = chanAlerts.filter(a => a.kind === 'trendline');
+  const chanAlert = trendAlerts[trendAlerts.length - 1];
+  check('通道警示的幾何等於中心線', !!chanAlert && Math.abs(Number(chanAlert.geometry.p1) - exp.p1) < 1e-9 && Math.abs(Number(chanAlert.geometry.p2) - exp.p2) < 1e-9 && Number(chanAlert.geometry.t1) === exp.t1 && Number(chanAlert.geometry.t2) === exp.t2, JSON.stringify({ got: chanAlert && chanAlert.geometry, exp: exp }).slice(0, 400));
 
   check('無 runtime 例外', errs.length === 0, errs.slice(0,3).join(' ;; ').slice(0, 300));
 } catch (e) { console.log('TEST ERROR', e && e.stack || e); out.push(['FAIL','exception',String(e)]); }

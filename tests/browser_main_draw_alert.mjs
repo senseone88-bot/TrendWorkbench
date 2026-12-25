@@ -105,6 +105,28 @@ try {
   console.log('PANEL', JSON.stringify(panel).slice(0, 400));
   check('主介面警示面板顯示畫線警示', panel && panel.hidden === false && panel.text.indexOf('水平線') >= 0 && panel.text.indexOf('上穿') >= 0, JSON.stringify(panel).slice(0, 300));
 
+  // ---- 警示面板的「把畫線轉成警示」下拉選單 ----
+  const chanMark = await ev('(()=>{ const keys=[]; for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i); if(k&&k.indexOf("trend-chart-drawings-v1:")===0) keys.push(k);} const key = keys.find(k => { try { const o=JSON.parse(localStorage.getItem(k)||"{}"); const ms=(o&&o.marks)||[]; return ms.some(m=>m&&m.tool==="horizontal") && ms.some(m=>m&&m.tool==="trend"); } catch(e){ return false; } }) || keys[0]; const o=JSON.parse(localStorage.getItem(key)||"{}"); const marks=o.marks||[]; const h=marks.find(m=>m.tool==="horizontal"); const t=marks.find(m=>m.tool==="trend"); if(!t) return null; const start={time:t.start.time, price:t.start.price}; const end={time:t.end.time, price:t.end.price}; const third={time:Math.round((t.start.time+t.end.time)/2), price:(t.start.price+t.end.price)/2+3}; marks.push({id:"test-chan", tool:"parallel", start:start, end:end, third:third}); o.marks=marks; localStorage.setItem(key, JSON.stringify(o)); window.dispatchEvent(new Event("workbench-drawings-changed")); return {start:start, end:end, third:third}; })()');
+  console.log('CHAN_MARK', JSON.stringify(chanMark).slice(0, 300));
+  const sl2 = chanMark ? (chanMark.end.price - chanMark.start.price) / (chanMark.end.time - chanMark.start.time) : 0;
+  const expChan = chanMark ? {
+    p1: (chanMark.start.price + chanMark.third.price + sl2 * (chanMark.start.time - chanMark.third.time)) / 2,
+    p2: (chanMark.end.price + chanMark.third.price + sl2 * (chanMark.end.time - chanMark.third.time)) / 2,
+    t1: chanMark.start.time, t2: chanMark.end.time
+  } : null;
+  // dock 按鈕是 toggle：面板已開著時再點會把面板關掉並清空 DOM，所以只在關閉時才點開
+  await ev('(()=>{ const pn=document.getElementById("tw-enhance-panel"); if(pn && !pn.hidden) return true; const b=document.querySelector(\'#tw-enhance-dock [data-panel="alerts"]\')||document.querySelector(\'[data-panel="alerts"]\'); if(b) b.click(); return true; })()');
+  await delay(900);
+  const picker = await ev('(()=>{ const s=document.getElementById("twe-a-draw-sel"); if(!s) return null; const ab=document.getElementById("twe-a-draw-above"); const info=document.getElementById("twe-a-draw-info"); return { options:[...s.options].map(o=>o.textContent), info: info?info.textContent:"", aboveDisabled: ab?!!ab.disabled:null }; })()');
+  console.log('PICKER', JSON.stringify(picker).slice(0, 400));
+  check('警示面板有「把畫線轉成警示」下拉選單且列出通道', !!picker && picker.options.length >= 3 && picker.options.some(o => o.indexOf('平行通道中線') >= 0) && picker.options.some(o => o.indexOf('水平線') >= 0), JSON.stringify(picker).slice(0, 300));
+  const clicked = await ev('(()=>{ const s=document.getElementById("twe-a-draw-sel"); const opt=[...s.options].find(o=>o.textContent.indexOf("平行通道中線")>=0); if(!opt) return false; s.value=opt.value; const b=document.getElementById("twe-a-draw-above"); if(!b) return false; b.click(); return true; })()');
+  await delay(1000);
+  const alerts3 = await getAlerts();
+  const trendAlerts = alerts3.filter(a => a.kind === 'trendline');
+  const chanAlert = trendAlerts[trendAlerts.length - 1];
+  check('面板按鈕可建立通道中心線警示', clicked === true && !!chanAlert && Math.abs(Number(chanAlert.geometry.p1) - expChan.p1) < 1e-9 && Math.abs(Number(chanAlert.geometry.p2) - expChan.p2) < 1e-9 && Number(chanAlert.geometry.t1) === expChan.t1 && Number(chanAlert.geometry.t2) === expChan.t2, JSON.stringify({ got: chanAlert && chanAlert.geometry, exp: expChan }).slice(0, 400));
+
   check('無 runtime 例外', errs.length === 0, errs.slice(0,3).join(' ;; ').slice(0, 300));
 } catch (e) { console.log('TEST ERROR', e && e.stack || e); out.push(['FAIL','exception',String(e)]); }
 finally {

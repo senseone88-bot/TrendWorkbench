@@ -115,6 +115,7 @@
     updateDock();
     if (state.panel === 'indicators') { if (keyChanged) loadIndicators(); else updateIndCtx(); }
     else if (state.panel === 'alerts') { var c = document.getElementById('twe-alert-ctx'); if (c) c.innerHTML = '目前圖表：<b>' + esc(ctxLabel()) + '</b>'; }
+    if (state.panel === 'alerts') renderDrawAlertPicker();
     else if (state.panel === 'paper') { if (keyChanged) renderPaperPanel(); else updatePaperCtx(); }
   }
 
@@ -374,7 +375,13 @@
       '<div class="twe-row"><label class="twe-field"><span>K 線週期</span><select class="twe-select" id="twe-a-interval"><option>1m</option><option>5m</option><option>15m</option><option>30m</option><option>1h</option><option>4h</option><option>1d</option><option>1w</option><option>1M</option></select></label>' +
       '<label class="twe-field" style="flex:2 1 140px"><span>名稱（選填）</span><input class="twe-input" id="twe-a-name" type="text" maxlength="60" placeholder="例如 突破前高"></label>' +
       '<button type="button" class="twe-btn twe-primary" id="twe-a-create" style="align-self:flex-end">建立警示</button></div>' +
-      '<div class="twe-muted" style="margin:2px 0 6px">也可在獨立圖表畫好線後，用右鍵選單「畫線轉價格警示」直接建立（水平線／趨勢線／射線）。</div>' +
+      '<div class="twe-section" style="border:0;padding:8px 0 4px">' +
+      '<div class="twe-section-title">把畫線轉成警示</div>' +
+      '<div class="twe-muted" id="twe-a-draw-info" style="margin:2px 0 6px"></div>' +
+      '<div class="twe-row"><label class="twe-field" style="flex:2 1 180px"><span>畫線</span><select class="twe-select" id="twe-a-draw-sel"></select></label>' +
+      '<button type="button" class="twe-btn" id="twe-a-draw-above">上穿</button>' +
+      '<button type="button" class="twe-btn" id="twe-a-draw-below">下穿</button></div>' +
+      '<div class="twe-muted" style="margin:2px 0 6px">也可在主圖表或獨立圖表把游標壓在線上按右鍵，用「畫線轉價格警示」直接建立。</div>' +
       '<div class="twe-msg" id="twe-a-msg"></div>' +
       '<div class="twe-section-title">通知設定 <button type="button" class="twe-btn twe-small" id="twe-notify-perm">啟用桌面通知</button></div>' +
       '<div class="twe-muted" id="twe-notify-state"></div>' +
@@ -395,6 +402,9 @@
     ltype.onchange = syncForm; rtype.onchange = syncForm; syncForm();
     if (state.context) { var iv = document.getElementById('twe-a-interval'); if (iv) iv.value = state.context.interval; }
     document.getElementById('twe-a-create').onclick = createAlertFromForm;
+    var drawAbove = document.getElementById('twe-a-draw-above'), drawBelow = document.getElementById('twe-a-draw-below');
+    if (drawAbove) drawAbove.onclick = function () { drawAlertFromPicker('cross_above'); };
+    if (drawBelow) drawBelow.onclick = function () { drawAlertFromPicker('cross_below'); };
     document.getElementById('twe-notify-perm').onclick = requestNotifyPermission;
     document.getElementById('twe-tg-save').onclick = saveTelegram;
     document.getElementById('twe-tg-test').onclick = testTelegram;
@@ -423,6 +433,7 @@
     if (state.panel !== 'alerts' || !state.alerts) return;
     var data = state.alerts, box = document.getElementById('twe-a-list'); if (!box) return;
     document.getElementById('twe-a-count').textContent = (data.alerts || []).length + ' 筆';
+    renderDrawAlertPicker();
     if (!data.alerts || !data.alerts.length) box.innerHTML = '<div class="twe-muted">尚未建立警示。可設定例如「價格 上穿 EMA(20)」或「RSI 上穿 70」。</div>';
     else box.innerHTML = data.alerts.map(function (a) {
       function side(s) { if (!s) return '—'; if (s.type === 'value') return num(s.value, 4); if (s.type === 'price') return '價格'; return String(s.type).toUpperCase() + '(' + s.period + ')'; }
@@ -1076,8 +1087,8 @@
   // { id, tool, start:{ time, barOffset, price }, end:{ time, barOffset, price } }，time 為 UTC 秒。
   // 水平線／水平射線→horizontal、趨勢線／延長線→trendline、射線→ray；
   // 通道、矩形、測量等工具沒有單一參考價，不提供警示。
-  var MAIN_ALERTABLE_TOOLS = { horizontal: 'horizontal', hray: 'horizontal', trend: 'trendline', extended: 'trendline', ray: 'ray' };
-  var MAIN_DRAW_TOOL_LABEL = { horizontal: '水平線', hray: '水平射線', trend: '趨勢線', extended: '延長線', ray: '射線' };
+  var MAIN_ALERTABLE_TOOLS = { horizontal: 'horizontal', hray: 'horizontal', trend: 'trendline', extended: 'trendline', ray: 'ray', parallel: 'trendline', disjoint: 'trendline', flat: 'trendline' };
+  var MAIN_DRAW_TOOL_LABEL = { horizontal: '水平線', hray: '水平射線', trend: '趨勢線', extended: '延長線', ray: '射線', parallel: '平行通道中線', disjoint: '不相交通道中線', flat: '平頂平底中線' };
   function mainAlertableKind(tool) { return MAIN_ALERTABLE_TOOLS[String(tool || '')] || ''; }
   function mainMarkGeometry(kind, mark) {
     var s = mark && mark.start ? mark.start : null; if (!s) return null;
@@ -1089,6 +1100,27 @@
     var e = mark.end ? mark.end : null; if (!e) return null;
     var p2 = Number(e.price), t2 = Number(e.time);
     if (!Number.isFinite(p2) || !(p2 > 0) || !Number.isFinite(t2) || t2 <= t1) return null;
+    var tool = String(mark.tool || '');
+    // 通道類工具（平行通道／不相交通道／平頂平底）以「中心線」當參考：兩條邊界線中間那條。
+    // 第二條邊界是「通過第三點、與基底線平行」的那條線；平頂平底則是第三點價格的水平線。
+    if (tool === 'parallel' || tool === 'disjoint') {
+      var c = mark.third ? mark.third : null; if (!c) return null;
+      var pc = Number(c.price), tc = Number(c.time);
+      if (!Number.isFinite(pc) || !Number.isFinite(tc)) return null;
+      var sl = (p2 - p1) / (t2 - t1);
+      var m1 = (p1 + pc + sl * (t1 - tc)) / 2;
+      var m2 = (p2 + pc + sl * (t2 - tc)) / 2;
+      if (!(m1 > 0) || !(m2 > 0)) return null;
+      return { p1: m1, t1: t1, p2: m2, t2: t2 };
+    }
+    if (tool === 'flat') {
+      var cf = mark.third ? mark.third : null; if (!cf) return null;
+      var pf = Number(cf.price);
+      if (!Number.isFinite(pf)) return null;
+      var f1 = (p1 + pf) / 2, f2 = (p2 + pf) / 2;
+      if (!(f1 > 0) || !(f2 > 0)) return null;
+      return { p1: f1, t1: t1, p2: f2, t2: t2 };
+    }
     return { p1: p1, t1: t1, p2: p2, t2: t2 };
   }
   function mainDrawPrice(v) {
@@ -1096,10 +1128,12 @@
     return Math.abs(n) >= 1000 ? n.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(Number(n.toPrecision(7)));
   }
   function mainMarkLabel(kind, mark) {
-    var tool = String((mark && mark.tool) || '');
+    var tool = String(mark && mark.tool || '');
     var name = MAIN_DRAW_TOOL_LABEL[tool] || (kind === 'horizontal' ? '水平線' : kind === 'trendline' ? '趨勢線' : '射線');
-    if (kind === 'horizontal') return name + ' ' + mainDrawPrice(mark.start && mark.start.price);
-    return name + ' ' + mainDrawPrice(mark.start && mark.start.price) + ' → ' + mainDrawPrice(mark.end && mark.end.price);
+    var g = mainMarkGeometry(kind, mark);
+    if (!g) return name;
+    if (kind === 'horizontal') return name + ' ' + mainDrawPrice(g.p1);
+    return name + ' ' + mainDrawPrice(g.p1) + ' → ' + mainDrawPrice(g.p2);
   }
   // 目前圖表（市場＋代碼＋週期）的畫線：依 localStorage 的複合鍵挑出可轉警示的那些
   function mainAlertableMarks() {
@@ -1186,6 +1220,37 @@
     }).catch(function (err) {
       toast('建立畫線警示失敗：' + (err && err.message ? err.message : String(err)), 'err');
     });
+  }
+  // ---------- 警示面板：把畫線轉成警示（3.11.18）----------
+  // 警示面板直接提供下拉選單與「上穿／下穿」按鈕，不必先在圖表上右鍵。
+  function renderDrawAlertPicker() {
+    var sel = document.getElementById('twe-a-draw-sel'); if (!sel) return;
+    var info = document.getElementById('twe-a-draw-info');
+    var above = document.getElementById('twe-a-draw-above'), below = document.getElementById('twe-a-draw-below');
+    var marks = mainAlertableMarks();
+    var cur = sel.value;
+    sel.textContent = '';
+    if (!marks.length) {
+      var o0 = document.createElement('option'); o0.value = ''; o0.textContent = '（目前圖表沒有可轉成警示的畫線）'; sel.appendChild(o0);
+      if (info) info.textContent = '在主圖表畫好線（水平線／趨勢線／射線／通道）後再回來。';
+      if (above) above.disabled = true;
+      if (below) below.disabled = true;
+      return;
+    }
+    marks.forEach(function (m, i) {
+      var o = document.createElement('option'); o.value = String(i); o.textContent = m.label; sel.appendChild(o);
+    });
+    if (cur !== '' && Number(cur) < marks.length) sel.value = cur;
+    if (info) info.textContent = '目前圖表有 ' + marks.length + ' 條線可轉成警示（通道類以中心線為參考）。';
+    if (above) above.disabled = false;
+    if (below) below.disabled = false;
+  }
+  function drawAlertFromPicker(op) {
+    var sel = document.getElementById('twe-a-draw-sel'); if (!sel) return;
+    var marks = mainAlertableMarks();
+    var m = marks[Number(sel.value)];
+    if (!m) { toast('目前圖表沒有可轉成警示的畫線。', 'err'); return; }
+    createMainDrawingAlert(m, op);
   }
   // ---------- 主介面：把智能體結構畫到主程式圖表 ----------
   // 主程式把畫線存在 localStorage（鍵前綴 trend-chart-drawings-v1:，複合鍵為 JSON 陣列
@@ -1464,6 +1529,9 @@
       openStandaloneChart();
     });
     document.addEventListener('contextmenu', onContextMenu, true);
+    // 3.11.18：主程式新增／刪除畫線時，若警示面板正開著就刷新「把畫線轉成警示」的下拉清單，
+    // 使用者不必關掉面板重開就能看到剛畫的那條線。
+    window.addEventListener(DRAWINGS_EVENT, function () { if (state.panel === 'alerts') renderDrawAlertPicker(); });
   }
   // ===== 主介面結論遮罩（Tier 2 乙案：前端遮罩）=====
   // public/app.js 為外部預先建置的 minified bundle（repo 內無原始碼），改在 overlay 層

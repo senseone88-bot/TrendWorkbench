@@ -1508,17 +1508,103 @@
     });
     replayUpdateUI();
   }
-  // ---------- 畫線轉價格警示（3.11.16）----------
-  var ALERTABLE_TOOLS = { horizontal: 'horizontal', hray: 'horizontal', trend: 'trendline', ray: 'ray', extended: 'trendline' };
+  // ---------- 畫線轉價格警示（3.11.16；3.11.18 支援通道中線與游標判線）----------
+  var ALERTABLE_TOOLS = { horizontal: 'horizontal', hray: 'horizontal', trend: 'trendline', ray: 'ray', extended: 'trendline', parallel: 'trendline', disjoint: 'trendline', flat: 'trendline' };
+  var ALERT_TOOL_LABEL = { horizontal: '水平線', hray: '水平射線', trend: '趨勢線', ray: '射線', extended: '延長線', parallel: '平行通道中線', disjoint: '不相交通道中線', flat: '平頂平底中線' };
+  // 通道類工具（平行通道／不相交通道／平頂平底）以「中心線」當參考：
+  // 兩條邊界線中間那條。第二條邊界是「通過第三點、與基底線平行」的那條線；
+  // 平頂平底的第二條邊界則是第三點價格的水平線。
+  function alertGeometryOf(mark, kind) {
+    var s = mark && mark.start ? mark.start : null; if (!s) return null;
+    var p1 = Number(s.price), t1 = Number(s.time);
+    // 參考價必須大於 0（與伺服器端 cleanDrawingGeometry 的驗證一致），
+    // 否則零價的線會被選單列出卻建立不了警示。
+    if (!Number.isFinite(p1) || !(p1 > 0) || !Number.isFinite(t1) || !(t1 > 0)) return null;
+    if (kind === 'horizontal') return { p1: p1, t1: t1, p2: null, t2: null };
+    var e = mark.end ? mark.end : null; if (!e) return null;
+    var p2 = Number(e.price), t2 = Number(e.time);
+    if (!Number.isFinite(p2) || !(p2 > 0) || !Number.isFinite(t2) || !(t2 > t1)) return null;
+    var tool = String(mark.tool || '');
+    if (tool === 'parallel' || tool === 'disjoint') {
+      var c = mark.third ? mark.third : null; if (!c) return null;
+      var pc = Number(c.price), tc = Number(c.time);
+      if (!Number.isFinite(pc) || !Number.isFinite(tc)) return null;
+      var sl = (p2 - p1) / (t2 - t1);
+      var m1 = (p1 + pc + sl * (t1 - tc)) / 2;
+      var m2 = (p2 + pc + sl * (t2 - tc)) / 2;
+      if (!(m1 > 0) || !(m2 > 0)) return null;
+      return { p1: m1, t1: t1, p2: m2, t2: t2 };
+    }
+    if (tool === 'flat') {
+      var cf = mark.third ? mark.third : null; if (!cf) return null;
+      var pf = Number(cf.price);
+      if (!Number.isFinite(pf)) return null;
+      var f1 = (p1 + pf) / 2, f2 = (p2 + pf) / 2;
+      if (!(f1 > 0) || !(f2 > 0)) return null;
+      return { p1: f1, t1: t1, p2: f2, t2: t2 };
+    }
+    return { p1: p1, t1: t1, p2: p2, t2: t2 };
+  }
+  function alertPriceText(v) {
+    var n = Number(v); if (!Number.isFinite(n)) return '—';
+    return Math.abs(n) >= 1000 ? n.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(Number(n.toPrecision(7)));
+  }
+  function alertMarkLabel(mark, kind) {
+    var tool = String((mark && mark.tool) || '');
+    var name = ALERT_TOOL_LABEL[tool] || (kind === 'horizontal' ? '水平線' : kind === 'trendline' ? '趨勢線' : '射線');
+    var g = alertGeometryOf(mark, kind);
+    if (!g) return name;
+    if (kind === 'horizontal') return name + ' ' + alertPriceText(g.p1);
+    return name + ' ' + alertPriceText(g.p1) + ' → ' + alertPriceText(g.p2);
+  }
+  // 畫線層是自繪的 SVG（pointer-events:none），事件抓不到線本身，
+  // 因此把每條線算成圖表座標的線段，再用游標與線段的距離判斷選中（6px 內）。
+  function markSegmentsPx(mark) {
+    var segs = [], m = drawMetrics();
+    if (!m) return segs;
+    var a = drawPointPx(mark.start), b = drawPointPx(mark.end), c = mark.third ? drawPointPx(mark.third) : null;
+    if (!a) return segs;
+    var tool = String(mark.tool || '');
+    if (tool === 'horizontal' || tool === 'cross') segs.push({ x1: 0, y1: a.y, x2: m.w, y2: a.y });
+    else if (tool === 'hray') segs.push({ x1: Math.max(0, Math.min(m.w, a.x)), y1: a.y, x2: m.w, y2: a.y });
+    else if (tool === 'trend' || tool === 'extended' || tool === 'info' || tool === 'trendAngle') { if (b) segs.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y }); }
+    else if (tool === 'ray') { if (b) { var r = clipLine(a, b, m.w, m.h, 0, 1e9); if (r) segs.push({ x1: r.x1, y1: r.y1, x2: r.x2, y2: r.y2 }); } }
+    else if (tool === 'parallel' || tool === 'disjoint') {
+      if (b) segs.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+      if (c && b) segs.push({ x1: c.x, y1: c.y, x2: c.x + (b.x - a.x), y2: c.y + (b.y - a.y) });
+    } else if (tool === 'flat') {
+      if (b) { segs.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y }); if (c) segs.push({ x1: a.x, y1: c.y, x2: b.x, y2: c.y }); }
+    }
+    return segs;
+  }
+  function alertPointSegDist(px, py, x1, y1, x2, y2) {
+    var dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy;
+    var t = len2 > 0 ? ((px - x1) * dx + (py - y1) * dy) / len2 : 0;
+    if (t < 0) t = 0; else if (t > 1) t = 1;
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+  // 游標下的線（優先於選取中的線）
+  function markUnderCursor() {
+    var pt = draw.ctxPoint; if (!pt) return null;
+    var m = drawMetrics(); if (!m) return null;
+    var cx = pt.x - m.rect.left, cy = pt.y - m.rect.top;
+    var best = null, bestD = 6;
+    draw.marks.forEach(function (mark) {
+      if (!mark || !ALERTABLE_TOOLS[mark.tool]) return;
+      markSegmentsPx(mark).forEach(function (s) {
+        var d = alertPointSegDist(cx, cy, s.x1, s.y1, s.x2, s.y2);
+        if (d < bestD) { bestD = d; best = mark; }
+      });
+    });
+    return best;
+  }
   function alertableMark() {
+    if (draw.alertTarget) return draw.alertTarget;
     if (!draw.selectedId) return null;
     var mark = drawMarkBy(draw.selectedId);
     if (!mark || !ALERTABLE_TOOLS[mark.tool]) return null;
     if (ALERTABLE_TOOLS[mark.tool] !== 'horizontal' && !mark.end) return null;
-    // 參考價必須大於 0（與伺服器端 cleanDrawingGeometry 的驗證一致），
-    // 否則零價的線會被選單列出卻建立不了警示。
-    if (!(Number(mark.start && mark.start.price) > 0)) return null;
-    if (mark.end && !(Number(mark.end.price) > 0)) return null;
+    if (!alertGeometryOf(mark, ALERTABLE_TOOLS[mark.tool])) return null;
     return mark;
   }
   function alertableDrawing() { return !!alertableMark(); }
@@ -1533,14 +1619,10 @@
   }
   function createDrawingAlert(op) {
     var mark = alertableMark();
-    if (!mark) { setMsg('請先選取一條水平線／趨勢線／射線（單擊畫線即可選取），再設定警示。', 'err'); return; }
+    if (!mark) { setMsg('請先選取一條水平線／趨勢線／射線（或把游標壓在線上），再設定警示。', 'err'); return; }
     var kind = ALERTABLE_TOOLS[mark.tool];
-    var geometry = { p1: Number(mark.start.price), t1: Number(mark.start.time), p2: null, t2: null };
-    if (kind !== 'horizontal') {
-      geometry.p2 = Number(mark.end.price);
-      geometry.t2 = Number(mark.end.time);
-      if (!(geometry.t2 > geometry.t1)) { setMsg('這條線的終點時間必須晚於起點（請重新拖曳端點）。', 'err'); return; }
-    }
+    var geometry = alertGeometryOf(mark, kind);
+    if (!geometry) { setMsg('這條線無法轉成警示（參考價必須大於 0，且終點時間要晚於起點）。', 'err'); return; }
     var body = { market: state.market, symbol: state.symbol, interval: state.interval, kind: kind, op: op, geometry: geometry };
     postJson('/api/alerts', body).then(function (res) {
       var a = res && res.alert;
@@ -2213,6 +2295,7 @@
       return;
     }
     e.preventDefault(); e.stopPropagation();
+    draw.ctxPoint = { x: e.clientX, y: e.clientY };
     ctxOpen(e.clientX, e.clientY);
   }
 
@@ -2366,6 +2449,8 @@
   }
 
   function ctxMenuRows() {
+    // 開選單時先判定游標壓在哪條線上（優先於選取中的線）
+    draw.alertTarget = markUnderCursor();
     var quicks = (window.LWLabAgent && window.LWLabAgent.QUICK_QUESTIONS) || [];
     var quickRows = quicks.map(function (item) {
       return { type: 'item', label: item.label, action: function () { ctxOpenAgentDrawer(); if (item.id === 'analyze') runQuickAnalysis(); else if (item.id === 'structure') runStructureAnalysis(); else sendAgentQuestion(item.question); } };
@@ -2380,9 +2465,11 @@
       { type: 'item', label: '播放／暫停', action: function () { if (state.replay.playing) replayPause(); else replayPlay(); } },
       { type: 'item', label: '回到最新一根', action: function () { replayReset(); } }
     ];
+    var alertTarget = alertableMark();
+    var alertName = alertTarget ? ('（' + alertMarkLabel(alertTarget, ALERTABLE_TOOLS[alertTarget.tool]) + '）') : '';
     var alertRows = [
-      { type: 'item', label: '上穿此線（價格由下往上）', disabled: !alertableDrawing(), action: function () { createDrawingAlert('cross_above'); } },
-      { type: 'item', label: '下穿此線（價格由上往下）', disabled: !alertableDrawing(), action: function () { createDrawingAlert('cross_below'); } }
+      { type: 'item', label: '上穿此線' + alertName, disabled: !alertTarget, action: function () { createDrawingAlert('cross_above'); } },
+      { type: 'item', label: '下穿此線' + alertName, disabled: !alertTarget, action: function () { createDrawingAlert('cross_below'); } }
     ];
     var drawRows = [];
     DRAW_GROUPS.forEach(function (g) {
