@@ -43,8 +43,9 @@ try {
   await send('Page.navigate', { url: base + '/' });
 
   // ---- 1. 資料來源：完整加密清單 ----
-  const apiSym = await ev('(async()=>{ const r=await fetch("/api/symbols?market=crypto"); const j=await r.json(); const s=(j.symbols||[]).map(x=>x.symbol); return { status:r.status, n:s.length, src:j.source, hasBtc:s.includes("BTCUSDT"), hasEth:s.includes("ETHUSDT"), hasSol:s.includes("SOLUSDT"), dup:s.length-new Set(s).size, badQuote:s.filter(x=>!/USDT$/.test(x)).length, sample:s.slice(0,6) }; })()');
+  const apiSym = await ev('(async()=>{ const r=await fetch("/api/symbols?market=crypto"); const j=await r.json(); const s=(j.symbols||[]).map(x=>x.symbol); const p=Array.isArray(j.popular)?j.popular:[]; return { status:r.status, n:s.length, src:j.source, hasBtc:s.includes("BTCUSDT"), hasEth:s.includes("ETHUSDT"), hasSol:s.includes("SOLUSDT"), dup:s.length-new Set(s).size, badQuote:s.filter(x=>!/USDT$/.test(x)).length, sample:s.slice(0,6), popular:p, popularN:p.length }; })()');
   console.log('API_SYMBOLS', JSON.stringify(apiSym).slice(0, 400));
+  check('api returns the popular ranking (server-side market-cap order)', apiSym && apiSym.popularN >= 20 && apiSym.popular[0] === 'BTC', 'n=' + (apiSym ? apiSym.popularN : 0) + ' first=' + (apiSym && apiSym.popular && apiSym.popular[0]));
   check('GET /api/symbols?market=crypto returns the full crypto list', apiSym && apiSym.status === 200 && apiSym.n >= 400 && apiSym.hasBtc && apiSym.hasEth && apiSym.hasSol && apiSym.dup === 0 && apiSym.badQuote === 0, JSON.stringify(apiSym).slice(0, 300));
 
   // ---- 2. 主介面側欄「常用標的」：加密市場列出完整清單 ----
@@ -52,6 +53,10 @@ try {
   console.log('SIDEBAR', JSON.stringify(sideRows).slice(0, 500));
   check('sidebar 常用標的 lists the full crypto list (not just 6 coins)', sideRows && sideRows.n >= 400 && sideRows.rows.some(r => r.indexOf('BTC/USDT') >= 0) && sideRows.rows.some(r => r.indexOf('ETH/USDT') >= 0), 'n=' + (sideRows ? sideRows.n : 0));
   check('sidebar 常用標的 keeps the popular coins at the top', sideRows && sideRows.rows.length && sideRows.rows[0].indexOf('BTC/USDT') >= 0, sideRows && sideRows.rows[0]);
+  // 側欄順序必須跟著伺服器提供的市值排名走（3.11.20：排名可由 CI 定期更新）
+  const sideBase = sideRows && sideRows.rows.map(r => (r.match(/([A-Z0-9]+)\/USDT/) || [])[1]).filter(Boolean);
+  const wantBase = (apiSym && apiSym.popular || []).slice(0, 5);
+  check('sidebar order follows the server-side ranking', sideBase && wantBase.length === 5 && wantBase.every((b, i) => sideBase[i] === b), 'side=' + (sideBase || []).slice(0, 5).join(',') + ' want=' + wantBase.join(','));
   check('sidebar 常用標的 tab is present', sideRows && sideRows.tab.some(t => t.indexOf('常用標的') >= 0), JSON.stringify(sideRows && sideRows.tab));
 
   // ---- 3. 點清單中的冷門幣可切換主圖表 ----

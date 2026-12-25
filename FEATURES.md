@@ -865,3 +865,39 @@ flat               : f1 = (p1 + pf) / 2
 
 已加入 `tests/run-regression.mjs` 的測試清單。
 
+## 加密清單的熱門順序可由 CI 定期更新（3.11.20）
+
+### 背景
+3.11.19 把完整加密清單接進「常用標的」後，清單的**長度**會跟著交易所掛牌自動更新，
+但「哪些幣排在前面」是寫死在 bundle 裡的靜態名單（POPULAR_ORDER，50 筆），市值一變就失真。
+這版把排名移到伺服器端：排名檔由更新器產生、CI 定期重跑後自動提交，不需要重裝程式。
+
+### ① 排名檔與更新器（tools/refresh_crypto_popular.mjs → config/crypto-popular.json）
+- 來源：CoinGecko 公開端點（免金鑰）取市值前 100 名
+- 與 Binance「USDT 計價且狀態為 TRADING」的可交易清單取交集 → 只列真的買得到的幣
+- 排除穩定幣與錨定資產（USDT、USDC、USDTB、BFUSD…）：它們不是投機標的，只會擠掉真正的幣
+- 輸出 `config/crypto-popular.json`：schema／updatedAt／source／order（實測 47 檔）
+- **來源失敗時不覆寫既有檔案**；有效排名低於 20 檔視為來源異常，同樣不寫
+- 參數：`--dry-run`（不寫檔）、`--check`（有差異時 exit 1，CI 用）、`--limit N`
+
+### ② 伺服器提供排名（symbols.mjs）
+- `GET /api/symbols?market=crypto` 的回應多一個 `popular` 欄位（base asset 陣列，市值順序）
+- 每次回應都重讀 `config/crypto-popular.json`：排名更新後重整程式即可生效
+- 檔案不存在或格式不符時不附 `popular` → 前端自動退回內建的 POPULAR_ORDER
+
+### ③ 前端改讀伺服器排名（tools/patch_crypto_popular.mjs）
+- bundle 的排序改為：伺服器有給 `popular` 就用伺服器的，沒有才用內建 POPULAR_ORDER
+- 修補腳本改成兩條互斥規則：「已套用過的舊版 → 新版」與「原始 bundle → 直接附新版」，
+  加上 `guard`（已套用就跳過）與 `guardAbsent`（舊版仍在就不重複附加）兩道守衛，重跑安全
+
+### ④ CI 定期更新（.github/workflows/refresh-crypto-popular.yml）
+- 每週一 04:23 UTC 排程（也可手動 workflow_dispatch 觸發）
+- 流程：更新排名 → 跑守門測試 → 有變更才 commit 並 push（守門不過就不提交）
+- 守門測試 `tests/test_crypto_popular_refresh.mjs`（14 項）驗：排名檔格式、伺服器有回傳排名、
+  排名內的幣都真的有 USDT 交易對、`--dry-run` 不會動到檔案
+
+### 測試
+- `tests/test_crypto_popular_refresh.mjs`：14/14 通過
+- `tests/browser_crypto_popular.mjs`：10 → 12 項（新增「API 有回傳排名」與「側欄順序跟著排名走」）
+- 完整回歸：`REGRESSION_FILES=35 FAILED_FILES=0`
+

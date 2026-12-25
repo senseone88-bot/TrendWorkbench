@@ -1,0 +1,64 @@
+name: 更新加密清單市值排名
+
+# 「常用標的」的加密幣熱門順序由 CoinGecko 的市值排名決定，
+# 本工作流定期重跑更新器；有變更就自動提交，熱門幣排序不會隨時間失真。
+on:
+  schedule:
+    # 每週一 04:23 UTC（台北 12:23）；避開整點，避免尖峰時段排程延遲
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-crypto-popular
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: 更新排名並提交
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: 取得原始碼
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: 設定 Node 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: 更新市值排名
+        shell: pwsh
+        run: |
+          node tools/refresh_crypto_popular.mjs
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output '::error::市值排名更新失敗（來源不可用），既有檔案未變動。'
+            exit 1
+          }
+
+      - name: 驗證更新後的排名
+        shell: pwsh
+        run: |
+          # 守門測試：排名檔格式、伺服器有回傳排名、排名內的幣都真的有 USDT 交易對
+          $env:TW_ROOT = (Get-Location).Path
+          node tests/test_crypto_popular_refresh.mjs
+          if ($LASTEXITCODE -ne 0) { Write-Output '::error::排名驗證失敗，不提交。'; exit 1 }
+
+      - name: 有變更就提交
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add -- config/crypto-popular.json
+          if (git diff --cached --quiet) {
+            Write-Output '排名沒有變更，不需要提交。'
+            exit 0
+          }
+          git commit -m 'chore: 更新加密清單市值排名'
+          git pull --rebase --autostash origin main
+          git push origin HEAD:main
+          Write-Output ('COMMIT ' + (git rev-parse --short=7 HEAD))

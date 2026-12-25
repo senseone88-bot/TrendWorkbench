@@ -3,7 +3,8 @@
 // 美股：Nasdaq screener API（NASDAQ＋NYSE＋AMEX＋ETF）為主，NasdaqTrader SymDir 文字檔為後備
 // 加密貨幣：Binance exchangeInfo（USDT 計價、TRADING）
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import https from 'node:https';
 
@@ -230,6 +231,26 @@ async function fetchCrypto() {
 
 const FETCHERS = { tw: fetchTaiwan, us: fetchUs, crypto: fetchCrypto };
 
+// 「常用標的」用的加密幣市值排名：
+//   由 tools/refresh_crypto_popular.mjs 產生（config/crypto-popular.json），CI 定期重跑後自動 commit。
+//   這裡只是讀取並附在加密市場的回應上；檔案不存在或格式不符時不附（前端會退回內建排序）。
+const POPULAR_SCHEMA = 1;
+const POPULAR_FILE = join(dirname(fileURLToPath(import.meta.url)), 'config', 'crypto-popular.json');
+async function readPopularOrder() {
+  try {
+    const j = JSON.parse(await readFile(POPULAR_FILE, 'utf8'));
+    if (!j || j.schema !== POPULAR_SCHEMA || !Array.isArray(j.order)) return null;
+    const order = j.order.map((s) => String(s || '').toUpperCase()).filter((s) => /^[A-Z0-9]{2,20}$/.test(s));
+    return order.length ? order : null;
+  } catch (e) { return null; }
+}
+
+// 供 tools/refresh_crypto_popular.mjs 重用：取得 Binance 上「USDT 計價且在交易」的交易對代號（不寫快取）
+export async function fetchCryptoTradableSymbols() {
+  const { rows } = await fetchCrypto();
+  return rows.map((r) => r.symbol);
+}
+
 export function createSymbolDirectory({ dataDir, now = () => Date.now() }) {
   const mem = new Map();
   async function readCache(market) {
@@ -242,7 +263,7 @@ export function createSymbolDirectory({ dataDir, now = () => Date.now() }) {
       await writeFile(join(dataDir, 'symbols-' + market + '.json'), JSON.stringify(payload), 'utf8');
     } catch (e) { /* 快取寫入失敗不影響回應 */ }
   }
-  async function list(market) {
+  async function listInner(market) {
     const key = String(market || '').trim().toLowerCase();
     if (!SUPPORTED.includes(key)) throw badReq('此市場目前沒有完整清單來源（可用：' + SUPPORTED.join('、') + '），請改用代碼或名稱搜尋。');
     const hit = mem.get(key);
@@ -270,6 +291,16 @@ export function createSymbolDirectory({ dataDir, now = () => Date.now() }) {
     mem.set(key, { at: now(), payload });
     await writeCache(key, { schema: CACHE_SCHEMA, ...payload });
     return { ...payload, cached: false };
+  }
+
+  // 加密市場附上「常用標的」的市值排名（每次回應都重讀檔案，CI 更新後重整程式即可生效）
+  async function list(market) {
+    const out = await listInner(market);
+    if (out && out.market === 'crypto') {
+      const popular = await readPopularOrder();
+      if (popular) out.popular = popular;
+    }
+    return out;
   }
   return { list, supported: () => SUPPORTED.slice() };
 }
