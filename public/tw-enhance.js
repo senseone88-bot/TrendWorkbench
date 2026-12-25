@@ -373,6 +373,7 @@
       '<div class="twe-row"><label class="twe-field"><span>K 線週期</span><select class="twe-select" id="twe-a-interval"><option>1m</option><option>5m</option><option>15m</option><option>30m</option><option>1h</option><option>4h</option><option>1d</option><option>1w</option><option>1M</option></select></label>' +
       '<label class="twe-field" style="flex:2 1 140px"><span>名稱（選填）</span><input class="twe-input" id="twe-a-name" type="text" maxlength="60" placeholder="例如 突破前高"></label>' +
       '<button type="button" class="twe-btn twe-primary" id="twe-a-create" style="align-self:flex-end">建立警示</button></div>' +
+      '<div class="twe-muted" style="margin:2px 0 6px">也可在獨立圖表畫好線後，用右鍵選單「畫線轉價格警示」直接建立（水平線／趨勢線／射線）。</div>' +
       '<div class="twe-msg" id="twe-a-msg"></div>' +
       '<div class="twe-section-title">通知設定 <button type="button" class="twe-btn twe-small" id="twe-notify-perm">啟用桌面通知</button></div>' +
       '<div class="twe-muted" id="twe-notify-state"></div>' +
@@ -423,12 +424,17 @@
     document.getElementById('twe-a-count').textContent = (data.alerts || []).length + ' 筆';
     if (!data.alerts || !data.alerts.length) box.innerHTML = '<div class="twe-muted">尚未建立警示。可設定例如「價格 上穿 EMA(20)」或「RSI 上穿 70」。</div>';
     else box.innerHTML = data.alerts.map(function (a) {
-      function side(s) { if (s.type === 'value') return num(s.value, 4); if (s.type === 'price') return '價格'; return String(s.type).toUpperCase() + '(' + s.period + ')'; }
+      function side(s) { if (!s) return '—'; if (s.type === 'value') return num(s.value, 4); if (s.type === 'price') return '價格'; return String(s.type).toUpperCase() + '(' + s.period + ')'; }
       var opLabel = { cross_above: '上穿', cross_below: '下穿', greater: '大於（轉折）', less: '小於（轉折）' }[a.op] || a.op;
+      // 畫線警示（3.11.16）：獨立圖表畫的線轉成的警示，條件欄顯示線的種類與參考價
+      var drawingKind = (a.kind === 'horizontal' || a.kind === 'trendline' || a.kind === 'ray') ? a.kind : null;
+      var cond = drawingKind
+        ? ({ horizontal: '水平線', trendline: '趨勢線', ray: '射線' }[drawingKind] + ' ' + num(a.geometry && a.geometry.p1, 4) + ' ' + opLabel)
+        : (side(a.left) + ' ' + opLabel + ' ' + side(a.right));
       return '<div class="twe-card" data-alert="' + esc(a.id) + '">' +
         '<div class="twe-card-head"><span class="twe-card-title">' + esc(a.name) + '</span>' +
         '<span class="twe-inputs-inline"><label class="twe-muted"><input type="checkbox" data-alert-toggle="' + esc(a.id) + '"' + (a.enabled ? ' checked' : '') + '> 啟用</label><button type="button" class="twe-btn twe-small twe-danger" data-alert-del="' + esc(a.id) + '">刪除</button></span></div>' +
-        '<div class="twe-card-sub">' + esc(a.symbol) + ' · ' + esc(a.interval) + ' · ' + esc(side(a.left) + ' ' + opLabel + ' ' + side(a.right)) + '</div>' +
+        '<div class="twe-card-sub">' + esc(a.symbol) + ' · ' + esc(a.interval) + ' · ' + esc(cond) + '</div>' +
         (a.lastTriggeredAt ? '<div class="twe-card-sub">上次觸發：' + esc(new Date(a.lastTriggeredAt).toLocaleString('zh-TW', { hour12: false })) + '</div>' : '') +
         (a.lastError ? '<div class="twe-card-sub" style="color:#ffb454">檢查錯誤：' + esc(a.lastError) + '</div>' : '') +
         '</div>';

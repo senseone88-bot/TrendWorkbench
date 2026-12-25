@@ -6,7 +6,7 @@
 >
 > 本工具只呈現技術面資料與指標計算結果，**不提供投資建議、買賣指示、停損停利價位或目標價**。主介面圖表的入場區間／止損／第一・第二止盈／參考支撐阻力等參考價位，一律標示為「（模擬參考）」。主介面的方向／結構結論（結構偏多偏空、多空百分比、做多做空指示）已改為中性說法，多空百分比與比例條直接隱藏，中英文語系對稱，不對個別證券輸出多空結論。
 
-**目前版本**：3.11.15　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
+**目前版本**：3.11.16　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
 
 [![CI](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml/badge.svg)](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml)
 
@@ -64,6 +64,12 @@
 
 趨勢線／射線／資訊線／延長線／趨勢角度／水平線／水平射線／垂直線／橫線／平行通道／回歸趨勢／平頂平底／不相交通道／矩形區間／區間測量。選中畫線後可拖曳端點、按 `Delete` 刪除、`Ctrl+Z` 復原；畫線以 `localStorage` 依「市場＋標的＋週期」保存。
 
+### K 線回放與畫線轉警示（獨立圖表）
+
+- **K 線回放**：獨立圖表上方新增「K 線回放」工具列，可進入回放模式、逐根前進／後退、播放或暫停（速度 1×／2×／5×／10×），也可一鍵回到最新一根。回放只裁切「顯示視窗」，原始 K 線資料完全保留；回放期間未來 K 線區清空、游標之後的畫線暫時不顯示，回到最新後全部還原
+- **畫線轉價格警示**：選取一條水平線／趨勢線／射線後，右鍵選單選「🔔 畫線轉價格警示」→「上穿」或「下穿」即可建立警示（送出 `kind` ＋ `geometry{p1,t1,p2,t2}` 給本機 `/api/alerts`）。水平線／水平射線對應 `horizontal`、趨勢線／延長線對應 `trendline`、射線對應 `ray`；通道、矩形與測量類工具不提供警示
+- **觸發源**：加密貨幣（USDT 計價）改用**逐筆成交價**判定（`tick-source.mjs` → Binance `data-api.binance.vision`，OKX 備援）；其餘市場退回已收盤 K 線的收盤價。同一條線 30 秒內不重複觸發
+
 **主介面圖表右鍵選單**：在主圖表空白處按右鍵即開啟選單，顯示目前畫線筆數，並提供 **一鍵清除全部畫線** 與 **只清除〈目前標的〉的畫線** 兩個選項；清除後會跳出提示，可按「復原」還原剛才清掉的畫線。選單第一項是 **「以獨立圖表開啟（Alt+O）」**，會另開一個獨立圖表視窗並帶入主介面目前的市場、標的與週期（獨立圖表不支援的市場會直接提示，不開新視窗）。
 
 ### AI 智能體
@@ -93,6 +99,8 @@
 ### 警示與通知
 
 條件式警示引擎（均線交叉、突破、指標條件等）＋ 事件推送；設定儲存在本機 `data/`。
+
+自 3.11.16 起新增**畫線警示型別**（水平線／趨勢線／射線，條件為上穿或下穿），可由獨立圖表的畫線直接建立，之後在主介面的「警示」面板管理、停用或刪除。
 
 ### Meme 雷達（獨立子程式）
 
@@ -334,7 +342,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7
 
 ## 測試套件
 
-`tests/run-regression.mjs` 會逐一執行下列測試並彙整結果（目前 **24 個檔案全綠**）。
+`tests/run-regression.mjs` 會逐一執行下列測試並彙整結果（目前 **32 個檔案全綠**）。
 
 | 測試檔 | 覆蓋內容 |
 |---|---|
@@ -342,6 +350,8 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7
 | `test_paper_fixes.mjs` | 模擬交易缺陷回歸 |
 | `test_paper_risk.mjs` | 風控閘門 |
 | `test_alert_engine.mjs` | 警示引擎 |
+| `test_alert_drawing.mjs` | 畫線警示（幾何判定、逐筆觸發、冷卻、輸入驗證） |
+| `test_paper_fixed_point.mjs` | 模擬交易固定點金額算術 |
 | `test_quant.mjs` | 回測 / luck bar / 晉升 / 復盤 |
 | `test_quant_api.mjs` | 量化 API |
 | `test_features_api.mjs` | 功能 API |
@@ -360,6 +370,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7
 | `browser_index_market.mjs` | 市場導航與指數 |
 | `browser_fx_market.mjs` | 外匯市場 |
 | `browser_quant.mjs` | 量化面板 UI |
+| `browser_lw_lab_replay.mjs` | 獨立圖表 K 線回放與畫線轉警示 |
 
 ---
 
@@ -371,7 +382,8 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7
 ├── market-data.mjs         行情適配器
 ├── symbols.mjs             交易所全量標的目錄
 ├── history-cache.mjs       歷史 K 線快取
-├── alert-engine.mjs        警示引擎
+├── alert-engine.mjs        警示引擎（含畫線警示型別）
+├── tick-source.mjs         加密逐筆報價來源（Binance／OKX）
 ├── paper-engine.mjs        模擬交易 + 風控閘門
 ├── quant.mjs               策略回測 / luck bar / 晉升 / 復盤
 ├── agent.mjs               AI 智能體
@@ -389,7 +401,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7
 ├── installer/              建置腳本（版號遞增／Windows 安裝檔）
 │   ├── build_installer.ps1   安裝檔建置（WiX → Windows Installer 套件 MSI）
 │   └── TrendWorkbench.wxs    MSI 定義（每使用者安裝、捷徑、解除安裝、清除舊版殘留）
-├── tests/                  測試套件（24 個檔案 + 回歸執行器）
+├── tests/                  測試套件（32 個檔案 + 回歸執行器）
 ├── runtime/                隨附的 Node.js 執行環境（不進版控，會打包進安裝檔）
 ├── data/                   本機狀態（模擬帳戶、警示設定、trials.csv、AI 設定）
 ├── logs/                   執行日誌
@@ -423,6 +435,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7
 
 | 版本 | 重點 |
 |---|---|
+| 3.11.16 | 整合 [opentick](https://github.com/RitOnchain/opentick) 的三項概念（原生 Rust／Rattle 部分不併入，僅取概念後自行實作）：① **K 線回放控制器**（`public/lw-lab.js` 自行重寫，接既有 candles 陣列做索引裁切；獨立圖表新增回放工具列：進入／離開、上一根／下一根、播放／暫停、1×／2×／5×／10× 速度、回到最新。回放只裁切「顯示視窗」，原始資料不動；回放期間清空未來 K 線區、暫時隱藏游標之後的畫線，回到最新後全部還原）② **畫線警示型別**（`alert-engine.mjs` 新增水平線／趨勢線／射線，只支援上穿／下穿；觸發源改用逐筆——加密貨幣走新增的 `tick-source.mjs`（Binance `data-api.binance.vision`，OKX 備援），其餘市場退回已收盤 K 線收盤價；同一條線 30 秒冷卻。獨立圖表可把畫好的線直接轉成警示，主介面「警示」面板可管理）③ **固定點金額算術**（`paper-engine.mjs` 內新增整數定點模組，以 1e-8 美元為單位的 BigInt 運算取代浮點累加；部位損益、權益、現金與曝險上限改以整數計算，既有 `data/paper.json` 的部位／委託／交易紀錄格式完全不變） |
 | 3.11.15 | 修掉**英文語系結論遮罩的缺口**：原本只認大寫的 `Long setup`／`Short setup`，但 app.js 實際產出的是「View long/short setup」（方案切換按鈕的提示與摘要文字）與「unclear／undecided」（＝中文「方向待明」），這些會直接漏出多空結論；且遮罩原本只走文字節點，`title`／`aria-label` 屬性（滑鼠提示與螢幕閱讀器）完全不遮。三處一併補上：英文 setup 句改為「View setup reference」、方向待明改為「direction not rated」、並新增屬性遮罩（初始全頁補掃一次＋動態插入時逐節點補遮）。中文行為不變。 |
 | 3.11.14 | 智能體新增**結構化分析（可畫線）**：由 K 線幾何推算顯著轉折點、低點／高點連線與被反覆觸及的水平參考位（含觸及次數），可一鍵畫到圖上；獨立圖表直接畫進圖表 SVG，主介面寫入主程式自己的畫線儲存並由主程式重畫（寫入後驗證主程式確實畫出來，鍵不一致會自動換候選鍵並回報）。結構線以 `agent-` 前綴標記，右鍵選單新增「清除智能體畫線」只移除智能體畫的線、不動手動畫線；結構內容只呈現幾何事實，不輸出方向結論、評分、停損或目標價 |
 | 3.11.13 | 程式碼審查（v3.11.9～v3.11.12 三版）的全面修補：① 修掉與台股盤中綁定的回歸測試（原本一天有 19.5 小時必然失敗，CI 整天呈紅），休市現在是合法終態（休市實測 17/17）；② 修正切換標的時誤判「本機服務未回應」；③ 結論遮罩改為中英文對稱，並涵蓋結構信號名稱（類三買／三買觀察）與方案方向標籤（做多方案／多方觀察）；④ 週K／月K 的「當期」改以日曆推算，跨期不再誤覆寫已完成的月 K；⑤ 合成失敗不再顯示綠色「即時報價」而改為可見警告；⑥ 「本機服務未回應」的偵測上限由 60 秒縮短為約 30 秒。 |

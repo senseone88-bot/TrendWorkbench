@@ -669,3 +669,57 @@ v3.11.9～v3.11.12 三版的累積變更經過品質／安全／靜默失敗三�
   - `scrubConclusion()` 改為同時遮 `title`／`aria-label` 屬性；`scanAll()` 初始掃描時再全頁補掃一次屬性
 - `tests/browser_conclusion_mask.mjs`：新增 7 筆英文規則案例、`unclear`／`undecided` 列入禁用詞，
   並新增「方向用語不出現在 title／aria-label 屬性」檢查（實測 14/14 通過）
+
+## 整合 opentick 的三項概念：K 線回放、畫線警示、固定點金額（3.11.16）
+
+### 來源評估（為什麼不併入原生部分）
+`RitOnchain/opentick` 是 Rust／Rattle 寫的 TradingView 替代品。評估後**不併入原生程式碼**：
+
+- 只產 `x86-64 Linux` 執行檔，Windows 無法直接使用；原生建置需 4～6 小時、32GB bootstrap
+- issue #28 連原生建置都還沒有公開可重現的流程；CI 只跑 web engine 測試，沒有 Windows 測試
+- 專案 2026-12-19 才建立、11 個 commit、1 位作者；未結案的 issue #25／#26／#27 正是金額數學缺陷
+- issue #24：Docker 預設綁 `0.0.0.0` 且無 token
+
+因此本版只取「值得拿的概念」，邏輯全部自行實作（純 JS，不引入 Rust 工具鏈、也不碰預先建置的外部 bundle）。
+
+### 1) K 線回放控制器（public/lw-lab.js、public/lw-lab.html）
+- `state.replay = { active, index, playing, speed, timer }`；新增 `#lab-replay-bar` 工具列
+  （進入／離開、上一根、播放／暫停、下一根、速度 1×／2×／5×／10×、回到最新、狀態文字）
+- **只裁切「顯示視窗」**：`state.candles` 保持完整，圖表、指標、畫線改用 `visibleCandles()`（`slice(0, index+1)`）
+- 回放期間：未來 K 線區清空（`state.futureTimes = []`）、即時 bar 不再推進、游標之後的畫線暫時不顯示
+  （`replayLimitTime()` + `drawMark()` 提前返回）；回到最新後全部還原
+- `window.__lwLab` 匯出 `replaySetIndex / replayStep / replayPlay / replayPause / replayToggle / replayReset /
+  replayState / visibleCandles`，供自動化驗證使用
+- 修正：K 線載入後回放工具列原本仍維持 `hidden`（`applyPayload` 沒有觸發 `replayUpdateUI`），
+  現在 `renderAll()` 結尾會同步工具列狀態
+
+### 2) 畫線警示型別（alert-engine.mjs、tick-source.mjs、server.mjs）
+- 新增 `kind`：`horizontal`／`trendline`／`ray`（只支援 `cross_above`／`cross_below`）
+- 幾何：`geometry = { p1, t1, p2, t2 }`（價格與 UTC 秒）。水平線固定定價；趨勢線兩點連線並可外推；
+  射線只往 `t1` 之後延伸
+- 判定：`evaluateDrawingAlert(alert, samples)` 取左／右兩個價格點判斷穿越，
+  觸發訊息為「觸發價 X（線上參考價 Y）」
+- **觸發源改用逐筆**：新增 `tick-source.mjs`（Binance `data-api.binance.vision/api/v3/ticker/price`，
+  OKX `api/v5/market/ticker` 備援，1.5 秒快取）；僅加密貨幣且 USDT 計價可用，
+  其餘市場退回「已收盤 K 線收盤價」判定並在警示記錄留 `lastError`
+- 冷卻：同一條線 30 秒（`DRAW_COOLDOWN_MS`）內不重複觸發；tick 模式首輪只記基準、不誤觸發
+- 前端：獨立圖表選取水平線／趨勢線／射線後，右鍵選單「🔔 畫線轉價格警示」→「上穿」或「下穿」
+  → `POST /api/alerts`；主介面「警示」面板顯示「水平線 105 上穿」這類描述（並修掉舊版讀不到
+  `drawingKind` 時會 crash 的問題）
+- `market-data.mjs` 與 `public/app.js` 都是外部預先建置 bundle，**未修改**
+
+### 3) 固定點金額算術（paper-engine.mjs）
+- 新增整數定點模組：`UNIT_SCALE = 100000000n`（1e-8 美元）、`QTY_SCALE = 100000000n`，
+  以 BigInt 做 `splitUnits / toUnits / fromUnits / qtyUnits / notionalUnits / pnlUnits`
+- 已取代：`positionPnl`、`equityFrom`（Long／Short／未實現損益）、`checkExposure`（整數比較取代 1e-6 容差）、
+  `fillOpenInternal`（現金增減）、`closePositionInternal`（現金與已實現損益）
+- **對外格式與持久化完全不變**：仍輸出美元數字，`data/paper.json` 的部位／委託／交易紀錄格式不動
+
+### 測試（新增 3 檔，回歸 29 → 32 檔）
+| 測試檔 | 覆蓋內容 | 實測 |
+|---|---|---|
+| `tests/test_paper_fixed_point.mjs` | 固定點算術：拆解／捨入、名目、未實現損益、曝險比較、極端數值 | 15/15 通過 |
+| `tests/test_alert_drawing.mjs` | 畫線警示：幾何判定（水平／趨勢／射線）、逐筆觸發、30 秒冷卻、K 線退路、輸入驗證 | 19/19 通過 |
+| `tests/browser_lw_lab_replay.mjs` | 回放裁切、未來 K 線清空、步進／播放／暫停／速度、回到最新、游標後畫線隱藏、右鍵選單與警示子選單、畫線轉警示幾何正確 | 20/20 通過 |
+
+另修正 `tests/browser_lw_lab_draw.mjs` 的右鍵選單清單斷言（新增兩個子選單後，原本寫死的選單字串需要同步）。

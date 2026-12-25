@@ -26,6 +26,45 @@ async function readJsonSafe(file, fallback) {
 }
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 const round = (n, d = 4) => Number(Number(n).toFixed(d));
+// ---------- 固定點金額算術（3.11.16）----------
+// 金額以 1e-8 美元為最小單位做整數運算（BigInt），避免浮點累積誤差；
+// 對外輸出仍是美元數字，既有 data/paper.json 的部位、委託與交易記錄格式完全不動。
+const UNIT_SCALE = 100000000n;
+const QTY_SCALE = 100000000n;
+function splitUnits(value, digits) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  const s = Math.abs(n).toFixed(digits);
+  const dot = s.indexOf('.');
+  const ip = dot < 0 ? s : s.slice(0, dot);
+  const fp = dot < 0 ? '' : s.slice(dot + 1);
+  if (!/^\d+$/.test(ip)) return null;
+  const units = BigInt(ip) * UNIT_SCALE + BigInt((fp + '0'.repeat(digits)).slice(0, digits));
+  return n < 0 ? -units : units;
+}
+function toUnits(value) { return splitUnits(value, 8); }
+function qtyUnits(value) { return splitUnits(value, 8); }
+function fromUnits(units) {
+  if (units == null) return null;
+  const neg = units < 0n;
+  const abs = neg ? -units : units;
+  const whole = abs / UNIT_SCALE;
+  const frac = abs % UNIT_SCALE;
+  const v = Number(whole.toString() + '.' + frac.toString().padStart(8, '0'));
+  return neg ? -v : v;
+}
+function notionalUnits(price, qty) {
+  const p = toUnits(price), q = qtyUnits(qty);
+  if (p == null || q == null) return null;
+  const raw = p * q;
+  const half = QTY_SCALE / 2n;
+  return raw >= 0n ? (raw + half) / QTY_SCALE : (raw - half) / QTY_SCALE;
+}
+function pnlUnits(deltaPrice, qty, dir) {
+  const d = toUnits(deltaPrice), q = qtyUnits(qty);
+  if (d == null || q == null) return null;
+  return (d * q * BigInt(dir)) / QTY_SCALE;
+}
 const clone = (v) => JSON.parse(JSON.stringify(v));
 function normalizeState(raw) {
   const s = freshState(Number(raw && raw.initialCash) || 100000);
@@ -129,7 +168,7 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
   }
   function positionPnl(pos, mark) {
     const dir = pos.side === 'long' ? 1 : -1;
-    const unrealized = (mark - pos.entryPrice) * pos.qty * dir;
+    const unrealized = fromUnits(pnlUnits(mark - pos.entryPrice, pos.qty, dir));
     const pct = pos.entryPrice > 0 ? (mark - pos.entryPrice) / pos.entryPrice * dir * 100 : 0;
     return { unrealized, pct };
   }
@@ -151,13 +190,25 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
     return out;
   }
   function equityFrom(marked) {
-    let longValue = 0, shortLiability = 0, unrealized = 0, staleCount = 0;
+    let longValue = 0n, shortLiability = 0n, unrealized = 0n, staleCount = 0;
     for (const p of marked) {
       const valuation = p.mark != null ? p.mark : p.lastMark;
-      if (p.side === 'long') longValue += p.qty * valuation; else shortLiability += p.qty * valuation;
-      if (p.stale) staleCount++; else unrealized += p.unrealized || 0;
+      const val = notionalUnits(valuation, p.qty);
+      if (val == null) continue;
+      if (p.side === 'long') longValue += val; else shortLiability += val;
+      if (p.stale) { staleCount++; continue; }
+      const dir = p.side === 'long' ? 1 : -1;
+      const u = pnlUnits(p.mark - p.entryPrice, p.qty, dir);
+      if (u != null) unrealized += u;
     }
-    return { equity: state.cash + longValue - shortLiability, unrealized, longValue, shortLiability, staleCount };
+    const cashUnits = toUnits(state.cash) ?? 0n;
+    return {
+      equity: fromUnits(cashUnits + longValue - shortLiability),
+      unrealized: fromUnits(unrealized),
+      longValue: fromUnits(longValue),
+      shortLiability: fromUnits(shortLiability),
+      staleCount
+    };
   }
   async function recordEquityInternal(force = false) {
     if (!force && now() - lastHistoryAt < 55000) return false;
@@ -187,14 +238,20 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
     const marked = await markAll();
     const m = equityFrom(marked);
     if (m.staleCount > 0) throw httpError(502, '無法取得持倉現價，暫時無法計算曝險，請稍後再試。');
-    let gross = 0;
-    for (const p of marked) gross += p.qty * p.mark;
-    if (notional > m.equity + 1e-6 || gross + notional > m.equity + 1e-6) throw httpError(400, '可用模擬本金不足（全額現金、不可槓桿，總曝險不可超過權益）。');
+    const equityUnits = toUnits(m.equity) ?? 0n;
+    const notionalUnitsValue = toUnits(notional) ?? 0n;
+    let gross = 0n;
+    for (const p of marked) {
+      const v = notionalUnits(p.mark, p.qty);
+      if (v != null) gross += v;
+    }
+    if (notionalUnitsValue > equityUnits || gross + notionalUnitsValue > equityUnits) throw httpError(400, '可用模擬本金不足（全額現金、不可槓桿，總曝險不可超過權益）。');
     return m.equity;
   }
   async function fillOpenInternal({ market, symbol, name, interval, side, qty, price, stopLoss, takeProfit, reason }) {
     const stops = validateStops(side, price, stopLoss, takeProfit);
-    const notional = qty * price;
+    const notionalUnitsValue = notionalUnits(price, qty);
+    const notional = fromUnits(notionalUnitsValue);
     const equity = await checkExposure(notional);
     const risk = riskStatus(equity);
     if (risk.tripped) throw httpError(400, '風控拒絕：' + risk.tripReason + '，已觸發熔斷暫停新開倉（請待隔日或重設模擬帳戶）。');
@@ -209,7 +266,8 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
       if (qty * riskPerUnit > allowed + 1e-6) throw httpError(400, '風控拒絕：每筆風險 ' + round(qty * riskPerUnit, 2) + ' 超過上限 ' + round(allowed, 2) + '（權益 ' + round(equity, 2) + ' × ' + round(RISK.riskPerTrade * 100, 2) + '% × 回撤煞車 ' + risk.brakeScale + '）。');
     }
     if (side === 'long' && state.cash + 1e-9 < notional) throw httpError(400, '現金不足以買進此數量。');
-    if (side === 'long') state.cash -= notional; else state.cash += notional;
+    const cashUnits = toUnits(state.cash) ?? 0n;
+    state.cash = fromUnits(side === 'long' ? cashUnits - notionalUnitsValue : cashUnits + notionalUnitsValue);
     const pos = { id: randomUUID(), market, symbol, name: name || symbol, interval, side, qty, entryPrice: price, lastMark: price, stopLoss: stops.stopLoss, takeProfit: stops.takeProfit, openedAt: new Date(now()).toISOString(), lastError: null, riskPerUnit: riskPerUnit, worstPointR: riskPerUnit > 0 ? 0 : null, bestPointR: riskPerUnit > 0 ? 0 : null, stopWidened: false };
     state.positions.push(pos);
     state.trades.push({ id: randomUUID(), at: pos.openedAt, market, symbol, name: pos.name, interval, side, action: 'open', qty, price, reason: reason || 'manual', realizedPnl: null, expectedFill: price, actualFill: price, slippagePct: 0, costs: 0, worstPointR: null, bestPointR: null, pnlR: null, volAtEntry: null, fundingPctRank: null, ruleFollowed: null, stopLoss: stops.stopLoss, takeProfit: stops.takeProfit });
@@ -222,8 +280,11 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
     if (idx < 0) throw httpError(404, '找不到此持倉。');
     const current = state.positions[idx];
     const dir = current.side === 'long' ? 1 : -1;
-    const realized = (price - current.entryPrice) * current.qty * dir;
-    if (current.side === 'long') state.cash += current.qty * price; else state.cash -= current.qty * price;
+    const realizedUnits = pnlUnits(price - current.entryPrice, current.qty, dir);
+    const realized = fromUnits(realizedUnits);
+    const cashUnits = toUnits(state.cash) ?? 0n;
+    const proceedsUnits = notionalUnits(price, current.qty);
+    state.cash = fromUnits(current.side === 'long' ? cashUnits + proceedsUnits : cashUnits - proceedsUnits);
     state.realizedPnl = round((state.realizedPnl || 0) + realized, 2);
     state.positions.splice(idx, 1);
     const closedAt = new Date(now()).toISOString();
@@ -393,3 +454,6 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
     stop() { if (timer) clearInterval(timer); timer = null; }
   };
 }
+
+// 固定點金額算術：對外開放以便測試（3.11.16）
+export { fromUnits, notionalUnits, pnlUnits, qtyUnits, toUnits };

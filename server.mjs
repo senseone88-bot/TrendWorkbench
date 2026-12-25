@@ -9,6 +9,7 @@ import { MarketError, getCandles, getOlderHistory, getWorkbenchLiveQuote, getJou
 import { createNetworkRouteMonitor } from './network-bootstrap.mjs';
 import { createHistoryCache } from './history-cache.mjs';
 import { createAlertEngine } from './alert-engine.mjs';
+import { createTickSource } from './tick-source.mjs';
 import { createPaperEngine } from './paper-engine.mjs';
 import { createQuantService } from './quant.mjs';
 import { createSymbolDirectory } from './symbols.mjs';
@@ -46,7 +47,8 @@ const jsonGz=(res,req,status,value)=>{const body=Buffer.from(JSON.stringify(valu
 const windows=new Set();
 const archive=createHistoryCache({getCandles,getOlderHistory,latestHistoryGap});
 const featureDataDir=process.env.TREND_WORKBENCH_DATA?resolve(process.env.TREND_WORKBENCH_DATA):resolve(appRoot,'data');
-const alerts=createAlertEngine({dataDir:featureDataDir,getCandles,normalizeSymbol,parseMarket});
+const ticks=createTickSource();
+const alerts=createAlertEngine({dataDir:featureDataDir,getCandles,getTick:ticks,normalizeSymbol,parseMarket});
 const paper=createPaperEngine({dataDir:featureDataDir,getCandles,getWorkbenchLiveQuote,normalizeSymbol,parseMarket});
 const quant=createQuantService({dataDir:featureDataDir,getCandles,normalizeSymbol,parseMarket});
 const symbols=createSymbolDirectory({dataDir:featureDataDir});
@@ -144,7 +146,7 @@ const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url||'/',origin);
     // 記錄活動時間：頁面切換的空檔不應讓服務結束（/health 由啟動器輪詢，不列入）
     if(url.pathname!=='/health'){ touchActivity(); scheduleIdleExit(); }
-    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.11.15',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
+    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.11.16',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
     if(url.pathname==='/session'){
       if(req.method!=='GET')return json(res,405,{error:'GET required'});
       const fetchSite=req.headers['sec-fetch-site'];

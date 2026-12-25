@@ -238,6 +238,10 @@
   .lab-btn.lab-agent-back-bottom { align-self: flex-start; height: 28px; font-size: 12px; margin-top: 2px; }
   /* ---- 畫線工具列 ---- */
   .lab-draw-bar { position: relative; gap: 8px; }
+  .lab-replay-bar { position: relative; gap: 8px; }
+  .lab-replay-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .lab-replay-speed { flex-direction: row; align-items: center; gap: 4px; }
+  .lab-replay-speed select { height: 24px; padding: 0 6px; font-size: 11.5px; }
   .lab-draw-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .lab-draw-picker { display: inline-flex; align-items: center; gap: 5px; color: var(--primary); border-color: rgba(82, 229, 255, .45); background: rgba(82, 229, 255, .1); }
   .lab-draw-picker:hover, .lab-draw-picker[aria-expanded="true"] { background: rgba(82, 229, 255, .18); border-color: var(--primary-bright); color: var(--primary-bright); }
@@ -313,6 +317,17 @@
       <span class="lab-draw-hint" id="lab-draw-hint" role="status" aria-live="polite"></span>
     </div>
     <div class="lab-draw-menu" id="lab-draw-menu" role="menu" aria-label="畫線工具" hidden></div>
+  </div>
+  <div class="lab-bar lab-replay-bar" id="lab-replay-bar" hidden>
+    <div class="lab-replay-controls">
+      <button type="button" class="lab-btn lab-small" id="lab-replay-toggle" aria-pressed="false">K 線回放</button>
+      <button type="button" class="lab-btn lab-small" id="lab-replay-prev" title="上一根 K 線">上一根</button>
+      <button type="button" class="lab-btn lab-small" id="lab-replay-play" title="播放或暫停">播放</button>
+      <button type="button" class="lab-btn lab-small" id="lab-replay-next" title="下一根 K 線">下一根</button>
+      <label class="lab-field lab-replay-speed"><span>速度</span><select id="lab-replay-speed" aria-label="回放速度"><option value="1">1×</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option></select></label>
+      <button type="button" class="lab-btn lab-small" id="lab-replay-latest" title="回到最新一根">回到最新</button>
+      <span class="lab-draw-hint" id="lab-replay-info" role="status" aria-live="polite"></span>
+    </div>
   </div>
   <div class="lab-meta">
     <span id="lab-instrument">尚未載入</span>

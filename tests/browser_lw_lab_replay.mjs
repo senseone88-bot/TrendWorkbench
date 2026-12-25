@@ -1,0 +1,149 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const ROOT = process.env.TW_ROOT || process.cwd();
+const NODE = process.env.TW_NODE || process.execPath;
+const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const PORT = 43911, CDP = 9359, base = 'http://127.0.0.1:' + PORT;
+const dataDir = mkdtempSync(join(tmpdir(), 'lw-replay-'));
+const profile = mkdtempSync(join(tmpdir(), 'lw-replay-chrome-'));
+const out=[]; const check=(n,c,i='')=>{out.push([c?'PASS':'FAIL',n,i]);console.log((c?'PASS ':'FAIL ')+n+(i?' | '+i:''));};
+let server, chrome, ws, id=0; const pending=new Map(); const errs=[];
+const send = (method, params={}) => new Promise((resolve, reject) => { const i=++id; pending.set(i,{resolve,reject}); ws.send(JSON.stringify({ id:i, method, params })); });
+let ev, waitEval;
+const getAlerts = async () => { const r = await fetch(base+'/api/alerts'); const j = await r.json(); return (j && j.alerts) || []; };
+try {
+  server = spawn(NODE, ['server.mjs','--port',String(PORT)], { cwd: ROOT, env: { ...process.env, TREND_WORKBENCH_DATA: dataDir }, stdio: ['ignore','pipe','pipe'], windowsHide: true });
+  let se=''; server.stderr.on('data', d => se += d.toString());
+  let health; for (let i=0;i<50;i++){ try { const r=await fetch(base+'/health'); if(r.ok){ health=await r.json(); break; } } catch {} await delay(300); }
+  check('isolated server up', !!health, se.slice(0,100));
+  chrome = spawn(CHROME, ['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--remote-debugging-port='+CDP,'--user-data-dir='+profile,'--window-size=1400,900','about:blank'], { stdio:'ignore', windowsHide:true });
+  for (let i=0;i<50;i++){ try { const r=await fetch('http://127.0.0.1:'+CDP+'/json/version'); if(r.ok){ break; } } catch {} await delay(300); }
+  const page = (await (await fetch('http://127.0.0.1:'+CDP+'/json/list')).json()).find(t=>t.type==='page');
+  ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((res, rej) => { ws.addEventListener('open', res); ws.addEventListener('error', rej); });
+  ws.addEventListener('message', evt => {
+    const m = JSON.parse(typeof evt.data === 'string' ? evt.data : Buffer.from(evt.data).toString());
+    if (m.id && pending.has(m.id)) { const p=pending.get(m.id); pending.delete(m.id); m.error?p.reject(new Error(m.error.message)):p.resolve(m.result); return; }
+    if (m.method==='Runtime.exceptionThrown') errs.push(m.params.exceptionDetails?.exception?.description || m.params.exceptionDetails?.text || 'exception');
+  });
+  await send('Runtime.enable'); await send('Page.enable');
+  await send('Page.navigate', { url: base + '/lw-lab.html' });
+  ev = async expr => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result?.value; };
+  waitEval = async (expr, ok, tries=80, ms=300) => { let v=null; for (let i=0;i<tries;i++){ await delay(ms); try { v = await ev(expr); } catch {} if (ok(v)) return v; } return v; };
+
+  await waitEval('window.__lwLab && __lwLab.snapshot()', v => v && v.candles > 0 && !v.loading, 90, 500);
+  const base0 = await ev('({ candles: __lwLab.state.candles.length, barHidden: document.getElementById("lab-replay-bar").hidden, future: __lwLab.snapshot().futureBars, main: __lwLab.series.main.data().length, sym: __lwLab.state.symbol })');
+  console.log('BASE', JSON.stringify(base0));
+  check('K 線載入後回放工具列可見', base0 && base0.candles > 50 && base0.barHidden === false, JSON.stringify(base0));
+
+  // ---- 1) 進入回放：顯示視窗裁切到游標位置 ----
+  await ev('__lwLab.replaySetIndex(50)');
+  const st = await ev('({ rs: __lwLab.replayState(), vis: __lwLab.visibleCandles().length, main: __lwLab.series.main.data().length, total: __lwLab.state.candles.length, future: __lwLab.snapshot().futureBars })');
+  console.log('REPLAY', JSON.stringify(st));
+  check('回放會把顯示視窗裁切到游標位置', st.rs.active === true && st.rs.index === 50 && st.vis === 51 && st.main === 51 && st.total > 51, JSON.stringify(st));
+  check('回放期間清空未來 K 線區', st.future === 0, JSON.stringify(st));
+
+  // ---- 2) 逐步移動 ----
+  await ev('__lwLab.replayStep(1)');
+  const sNext = await ev('({ i: __lwLab.replayState().index, v: __lwLab.visibleCandles().length })');
+  await ev('__lwLab.replayStep(-1)');
+  const sPrev = await ev('({ i: __lwLab.replayState().index, v: __lwLab.visibleCandles().length })');
+  check('上一根／下一根可逐步移動游標', sNext.i === 51 && sNext.v === 52 && sPrev.i === 50 && sPrev.v === 51, JSON.stringify({ sNext, sPrev }));
+
+  // ---- 3) 播放前進、暫停停止 ----
+  await ev('__lwLab.replayPlay()');
+  await delay(1700);
+  const play1 = await ev('({ rs: __lwLab.replayState() })');
+  await ev('__lwLab.replayPause()');
+  const pause1 = await ev('__lwLab.replayState().index');
+  await delay(900);
+  const pause2 = await ev('__lwLab.replayState().index');
+  check('播放會自動前進', play1.rs.playing === true && play1.rs.index > 50, JSON.stringify(play1));
+  check('暫停後游標不再前進', pause2 === pause1, JSON.stringify({ pause1, pause2 }));
+
+  // ---- 4) 速度切換 ----
+  await ev('(()=>{ const s=document.getElementById("lab-replay-speed"); s.value="5"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+  const sp = await ev('__lwLab.replayState().speed');
+  check('回放速度可切換（1/2/5/10）', sp === 5, 'speed=' + sp);
+
+  // ---- 5) 回到最新：離開回放並還原未來 K 線 ----
+  await ev('__lwLab.replayReset()');
+  const rst = await ev('({ rs: __lwLab.replayState(), future: __lwLab.snapshot().futureBars, main: __lwLab.series.main.data().length, total: __lwLab.state.candles.length })');
+  check('回到最新會離開回放並還原未來 K 線', rst.rs.active === false && rst.rs.visible === rst.total && rst.future > 0 && rst.main === rst.total, JSON.stringify(rst));
+
+  // ---- 6) 回放時隱藏游標之後的畫線 ----
+  await ev('(()=>{ const c=__lwLab.state.candles; __lwLab.replaySetIndex(40); __lwLab.draw.marks.push({ id:"m-early", tool:"horizontal", start:{ time:c[10].time, price:c[10].close } }); __lwLab.draw.marks.push({ id:"m-late", tool:"horizontal", start:{ time:c[80].time, price:c[80].close } }); __lwLab.renderDrawings(); })()');
+  const ids = await ev('Array.from(document.querySelectorAll("#lab-draw-svg .lab-draw-mark")).map(function(e){ return e.getAttribute("data-id"); })');
+  check('回放時游標之後的畫線不顯示', Array.isArray(ids) && ids.indexOf('m-early') >= 0 && ids.indexOf('m-late') < 0, JSON.stringify(ids));
+  await ev('__lwLab.replayReset()');
+
+  // ---- 6b) 右鍵選單：K 線回放與畫線轉價格警示 ----
+  const openCtx = async () => {
+    await ev('(()=>{ const el=document.getElementById("lab-chart"); const r=el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:Math.round(r.left+r.width*0.45),clientY:Math.round(r.top+r.height*0.40),button:2})); })()');
+    await delay(250);
+  };
+  const closeCtx = async () => { await ev('document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))'); await delay(150); };
+  const openAlertSub = async () => {
+    await ev('(()=>{ const m=document.getElementById("lab-ctx-menu"); const it=[...m.querySelectorAll(".lab-ctx-item")].find(x=>x.querySelector(".lab-ctx-label")?.textContent==="畫線轉價格警示"); if(it) it.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true})); })()');
+    await delay(250);
+    return ev('(()=>{ const s=document.getElementById("lab-ctx-sub"); if(!s) return null; return { hidden:s.hidden, items:[...s.querySelectorAll(".lab-ctx-item")].map(b=>({label:b.querySelector(".lab-ctx-label")?.textContent||"", disabled:!!b.disabled})) }; })()');
+  };
+  await openCtx();
+  const menu = await ev('(()=>{ const m=document.getElementById("lab-ctx-menu"); if(!m) return null; return { hidden:m.hidden, labels:[...m.querySelectorAll(".lab-ctx-item .lab-ctx-label")].map(x=>x.textContent) }; })()');
+  check('右鍵選單含「K 線回放」與「畫線轉價格警示」', menu && menu.hidden === false && menu.labels.indexOf('K 線回放') >= 0 && menu.labels.indexOf('畫線轉價格警示') >= 0, JSON.stringify(menu));
+  const subNoSel = await openAlertSub();
+  check('未選取畫線時警示子選單為停用', subNoSel && subNoSel.hidden === false && subNoSel.items.length === 2 && subNoSel.items.every(i => i.disabled), JSON.stringify(subNoSel));
+  await closeCtx();
+
+  // ---- 7) 畫線轉警示：水平線 ----
+  const hPrice = await ev('(()=>{ const c=__lwLab.state.candles; const p=Math.round(c[20].close*100)/100; window.__hPrice=p; window.__hTime=c[20].time; return p; })()');
+  await ev('(()=>{ const c=__lwLab.state.candles; __lwLab.draw.marks.push({ id:"m-h", tool:"horizontal", start:{ time:c[20].time, price:window.__hPrice } }); __lwLab.selectDrawing("m-h"); })()');
+  const canH = await ev('__lwLab.alertableDrawing()');
+  check('選取水平線後可轉成價格警示', canH === true, 'alertable=' + canH);
+  await openCtx();
+  const subSel = await openAlertSub();
+  check('選取水平線後警示子選單可用', subSel && subSel.hidden === false && subSel.items.length === 2 && subSel.items.every(i => !i.disabled), JSON.stringify(subSel));
+  await closeCtx();
+  await ev('__lwLab.createDrawingAlert("cross_above")');
+  let alerts = [];
+  for (let i=0;i<40;i++){ await delay(200); alerts = await getAlerts(); if (alerts.length) break; }
+  const hAlert = alerts.find(a => a.kind === 'horizontal');
+  check('水平線警示建立成功且幾何正確', !!hAlert && hAlert.op === 'cross_above' && Math.abs(Number(hAlert.geometry.p1) - hPrice) < 1e-9 && Number(hAlert.geometry.t1) === Number(await ev('window.__hTime')), JSON.stringify(hAlert && hAlert.geometry) + ' price=' + hPrice);
+  const msgH = await ev('document.getElementById("lab-msg").innerText');
+  check('建立後有成功訊息', typeof msgH === 'string' && msgH.indexOf('已建立畫線警示') >= 0, JSON.stringify(msgH));
+
+  // ---- 8) 畫線轉警示：趨勢線 ----
+  const tGeo = await ev('(()=>{ const c=__lwLab.state.candles; const g={ p1:c[10].close, t1:c[10].time, p2:c[30].close, t2:c[30].time }; window.__tGeo=g; __lwLab.draw.marks.push({ id:"m-t", tool:"trend", start:{ time:c[10].time, price:c[10].close }, end:{ time:c[30].time, price:c[30].close } }); __lwLab.selectDrawing("m-t"); return g; })()');
+  const canT = await ev('__lwLab.alertableDrawing()');
+  check('選取趨勢線後可轉成價格警示', canT === true, 'alertable=' + canT);
+  await ev('__lwLab.createDrawingAlert("cross_below")');
+  alerts = [];
+  for (let i=0;i<40;i++){ await delay(200); alerts = await getAlerts(); if (alerts.length >= 2) break; }
+  const tAlert = alerts.find(a => a.kind === 'trendline');
+  check('趨勢線警示帶兩點幾何', !!tAlert && tAlert.op === 'cross_below' && Math.abs(Number(tAlert.geometry.p1) - tGeo.p1) < 1e-9 && Math.abs(Number(tAlert.geometry.p2) - tGeo.p2) < 1e-9 && Number(tAlert.geometry.t2) === Number(tGeo.t2), JSON.stringify(tAlert && tAlert.geometry));
+  check('警示清單確實有兩筆畫線警示', alerts.filter(a => a.kind === 'horizontal' || a.kind === 'trendline').length === 2, 'count=' + alerts.length);
+
+  // ---- 9) 非警示工具不可轉 ----
+  await ev('(()=>{ const c=__lwLab.state.candles; __lwLab.draw.marks.push({ id:"m-b", tool:"box", start:{ time:c[10].time, price:c[10].close }, end:{ time:c[20].time, price:c[20].close } }); __lwLab.selectDrawing("m-b"); })()');
+  const canB = await ev('__lwLab.alertableDrawing()');
+  const countBefore = (await getAlerts()).length;
+  await ev('__lwLab.createDrawingAlert("cross_above")');
+  await delay(600);
+  const countAfter = (await getAlerts()).length;
+  check('矩形等非警示工具不可轉成警示', canB === false && countAfter === countBefore, 'alertable=' + canB + ' ' + countBefore + '->' + countAfter);
+
+  check('無 runtime 例外', errs.length === 0, errs.slice(0,3).join(' ;; ').slice(0, 300));
+} catch (e) { console.log('TEST ERROR', e && e.stack || e); out.push(['FAIL','exception',String(e)]); }
+finally {
+  if (ws) try { ws.close(); } catch {}
+  if (chrome?.pid) try { spawnSync('taskkill', ['/PID', String(chrome.pid), '/T', '/F'], { stdio:'ignore' }); } catch {}
+  if (server?.pid) try { spawnSync('taskkill', ['/PID', String(server.pid), '/T', '/F'], { stdio:'ignore' }); } catch {}
+  try { rmSync(dataDir, { recursive:true, force:true }); } catch {}
+  try { rmSync(profile, { recursive:true, force:true }); } catch {}
+}
+const fails = out.filter(x => x[0] === 'FAIL');
+console.log('SUMMARY pass=' + (out.length - fails.length) + ' fail=' + fails.length);
+process.exit(fails.length ? 1 : 0);

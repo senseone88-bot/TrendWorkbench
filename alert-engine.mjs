@@ -8,6 +8,11 @@ const LEFT_TYPES = ['price', 'rsi', 'ema', 'sma'];
 const RIGHT_TYPES = ['value', 'rsi', 'ema', 'sma'];
 const OPS = ['cross_above', 'cross_below', 'greater', 'less'];
 const OP_LABEL = { cross_above: '上穿', cross_below: '下穿', greater: '大於', less: '小於' };
+// 畫線警示（3.11.16）：把使用者畫的線直接變成可執行條件。
+// kind 為 horizontal／trendline／ray 時，geometry 帶線的起點與終點（價格與 UTC 秒）。
+const DRAW_KINDS = ['horizontal', 'trendline', 'ray'];
+const DRAW_KIND_LABEL = { horizontal: '水平線', trendline: '趨勢線', ray: '射線' };
+const DRAW_COOLDOWN_MS = 30000;
 function httpError(status, message) { const e = new Error(message); e.status = status; return e; }
 async function ensureDir(dir) { await mkdir(dir, { recursive: true }); }
 async function writeJson(file, value) {
@@ -95,8 +100,58 @@ export function evaluateAlert(alert, candles) {
 }
 function fmt(n) { return Number.isFinite(n) ? (Math.abs(n) >= 1000 ? n.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(Number(n.toPrecision(7)))) : '—'; }
 function describe(alert) {
+  if (isDrawingAlert(alert)) return describeDrawing(alert);
   const side = s => s.type === 'value' ? fmt(s.value) : (s.type === 'price' ? '價格' : s.type.toUpperCase() + '(' + (s.period || 14) + ')');
   return side(alert.left) + ' ' + (OP_LABEL[alert.op] || alert.op) + ' ' + side(alert.right);
+}
+export function isDrawingAlert(alert) { return !!(alert && DRAW_KINDS.includes(String(alert.kind || ''))); }
+function stamp(t) {
+  if (!Number.isFinite(Number(t))) return '—';
+  return new Date(Number(t) * 1000).toISOString().slice(0, 16).replace('T', ' ');
+}
+function describeDrawing(alert) {
+  const g = (alert && alert.geometry) || {};
+  const label = DRAW_KIND_LABEL[alert && alert.kind] || String((alert && alert.kind) || '畫線');
+  if (alert && alert.kind === 'horizontal') return label + ' ' + fmt(Number(g.p1));
+  return label + ' ' + fmt(Number(g.p1)) + ' → ' + fmt(Number(g.p2)) + '（' + stamp(g.t1) + ' → ' + stamp(g.t2) + '）';
+}
+// 線在指定時間的價格：水平線為固定價；趨勢線為兩點連線（含外推）；射線只往 t1 之後延伸
+export function linePriceAt(alert, time) {
+  if (!isDrawingAlert(alert)) return null;
+  const g = alert.geometry || {};
+  const p1 = Number(g.p1), t1 = Number(g.t1), p2 = Number(g.p2), t2 = Number(g.t2);
+  if (!Number.isFinite(p1) || !Number.isFinite(t1)) return null;
+  if (alert.kind === 'horizontal') return p1;
+  if (!Number.isFinite(p2) || !Number.isFinite(t2) || t2 === t1) return null;
+  if (alert.kind === 'ray' && Number(time) < t1) return null;
+  return p1 + (p2 - p1) * (Number(time) - t1) / (t2 - t1);
+}
+// 畫線警示判定：samples 為依時間排列的價格點（逐筆成交或已收盤 K 線收盤價）
+export function evaluateDrawingAlert(alert, samples) {
+  if (!isDrawingAlert(alert) || !Array.isArray(samples) || samples.length < 2) return null;
+  const pts = samples
+    .filter(s => s && Number.isFinite(Number(s.time)) && Number.isFinite(Number(s.price)))
+    .map(s => ({ time: Number(s.time), price: Number(s.price) }));
+  if (pts.length < 2) return null;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const la = linePriceAt(alert, a.time), lb = linePriceAt(alert, b.time);
+    if (la == null || lb == null) continue;
+    const hit = alert.op === 'cross_below' ? (a.price >= la && b.price < lb) : (a.price <= la && b.price > lb);
+    if (hit) return { barTime: b.time, close: b.price, left: lb, right: b.price, linePrice: lb };
+  }
+  return null;
+}
+function cleanDrawingGeometry(raw, kind) {
+  const g = raw && typeof raw === 'object' ? raw : {};
+  const p1 = Number(g.p1), t1 = Number(g.t1);
+  if (!Number.isFinite(p1) || !(p1 > 0)) throw httpError(400, '畫線警示的參考價必須大於 0。');
+  if (!Number.isFinite(t1) || !(t1 > 0)) throw httpError(400, '畫線警示的時間無效。');
+  if (kind === 'horizontal') return { p1, t1, p2: null, t2: null };
+  const p2 = Number(g.p2), t2 = Number(g.t2);
+  if (!Number.isFinite(p2) || !(p2 > 0)) throw httpError(400, '畫線警示的終點價格必須大於 0。');
+  if (!Number.isFinite(t2) || !(t2 > t1)) throw httpError(400, '畫線警示的終點時間必須晚於起點。');
+  return { p1, t1, p2, t2 };
 }
 function cleanSpec(raw, allowValue) {
   const type = String(raw?.type || '').toLowerCase();
@@ -128,7 +183,7 @@ function normalizeNotify(raw) {
   return out;
 }
 
-export function createAlertEngine({ dataDir, getCandles, normalizeSymbol, parseMarket, fetchImpl = (...a) => fetch(...a), pollMs = 15000, now = () => Date.now() }) {
+export function createAlertEngine({ dataDir, getCandles, getTick = null, normalizeSymbol, parseMarket, fetchImpl = (...a) => fetch(...a), pollMs = 15000, now = () => Date.now() }) {
   const alertsFile = join(dataDir, 'alerts.json');
   const notifyFile = join(dataDir, 'notify.json');
   const state = { alerts: [], events: [], lastSeq: 0 };
@@ -189,6 +244,20 @@ export function createAlertEngine({ dataDir, getCandles, normalizeSymbol, parseM
     const interval = String(input.interval || '');
     if (!INTERVALS.includes(interval)) throw httpError(400, 'K 線週期無效。');
     const symbol = normalizeSymbol(market, String(input.symbol || ''));
+    const kind = String(input.kind || 'condition');
+    if (DRAW_KINDS.includes(kind)) {
+      const drawOp = String(input.op || 'cross_above');
+      if (drawOp !== 'cross_above' && drawOp !== 'cross_below') throw httpError(400, '畫線警示只支援上穿或下穿。');
+      const geometry = cleanDrawingGeometry(input.geometry, kind);
+      const alert = {
+        id: randomUUID(), name: String(input.name || '').trim().slice(0, 60) || (symbol + ' ' + describeDrawing({ kind, geometry, op: drawOp })),
+        market, symbol, interval, kind, op: drawOp, geometry, enabled: input.enabled !== false,
+        createdAt: new Date(now()).toISOString(), armed: false, lastTriggeredBarTime: null, lastTriggeredAt: null, lastError: null, lastTick: null
+      };
+      state.alerts.push(alert);
+      try { await persist(); } catch (e) { const i = state.alerts.indexOf(alert); if (i >= 0) state.alerts.splice(i, 1); throw e; }
+      return alert;
+    }
     const op = String(input.op || '');
     if (!OPS.includes(op)) throw httpError(400, '不支援的比較條件。');
     const left = cleanSpec(input.left, false);
@@ -261,8 +330,16 @@ export function createAlertEngine({ dataDir, getCandles, normalizeSymbol, parseM
     try {
       await load();
       const groups = new Map();
+      const drawGroups = new Map();
       for (const alert of state.alerts) {
         if (!alert.enabled) continue;
+        if (isDrawingAlert(alert)) {
+          const dkey = alert.market + ':' + alert.symbol + ':' + alert.interval;
+          const dg = drawGroups.get(dkey) || { market: alert.market, symbol: alert.symbol, interval: alert.interval, alerts: [] };
+          dg.alerts.push(alert);
+          drawGroups.set(dkey, dg);
+          continue;
+        }
         const key = alert.market + ':' + alert.symbol + ':' + alert.interval;
         const g = groups.get(key) || { market: alert.market, symbol: alert.symbol, interval: alert.interval, alerts: [], limit: 120 };
         g.alerts.push(alert);
@@ -295,8 +372,55 @@ export function createAlertEngine({ dataDir, getCandles, normalizeSymbol, parseM
           else if (alert.lastError) { alert.lastError = null; changed = true; }
         }
       }
+      // 畫線警示（3.11.16）：加密貨幣優先用逐筆成交判定，其餘市場退回已收盤 K 線的收盤價。
+      for (const dg of drawGroups.values()) {
+        let tick = null;
+        if (typeof getTick === 'function') { try { tick = await getTick(dg.market, dg.symbol); } catch (e) { tick = null; } }
+        const hasTick = !!(tick && Number.isFinite(Number(tick.price)));
+        let closed = null;
+        if (!hasTick) {
+          try {
+            const data = await getCandles(dg.market, dg.symbol, dg.interval, 6);
+            closed = (data?.candles || []).filter(c => c && c.closed === true);
+          } catch (e) { closed = null; }
+        }
+        for (const alert of dg.alerts) {
+          if (!hasTick && (!closed || closed.length < 2)) {
+            const msg = '尚無足夠的已收盤 K 線或逐筆成交資料。';
+            if (alert.lastError !== msg) { alert.lastError = msg; changed = true; }
+            continue;
+          }
+          let samples = null;
+          if (hasTick) {
+            const prev = alert.lastTick && Number.isFinite(Number(alert.lastTick.price)) ? alert.lastTick : null;
+            const cur = { time: Number(tick.time) || Math.floor(now() / 1000), price: Number(tick.price) };
+            if (prev) samples = [prev, cur];
+            alert.lastTick = cur;
+            if (!prev) {
+              alert.armed = true;
+              if (alert.lastError) { alert.lastError = null; changed = true; }
+              continue;
+            }
+          } else {
+            const n = closed.length;
+            samples = [
+              { time: Number(closed[n - 2].time), price: Number(closed[n - 2].close) },
+              { time: Number(closed[n - 1].time), price: Number(closed[n - 1].close) }
+            ];
+          }
+          const drawResult = evaluateDrawingAlert(alert, samples);
+          if (drawResult) {
+            const sameBar = !hasTick && drawResult.barTime === alert.lastTriggeredBarTime;
+            const lastAt = alert.lastTriggeredAt ? Date.parse(alert.lastTriggeredAt) : 0;
+            if (!sameBar && now() - lastAt >= DRAW_COOLDOWN_MS) {
+              triggered.push({ alert, result: drawResult, candles: closed || [] });
+            }
+          }
+          if (alert.lastError) { alert.lastError = null; changed = true; }
+        }
+      }
       if (triggered.length) {
-        const backupAlerts = state.alerts.map(a => ({ id: a.id, armed: a.armed, lastTriggeredBarTime: a.lastTriggeredBarTime, lastTriggeredAt: a.lastTriggeredAt, lastError: a.lastError }));
+        const backupAlerts = state.alerts.map(a => ({ id: a.id, armed: a.armed, lastTriggeredBarTime: a.lastTriggeredBarTime, lastTriggeredAt: a.lastTriggeredAt, lastError: a.lastError, lastTick: a.lastTick }));
         const backupEvents = state.events.slice();
         const backupSeq = state.lastSeq;
         const newEvents = [];
@@ -308,7 +432,9 @@ export function createAlertEngine({ dataDir, getCandles, normalizeSymbol, parseM
           a.lastError = null;
           const seq = ++state.lastSeq;
           const last = t.candles[t.candles.length - 1];
-          const message = '[趨勢交易分析工具] ' + a.name + '\n' + a.symbol + ' · ' + a.interval + '：' + describe(a) + '\n收盤 ' + fmt(t.result.close) + '（左側 ' + fmt(t.result.left) + '／右側 ' + fmt(t.result.right) + '）· ' + new Date(t.result.barTime * 1000).toLocaleString('zh-TW', { hour12: false });
+          const message = isDrawingAlert(a)
+            ? '[趨勢交易分析工具] ' + a.name + '\n' + a.symbol + ' · ' + a.interval + '：' + describe(a) + '\n觸發價 ' + fmt(t.result.close) + '（線上參考價 ' + fmt(t.result.linePrice) + '）· ' + new Date(t.result.barTime * 1000).toLocaleString('zh-TW', { hour12: false })
+            : '[趨勢交易分析工具] ' + a.name + '\n' + a.symbol + ' · ' + a.interval + '：' + describe(a) + '\n收盤 ' + fmt(t.result.close) + '（左側 ' + fmt(t.result.left) + '／右側 ' + fmt(t.result.right) + '）· ' + new Date(t.result.barTime * 1000).toLocaleString('zh-TW', { hour12: false });
           const event = { seq, id: randomUUID(), alertId: a.id, alertName: a.name, market: a.market, symbol: a.symbol, interval: a.interval, message, barTime: t.result.barTime, close: t.result.close, left: t.result.left, right: t.result.right, at: new Date(now()).toISOString(), barAt: last ? new Date(Number(last.time) * 1000).toISOString() : null, telegram: null };
           state.events.push(event);
           newEvents.push(event);

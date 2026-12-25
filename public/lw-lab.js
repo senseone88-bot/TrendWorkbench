@@ -146,6 +146,8 @@
     loading: false, token: 0, errors: [], lastLoadedAt: null,
     liveTimer: null, liveBusy: false, liveInfo: null, symbols: {}, symbolDirectory: [], symbolPopular: [],
     show: defaultShow(), indPanelOpen: false,
+    // K 線回放（3.11.16）：只裁切「顯示用視窗」，原始 K 線資料完全不動
+    replay: { active: false, index: 0, playing: false, speed: 1, timer: null },
     news: { open: false, loading: false, seq: 0, keyword: '', items: [], sources: [], fetchedAt: '', cached: false, stale: false, staleReason: '', timer: null },
     agent: { open: false, busy: false, settingsOpen: false, bannerExpanded: false, messages: [], config: null, configLoaded: false, configError: '', reqSeq: 0 }
   };
@@ -671,7 +673,8 @@
       src.textContent = '來源：' + (state.source || '—');
       src.title = [state.delayNotice, state.adjustment].filter(Boolean).join(' · ');
     }
-    if (cnt) cnt.textContent = '已載入 ' + state.candles.length + ' 根 K 線（time 為 UTC 秒） · 資料時間 ' + fmtDateTime(state.asOf);
+    var vis = visibleCandles();
+    if (cnt) cnt.textContent = (state.replay.active ? '回放顯示 ' + vis.length + ' / ' + state.candles.length + ' 根 K 線' : '已載入 ' + state.candles.length + ' 根 K 線') + '（time 為 UTC 秒） · 資料時間 ' + fmtDateTime(state.asOf);
     if (live) { live.textContent = liveText(); live.className = liveClass(); }
   }
 
@@ -1409,6 +1412,10 @@
     state.availableIntervals = Array.isArray(data.availableIntervals) && data.availableIntervals.length ? data.availableIntervals : ALL_INTERVALS.slice();
     state.candles = list;
     state.lastLoadedAt = Date.now();
+    replayStopTimer();
+    state.replay.active = false;
+    state.replay.playing = false;
+    state.replay.index = Math.max(0, list.length - 1);
     state.symbols[state.market] = state.symbol;
     savePrefs();
     syncUrl();
@@ -1424,15 +1431,127 @@
     if (state.warnings.length) setMsg(state.warnings.join('；'), '');
     else setMsg('已載入 ' + list.length + ' 根 K 線' + (data.history && data.history.status ? '（' + data.history.status + '）' : ''), 'ok');
   }
+  // ---------- K 線回放（3.11.16）----------
+  // 回放只裁切「顯示用視窗」：state.candles 保持完整，圖表、指標與畫線都改用 visibleCandles()。
+  // 回放期間停止即時報價推進，回到最新一根時才恢復。
+  var REPLAY_SPEEDS = [1, 2, 5, 10];
+  var REPLAY_BASE_MS = 500;
+  function replaySpeed() { var s = Number(state.replay.speed) || 1; return REPLAY_SPEEDS.indexOf(s) >= 0 ? s : 1; }
+  function visibleCandles() {
+    if (!state.replay.active) return state.candles;
+    var n = Math.max(0, Math.min(state.replay.index + 1, state.candles.length));
+    return state.candles.slice(0, n);
+  }
+  function replayLimitTime() {
+    if (!state.replay.active) return null;
+    var bar = state.candles[state.replay.index];
+    return bar ? Number(bar.time) : null;
+  }
+  function replayStopTimer() { if (state.replay.timer) { clearInterval(state.replay.timer); state.replay.timer = null; } }
+  function replayRender() { renderAll(); renderDrawings(); drawUpdateUI(); renderMeta(); replayUpdateUI(); }
+  function replaySetIndex(i) {
+    if (!state.candles.length) { setMsg('請先載入 K 線資料再使用回放。', 'err'); return; }
+    state.replay.active = true;
+    state.replay.index = Math.max(0, Math.min(Math.round(i), state.candles.length - 1));
+    replayRender();
+  }
+  function replayStep(delta) { replaySetIndex(state.replay.index + delta); }
+  function replayPlay() {
+    if (!state.candles.length) { setMsg('請先載入 K 線資料再使用回放。', 'err'); return; }
+    if (!state.replay.active) { state.replay.active = true; state.replay.index = 0; }
+    if (state.replay.playing) return;
+    state.replay.playing = true;
+    replayStopTimer();
+    state.replay.timer = setInterval(function () {
+      if (!state.candles.length || state.replay.index >= state.candles.length - 1) { replayPause(); return; }
+      state.replay.index++;
+      replayRender();
+    }, Math.max(80, Math.round(REPLAY_BASE_MS / replaySpeed())));
+    replayUpdateUI();
+  }
+  function replayPause() { replayStopTimer(); state.replay.playing = false; replayUpdateUI(); }
+  function replayToggle() { if (state.replay.active) { replayReset(); return; } replaySetIndex(state.candles.length - 1); }
+  function replayReset() {
+    replayStopTimer();
+    state.replay.active = false;
+    state.replay.playing = false;
+    state.replay.index = Math.max(0, state.candles.length - 1);
+    replayRender();
+  }
+  function replayUpdateUI() {
+    var bar = $('lab-replay-bar'); if (bar) bar.hidden = !state.candles.length;
+    var toggle = $('lab-replay-toggle'), play = $('lab-replay-play'), prev = $('lab-replay-prev'), next = $('lab-replay-next'), back = $('lab-replay-latest'), speed = $('lab-replay-speed'), info = $('lab-replay-info');
+    if (toggle) { toggle.textContent = state.replay.active ? '離開回放' : 'K 線回放'; toggle.setAttribute('aria-pressed', state.replay.active ? 'true' : 'false'); }
+    if (play) { play.textContent = state.replay.playing ? '暫停' : '播放'; play.disabled = !state.candles.length; }
+    if (prev) prev.disabled = !state.candles.length || state.replay.index <= 0;
+    if (next) next.disabled = !state.candles.length || state.replay.index >= state.candles.length - 1;
+    if (back) back.disabled = !state.replay.active;
+    if (speed) speed.value = String(replaySpeed());
+    if (info) {
+      if (!state.candles.length) info.textContent = '';
+      else if (state.replay.active) info.textContent = '回放中：第 ' + (state.replay.index + 1) + ' / ' + state.candles.length + ' 根 · ' + replaySpeed() + '×';
+      else info.textContent = '共 ' + state.candles.length + ' 根 K 線';
+    }
+  }
+  function bindReplayEvents() {
+    var toggle = $('lab-replay-toggle'), play = $('lab-replay-play'), prev = $('lab-replay-prev'), next = $('lab-replay-next'), back = $('lab-replay-latest'), speed = $('lab-replay-speed');
+    if (toggle) toggle.addEventListener('click', function () { replayToggle(); });
+    if (play) play.addEventListener('click', function () { if (state.replay.playing) replayPause(); else replayPlay(); });
+    if (prev) prev.addEventListener('click', function () { replayPause(); replayStep(-1); });
+    if (next) next.addEventListener('click', function () { replayPause(); replayStep(1); });
+    if (back) back.addEventListener('click', function () { replayReset(); });
+    if (speed) speed.addEventListener('change', function () {
+      var v = Number(speed.value);
+      if (REPLAY_SPEEDS.indexOf(v) >= 0) state.replay.speed = v;
+      if (state.replay.playing) { replayPause(); replayPlay(); }
+      replayUpdateUI();
+    });
+    replayUpdateUI();
+  }
+  // ---------- 畫線轉價格警示（3.11.16）----------
+  var ALERTABLE_TOOLS = { horizontal: 'horizontal', hray: 'horizontal', trend: 'trendline', ray: 'ray', extended: 'trendline' };
+  function alertableMark() {
+    if (!draw.selectedId) return null;
+    var mark = drawMarkBy(draw.selectedId);
+    if (!mark || !ALERTABLE_TOOLS[mark.tool]) return null;
+    if (ALERTABLE_TOOLS[mark.tool] !== 'horizontal' && !mark.end) return null;
+    return mark;
+  }
+  function alertableDrawing() { return !!alertableMark(); }
+  function postJson(path, body) {
+    return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+          return data;
+        });
+      });
+  }
+  function createDrawingAlert(op) {
+    var mark = alertableMark();
+    if (!mark) { setMsg('請先選取一條水平線／趨勢線／射線（單擊畫線即可選取），再設定警示。', 'err'); return; }
+    var kind = ALERTABLE_TOOLS[mark.tool];
+    var geometry = { p1: Number(mark.start.price), t1: Number(mark.start.time), p2: null, t2: null };
+    if (kind !== 'horizontal') {
+      geometry.p2 = Number(mark.end.price);
+      geometry.t2 = Number(mark.end.time);
+      if (!(geometry.t2 > geometry.t1)) { setMsg('這條線的終點時間必須晚於起點（請重新拖曳端點）。', 'err'); return; }
+    }
+    var body = { market: state.market, symbol: state.symbol, interval: state.interval, kind: kind, op: op, geometry: geometry };
+    postJson('/api/alerts', body).then(function (res) {
+      var a = res && res.alert;
+      setMsg('已建立畫線警示：' + (a ? a.name : '（未命名）') + '（可在主介面的「警示」面板管理或停用）', 'ok');
+    }).catch(function (e) { setMsg('建立畫線警示失敗：' + (e && e.message ? e.message : String(e)), 'err'); });
+  }
   function renderAll() {
-    var list = state.candles;
+    var list = visibleCandles();
     var ind = IND.computeIndicators(list, { intraday: !!INTRADAY[state.interval] });
     state.indicators = ind;
     var p = palette();
     S.main.applyOptions({ upColor: p.up, downColor: p.down, wickUpColor: p.up, wickDownColor: p.down });
-    state.futureTimes = buildFutureTimes(list[list.length - 1].time, state.interval);
+    state.futureTimes = state.replay.active ? [] : buildFutureTimes(list[list.length - 1].time, state.interval);
     S.main.setData(list.map(function (c) { return { time: c.time, open: c.open, high: c.high, low: c.low, close: c.close }; }));
-    if (S.future) { try { S.future.setData(futureSeriesData(list)); } catch (errF) { recordSeriesError('future', errF); } }
+    if (S.future) { try { S.future.setData(state.replay.active ? [] : futureSeriesData(list)); } catch (errF) { recordSeriesError('future', errF); } }
     var precision = pricePrecision(list[list.length - 1].close);
     var priceFormat = { type: 'price', precision: precision, minMove: Math.pow(10, -precision) };
     S.main.applyOptions({ priceFormat: priceFormat });
@@ -1453,6 +1572,7 @@
     try { chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 120), to: total + 1 }); } catch (e) {}
     rangeBusy = false;
     if (state.show.range_extremes) updateRangeExtremes();
+    replayUpdateUI();
   }
 
   // ---------- 即時 bar 更新 ----------
@@ -1581,7 +1701,7 @@
     return true;
   }
   function pollLive() {
-    if (!liveAllowed() || state.liveBusy) return;
+    if (!liveAllowed() || state.liveBusy || state.replay.active) return;
     var token = state.token;
     state.liveBusy = true;
     var q = '/api/live-quote?market=' + encodeURIComponent(state.market) + '&symbol=' + encodeURIComponent(state.symbol) + '&interval=' + encodeURIComponent(state.interval);
@@ -1850,6 +1970,8 @@
 
     function drawMark(mark, draft, selected) {
       var def = drawToolDef(mark.tool); if (!def) return;
+      var limit = replayLimitTime();
+      if (!draft && limit != null && Number(mark.start.time) > limit) return;
       var id = draft ? null : mark.id;
       var grp = svgEl('g', { 'class': 'lab-draw-mark' + (draft ? ' draft' : '') + (selected ? ' sel' : ''), 'data-tool': mark.tool, 'data-id': draft ? 'draft' : (mark.id || ''), 'data-selected': selected ? '1' : null });
       plot.appendChild(grp);
@@ -2239,6 +2361,15 @@
     CTX_CUSTOM_QUESTIONS.forEach(function (q) {
       customRows.push({ type: 'item', label: q.label, action: function () { ctxOpenAgentDrawer(); sendAgentQuestion(q.question); } });
     });
+    var replayRows = [
+      { type: 'item', label: '進入／離開回放', action: function () { replayToggle(); } },
+      { type: 'item', label: '播放／暫停', action: function () { if (state.replay.playing) replayPause(); else replayPlay(); } },
+      { type: 'item', label: '回到最新一根', action: function () { replayReset(); } }
+    ];
+    var alertRows = [
+      { type: 'item', label: '上穿此線（價格由下往上）', disabled: !alertableDrawing(), action: function () { createDrawingAlert('cross_above'); } },
+      { type: 'item', label: '下穿此線（價格由上往下）', disabled: !alertableDrawing(), action: function () { createDrawingAlert('cross_below'); } }
+    ];
     var drawRows = [];
     DRAW_GROUPS.forEach(function (g) {
       drawRows.push({ type: 'subtitle', text: g[1] });
@@ -2255,6 +2386,8 @@
       { type: 'sep' },
       { type: 'item', icon: '✎', label: '新增畫線', sub: drawRows },
       { type: 'item', icon: '＋', label: '新增指標...', action: function () { setIndicatorPanel(true); } },
+      { type: 'item', icon: '⏱', label: 'K 線回放', sub: replayRows },
+      { type: 'item', icon: '🔔', label: '畫線轉價格警示', sub: alertRows },
       { type: 'sep' },
       { type: 'item', id: 'lab-ctx-clear-ind', icon: '⌫', label: '清除指標', disabled: !hasActiveIndicators(), action: function () { clearChartIndicators(); } },
       { type: 'item', id: 'lab-ctx-clear-draw', icon: '⌫', label: '清除繪圖', disabled: !hasDrawingsToClear(), action: function () { drawClearAll(); } },
@@ -2502,6 +2635,7 @@
     });
     bindNewsEvents();
     bindAgentEvents();
+    bindReplayEvents();
     window.addEventListener('resize', function () { syncDrawerGeometry(); applyAgentPanelWidth(); });
   }
   function buildMarketSelect() {
@@ -2562,6 +2696,17 @@
     loadCandles: loadCandles,
     pollLive: pollLive,
     applyLiveBar: applyLiveBar,
+    replaySetIndex: replaySetIndex,
+    replayStep: replayStep,
+    replayPlay: replayPlay,
+    replayPause: replayPause,
+    replayToggle: replayToggle,
+    replayReset: replayReset,
+    replayState: function () { return { active: state.replay.active, index: state.replay.index, playing: state.replay.playing, speed: replaySpeed(), total: state.candles.length, visible: visibleCandles().length }; },
+    visibleCandles: visibleCandles,
+    createDrawingAlert: createDrawingAlert,
+    alertableDrawing: alertableDrawing,
+    selectDrawing: function (id) { draw.selectedId = id; drawUpdateUI(); renderDrawings(); },
     setIndicator: setIndicator,
     setIndicatorPanel: setIndicatorPanel,
     resetIndicators: resetIndicators,
