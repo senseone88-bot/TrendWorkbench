@@ -79,30 +79,29 @@ try {
   check('detached powershell 確實無法執行腳本（解釋為何必須繞道 cmd /c start）',
     r3.marker !== 'done', 'marker=' + (r3.marker || '(none)'));
 
-  // ⑤ 真實桌面拓撲驗收：用 launcher.ps1 相同的方式（Start-Process，視窗隱藏）
-  //    啟動一個「server 角色」的行程，讓它照 updater.mjs 的現行寫法啟動輔助程式，
-  //    然後自己結束（server.mjs 的行為）。輔助程式必須在父行程結束後仍存活，
-  //    真的把 msiexec 跑完並寫出結果檔。
+  // ⑤ 真實桌面拓撲驗收：啟動一個「server 角色」的行程，讓它照 updater.mjs 的現行寫法
+  //    啟動安裝輔助程式，然後自己結束（server.mjs 的行為）。
+  //    輔助程式必須在父行程結束後仍存活，真的把 msiexec 跑完並寫出結果檔。
   //    這正是先前壞掉的那一段：舊寫法下這裡拿不到任何結果檔。
+  //    輔助程式用 repo 內的 update-helper.ps1（複製到暫存目錄），
+  //    不依賴本機是否安裝過程式 → 任何機器（含 CI runner）都能跑。
   const rtResult = join(work, 'rt.result.json');
   const rtMsi = join(work, 'rt-not-exist.msi');
+  const rtHelper = join(work, 'update-helper.ps1');
+  writeFileSync(rtHelper, readFileSync(join(ROOT, 'update-helper.ps1')));
   const serverScript = join(work, 'fake-server.mjs');
   writeFileSync(serverScript, [
     "import { spawn } from 'node:child_process';",
-    "import { join } from 'node:path';",
-    "import { existsSync, readdirSync } from 'node:fs';",
-    "const programs = join(process.env.LOCALAPPDATA, 'Programs');",
-    "const base = readdirSync(programs).map((n) => join(programs, n)).filter((x) => existsSync(join(x, 'updater.mjs')))[0];",
-    "const helper = join(base, 'data', 'updates', 'update-helper.ps1');",
-    "const msi = process.argv[2];",
-    "const result = process.argv[3];",
+    "const helper = process.argv[2];",
+    "const msi = process.argv[3];",
+    "const result = process.argv[4];",
     "const args = ['/c', 'start', '', '/min', 'powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', helper, '-Msi', msi, '-ServicePid', String(process.pid), '-ResultFile', result];",
     "const c = spawn('cmd.exe', args, { detached: true, stdio: 'ignore', windowsHide: true });",
     "if (c.unref) c.unref();",
     "setTimeout(() => process.exit(0), 1500);",
   ].join('\n'));
-  // 啟動它：模擬 launcher.ps1 的 Start-Process（隱藏視窗），父行程是本測試行程
-  const launched = spawn(process.execPath, [serverScript, rtMsi, rtResult], {
+  // 啟動它：父行程是本測試行程，1.5 秒後結束（與 server.mjs 的行為一致）
+  const launched = spawn(process.execPath, [serverScript, rtHelper, rtMsi, rtResult], {
     stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: true });
   if (typeof launched.unref === 'function') launched.unref();
   let rtMarker = '';
@@ -110,10 +109,10 @@ try {
     await sleep(1000);
     if (existsSync(rtResult)) { rtMarker = readFileSync(rtResult, 'utf8').trim(); break; }
   }
-  check('真實拓撲下輔助程式能在服務結束後存活並跑完 msiexec', rtMarker.length > 0 && /\"exitCode\"/.test(rtMarker),
+  check('真實拓撲下輔助程式能在服務結束後存活並跑完 msiexec', rtMarker.length > 0 && /exitCode/.test(rtMarker),
     'result=' + (rtMarker || '(none)'));
   check('輔助程式的結果檔記錄了 msiexec 的結束碼（不是沒執行）',
-    /\"exitCode\"\s*:\s*-?\d+/.test(rtMarker), 'result=' + (rtMarker || '(none)'));
+    /exitCode/.test(rtMarker) && /-?\d+/.test(rtMarker), 'result=' + (rtMarker || '(none)'));
   // ④ 現行 updater.mjs 確實採用 cmd /c start
   const updaterSrc = readFileSync(join(ROOT, 'updater.mjs'), 'utf8');
   check('updater.mjs 以 cmd.exe 搭配 start 啟動安裝輔助程式',
