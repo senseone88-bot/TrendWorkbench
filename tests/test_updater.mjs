@@ -228,9 +228,18 @@ try {
   writeFileSync(join(appRoot, 'update-helper.ps1'), readFileSync(join(ROOT, 'update-helper.ps1')));
   const launched = await inst.install();
   check('安裝程序可被啟動', launched && launched.ok === true, JSON.stringify(launched));
-  check('安裝以 PowerShell 執行（node.exe 正在執行時 MSI 無法覆蓋它）',
-    spawnCalls.length === 1 && spawnCalls[0].cmd === 'powershell.exe', JSON.stringify(spawnCalls.map((c) => c.cmd)));
-  const helperArgs = spawnCalls.length ? spawnCalls[0].args.join(' ') : '';
+  // 為什麼是 cmd.exe /c start 而不是直接 powershell.exe：
+  // detached:true 會讓 Windows 以 DETACHED_PROCESS 建立子行程，那個行程沒有主控台；
+  // powershell.exe 是主控台程式，沒有主控台時會「exit code 0 但腳本完全沒執行」。
+  // start 會另開主控台來跑 powershell，既讓它能初始化主控台主機，也能活過父行程結束。
+  check('安裝以 cmd /c start 轉交 PowerShell（detached powershell 沒有主控台會靜默不執行）',
+    spawnCalls.length === 1 && spawnCalls[0].cmd === 'cmd.exe', JSON.stringify(spawnCalls.map((c) => c.cmd)));
+  const launchArgs = spawnCalls.length ? spawnCalls[0].args.join(' ') : '';
+  check('轉交命令包含 start 與 powershell.exe',
+    launchArgs.indexOf('start') >= 0 && launchArgs.indexOf('powershell.exe') >= 0, launchArgs);
+  check('轉交命令帶 -WindowStyle Hidden（不跳出可見視窗）',
+    launchArgs.indexOf('-WindowStyle') >= 0 && launchArgs.indexOf('Hidden') >= 0, launchArgs);
+  const helperArgs = launchArgs;
   check('安裝輔助程式收到 MSI 路徑與服務 PID', helperArgs.indexOf('-Msi') >= 0 && helperArgs.indexOf('-ServicePid') >= 0, helperArgs);
   check('安裝輔助程式複製到更新資料夾（MSI 不會覆蓋它）',
     existsSync(join(work, 'data7', 'updates', 'update-helper.ps1')));

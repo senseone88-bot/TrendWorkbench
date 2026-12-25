@@ -318,22 +318,24 @@ export function createUpdater({
     const helperTarget = assertInsideUpdateDir(path.join(updateDir, 'update-helper.ps1'));
     fs.copyFileSync(helperSource, helperTarget);
     const relaunch = path.join(appRoot, '啟動.cmd');
-    const child = spawnImpl('powershell.exe', [
-      '-NoProfile',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      helperTarget,
-      '-Msi',
-      state.filePath,
-      '-ServicePid',
-      String(process.pid),
-      '-ResultFile',
-      resultFile,
-      '-Relaunch',
-      relaunch,
-    ], { detached: true, stdio: 'ignore', windowsHide: true });
-    if (child && typeof child.unref === 'function') child.unref();
+        // 為什麼不直接 spawn powershell.exe：
+    // detached:true 會讓 Windows 以 DETACHED_PROCESS 建立子行程，那個行程沒有主控台；
+    // powershell.exe 是主控台程式，沒有主控台時主控台主機初始化失敗，
+    // 行程會「成功結束」（exit code 0）但腳本完全沒執行 —— 實測確認。
+    // 改用 cmd.exe /c start：start 會另開一個主控台來跑 powershell，
+    // 既讓它有主控台可初始化，也讓它脫離父行程的作業物件（父行程結束後仍存活）。
+    // -WindowStyle Hidden：不要跳出可見的黑色視窗。
+    const helperArgs = [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+      '-File', helperTarget,
+      '-Msi', state.filePath,
+      '-ServicePid', String(process.pid),
+      '-ResultFile', resultFile,
+      '-Relaunch', relaunch,
+    ];
+    const child = spawnImpl('cmd.exe', ['/c', 'start', '', '/min', 'powershell.exe'].concat(helperArgs), {
+      detached: true, stdio: 'ignore', windowsHide: true });
+if (child && typeof child.unref === 'function') child.unref();
     state.status = 'installing';
     state.message = '已啟動安裝程序，程式將關閉並進行更新，完成後會自動重新開啟。';
     return { ok: true, launched: true, fileName: state.fileName, message: state.message };

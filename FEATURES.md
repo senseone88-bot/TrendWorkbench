@@ -1104,3 +1104,4 @@ powershell.exe 是系統程式，不在安裝包內、不受升級影響，所�
 - `tests/test_installer_modules.mjs` 新增：更新機制需要的檔案（`updater.mjs`、`update-helper.ps1`、
   `public/update.js`、`public/update.css`）都必須進安裝包
 - 完整回歸：`REGRESSION_FILES=42 FAILED_FILES=0`
+\n## 一鍵更新：安裝輔助程式啟動方式的修正（3.11.27）\n\n### 問題\n真機端到端升級實測時發現：點「下載並升級」後，程式確實會關閉，但**沒有安裝、也沒有自動重開**。\n根因不在 MSI、也不在輔助程式腳本本身，而在**啟動輔助程式的方式**：\nupdater.mjs 原本用 spawn('powershell.exe', …, { detached: true }) 啟動輔助程式。\nNode 的 detached: true 在 Windows 上會以 DETACHED_PROCESS 建立子行程，該行程**沒有主控台**；\n而 powershell.exe 是主控台程式，沒有主控台時主控台主機初始化失敗，\n行程會「以 exit code 0 結束」但**腳本完全沒有執行**——連 msiexec 都沒被啟動。\n\n### 修正\n改以 cmd.exe /c start " \
