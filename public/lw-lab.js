@@ -145,6 +145,10 @@
     warnings: [], availableIntervals: ALL_INTERVALS.slice(),
     loading: false, token: 0, errors: [], lastLoadedAt: null,
     liveTimer: null, liveBusy: false, liveInfo: null, symbols: {}, symbolDirectory: [], symbolPopular: [],
+    // datalist 被輸入過濾縮窄後的旗標：離開輸入框時要還原完整清單
+    datalistNarrowed: false,
+    // 完整標的清單瀏覽面板（3.11.21）：資料來源為完整清單本身，不受 datalist 縮窄影響
+    browse: { open: false, query: '', shown: 0, rows: [], remote: false, remoteRows: null },
     show: defaultShow(), indPanelOpen: false,
     // K 線回放（3.11.16）：只裁切「顯示用視窗」，原始 K 線資料完全不動
     replay: { active: false, index: 0, playing: false, speed: 1, timer: null },
@@ -1862,7 +1866,18 @@
       if (state.market !== market) return [];
       var results = Array.isArray(data.results) ? data.results : [];
       state.symbolPopular = results;
-      fillDatalist(results);
+      // 熱門清單與完整清單是並行載入的：若熱門回應較晚，會把已載好的完整清單
+      // 覆蓋回 12／60 筆，結果下拉清單只剩少數幾檔、其餘標的全部看不到。
+      // 因此完整清單已就緒時，只補進缺少的熱門項目，不覆寫。
+      if (state.symbolDirectory.length) {
+        var merged = mergeRows(state.symbolDirectory, results);
+        if (merged.length !== state.symbolDirectory.length) {
+          state.symbolDirectory = merged;
+          fillDatalist(state.symbolDirectory);
+        }
+      } else {
+        fillDatalist(results);
+      }
       return results;
     }).catch(function () {
       // 切換市場後不動新市場的清單狀態
@@ -1884,13 +1899,23 @@
       var rows = Array.isArray(data && data.symbols) ? data.symbols : [];
       if (!rows.length) return [];
       state.symbolDirectory = mergeRows(rows, state.symbolPopular);
+      state.datalistNarrowed = false;
+      state.browse.remote = false; state.browse.remoteRows = null;
       var count = fillDatalist(state.symbolDirectory);
       var label = (data && data.label) || '';
       var hint = $('lab-symbol-count');
       if (hint) hint.textContent = count ? ('已載入 ' + count.toLocaleString('en-US') + ' 檔' + label + '標的（' + ((data && data.source) || '交易所公開資料') + '）') : '';
-      if (count) setMsg('已載入完整標的清單，可直接輸入代碼或名稱搜尋。', '');
+      if (count) setMsg('已載入完整標的清單，可直接輸入代碼或名稱搜尋，或按「瀏覽清單」查看全部。', '');
+      if (state.browse.open) renderBrowse(false);
       return state.symbolDirectory;
-    }).catch(function () { return []; });
+    }).catch(function () {
+      // 完整清單載入失敗（逾時或來源異常）：保留熱門清單並明確提示可重試，
+      // 避免使用者只看到 12／60 檔卻以為完整清單只有那些。
+      var failHint = $('lab-symbol-count');
+      if (failHint && !state.symbolDirectory.length) failHint.textContent = '完整清單尚未載入，可按「瀏覽清單 → 重新載入」重試。';
+      if (state.browse.open) renderBrowse(false);
+      return [];
+    });
   }
   function loadMarketList(market, delayMs) {
     // 完整清單較慢，切換市場時先讓 K 線請求取得連線，
@@ -1914,6 +1939,167 @@
       else if (sym.indexOf(q) >= 0 || (name && name.indexOf(q) >= 0)) other.push(rows[i]);
     }
     return codeHit.concat(other).slice(0, DATALIST_SEARCH_MAX);
+  }
+
+  // ---------- 完整標的清單瀏覽面板（3.11.21） ----------
+  // 原生 datalist 只能顯示「相符項」，輸入框一旦有值就永遠看不到其他標的；
+  // 此面板直接以完整清單為資料來源，可過濾、可捲動、能完整載入所有類別的所有標的。
+  var BROWSE_CHUNK = 300;
+  // 伺服器的完整清單端點目前只支援台股／美股／加密貨幣；其餘市場（港股、期貨、外匯…）
+  // 沒有完整清單來源，改用 /api/search 逐筆搜尋，一樣找得到標的。
+  var FULL_LIST_MARKETS = ['tw', 'us', 'crypto'];
+  function marketHasFullList(market) { return FULL_LIST_MARKETS.indexOf(market) >= 0; }
+  function browseSource() {
+    if (state.browse.remote && state.browse.remoteRows) return state.browse.remoteRows;
+    return state.symbolDirectory.length ? state.symbolDirectory : (state.symbolPopular || []);
+  }
+  function browseMatch(query) {
+    var q = String(query || '').trim().toUpperCase();
+    var rows = browseSource();
+    if (!q) return rows;
+    var codeHit = [], other = [];
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i]; if (!r || !r.symbol) continue;
+      var sym = String(r.symbol).toUpperCase(), name = String(r.name || '').toUpperCase();
+      if (sym.indexOf(q) === 0) codeHit.push(r);
+      else if (sym.indexOf(q) >= 0 || (name && name.indexOf(q) >= 0)) other.push(r);
+    }
+    return codeHit.concat(other);
+  }
+  function renderBrowse(append) {
+    var list = $('lab-symbol-list'); if (!list) return 0;
+    var rows = browseMatch(state.browse.query);
+    state.browse.rows = rows;
+    if (!append) { list.textContent = ''; state.browse.shown = 0; }
+    var end = Math.min(rows.length, state.browse.shown + BROWSE_CHUNK);
+    var frag = document.createDocumentFragment();
+    var cur = String(state.symbol || '').toUpperCase();
+    for (var i = state.browse.shown; i < end; i++) {
+      var r = rows[i];
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'lab-symbol-row' + (String(r.symbol).toUpperCase() === cur ? ' sel' : '');
+      b.setAttribute('role', 'option');
+      b.setAttribute('data-symbol', r.symbol);
+      var code = document.createElement('span'); code.className = 'lab-symbol-code'; code.textContent = r.symbol;
+      var nm = document.createElement('span'); nm.className = 'lab-symbol-name'; nm.textContent = r.name || '';
+      b.appendChild(code); b.appendChild(nm);
+      frag.appendChild(b);
+    }
+    state.browse.shown = end;
+    list.appendChild(frag);
+    updateBrowseMeta(rows.length);
+    return end;
+  }
+  function updateBrowseMeta(total) {
+    var cnt = $('lab-symbol-panel-count'), more = $('lab-symbol-more');
+    if (more) more.hidden = state.browse.shown >= total;
+    if (!cnt) return;
+    var dir = state.symbolDirectory.length;
+    var txt;
+    if (state.browse.remote) txt = '搜尋結果 ' + total.toLocaleString('en-US') + ' 檔（' + (state.browse.query || '') + '）';
+    else if (!dir && !marketHasFullList(state.market)) txt = '本市場沒有完整清單來源，請在上方輸入關鍵字搜尋（目前 ' + total.toLocaleString('en-US') + ' 筆熱門）';
+    else if (!dir) txt = '完整清單尚未載入（僅 ' + total.toLocaleString('en-US') + ' 筆熱門），請按「重新載入」';
+    else if (state.browse.query) txt = '符合 ' + total.toLocaleString('en-US') + ' 檔（清單共 ' + dir.toLocaleString('en-US') + ' 檔）';
+    else txt = '清單共 ' + dir.toLocaleString('en-US') + ' 檔標的';
+    if (state.browse.shown < total) txt += '，已顯示 ' + state.browse.shown.toLocaleString('en-US') + ' 檔';
+    cnt.textContent = txt;
+  }
+  function openBrowse() {
+    var panel = $('lab-symbol-panel'); if (!panel) return;
+    state.browse.open = true;
+    panel.hidden = false;
+    var btn = $('lab-symbol-browse'); if (btn) btn.setAttribute('aria-expanded', 'true');
+    // 開啟面板時還原完整 datalist，避免原生下拉仍停在被縮窄的結果
+    if (state.symbolDirectory.length) { fillDatalist(state.symbolDirectory); state.datalistNarrowed = false; }
+    var f = $('lab-symbol-filter');
+    state.browse.query = f ? (f.value || '') : '';
+    // 完整清單已就緒時回到本地清單模式；否則保留伺服器搜尋結果
+    if (state.symbolDirectory.length) { state.browse.remote = false; state.browse.remoteRows = null; }
+    var reload = $('lab-symbol-reload');
+    if (reload) reload.hidden = !marketHasFullList(state.market);
+    if (f) f.placeholder = marketHasFullList(state.market) ? '過濾：代碼或名稱' : '搜尋：代碼或名稱';
+    renderBrowse(false);
+    if (f) { try { f.focus(); } catch (e) {} }
+  }
+  function closeBrowse() {
+    var panel = $('lab-symbol-panel'); if (!panel) return;
+    state.browse.open = false;
+    panel.hidden = true;
+    var btn = $('lab-symbol-browse'); if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+  function toggleBrowse() { if (state.browse.open) closeBrowse(); else openBrowse(); }
+  function selectBrowseSymbol(sym) {
+    var si = $('lab-symbol'); if (!si) return;
+    var v = String(sym || '').trim().toUpperCase();
+    if (!v) return;
+    si.value = v;
+    closeBrowse();
+    si.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  // 沒有完整清單來源的市場，改向伺服器要搜尋結果（debounce 250ms，避免每敲一字就打一次）
+  var browseSearchTimer = null, browseSearchSeq = 0;
+  function scheduleBrowseSearch() {
+    if (browseSearchTimer) clearTimeout(browseSearchTimer);
+    var q = String(state.browse.query || '').trim();
+    if (!q) {
+      state.browse.remote = false; state.browse.remoteRows = null;
+      renderBrowse(false);
+      return;
+    }
+    browseSearchTimer = setTimeout(function () {
+      var market = state.market, seq = ++browseSearchSeq;
+      getJson('/api/search?market=' + encodeURIComponent(market) + '&q=' + encodeURIComponent(q), 20000).then(function (data) {
+        // 切換市場或又打了新的關鍵字就捨棄這次回應
+        if (seq !== browseSearchSeq || state.market !== market || !state.browse.open) return;
+        state.browse.remoteRows = Array.isArray(data.results) ? data.results : [];
+        state.browse.remote = true;
+        renderBrowse(false);
+      }).catch(function () {
+        if (seq !== browseSearchSeq || state.market !== market) return;
+        state.browse.remoteRows = [];
+        state.browse.remote = true;
+        renderBrowse(false);
+      });
+    }, 250);
+  }
+  function bindBrowseEvents() {
+    var btn = $('lab-symbol-browse');
+    if (btn) btn.addEventListener('click', function () { toggleBrowse(); });
+    var closeBtn = $('lab-symbol-panel-close');
+    if (closeBtn) closeBtn.addEventListener('click', function () { closeBrowse(); });
+    var filter = $('lab-symbol-filter');
+    if (filter) filter.addEventListener('input', function () {
+      state.browse.query = filter.value || '';
+      if (state.symbolDirectory.length) {
+        state.browse.remote = false; state.browse.remoteRows = null;
+        renderBrowse(false);
+      } else {
+        renderBrowse(false);
+        scheduleBrowseSearch();
+      }
+    });
+    var more = $('lab-symbol-more');
+    if (more) more.addEventListener('click', function () { renderBrowse(true); });
+    var list = $('lab-symbol-list');
+    if (list) list.addEventListener('click', function (e) {
+      var t = e.target;
+      var row = t && typeof t.closest === 'function' ? t.closest('.lab-symbol-row') : null;
+      if (!row) return;
+      selectBrowseSymbol(row.getAttribute('data-symbol'));
+    });
+    var reload = $('lab-symbol-reload');
+    if (reload) reload.addEventListener('click', function () {
+      setMsg('正在重新載入完整標的清單…', '');
+      loadMarketList(state.market).then(function () {
+        var n = state.symbolDirectory.length;
+        var f = $('lab-symbol-filter'); if (f) f.value = '';
+        state.browse.query = '';
+        renderBrowse(false);
+        if (n) setMsg('已重新載入完整標的清單（' + n.toLocaleString('en-US') + ' 檔）。', 'ok');
+        else setMsg('完整標的清單載入失敗，請稍後再試。', 'err');
+      });
+    });
   }
 
   // ---------- 畫線工具（15 種工具對齊主介面：線條／通道／矩形與測量） ----------
@@ -2669,12 +2855,23 @@
     });
     if (si) si.addEventListener('input', function () {
       var v = (si.value || '').trim();
-      if (!v) { if (state.symbolDirectory.length) fillDatalist(state.symbolDirectory); return; }
+      if (!v) { if (state.symbolDirectory.length) { fillDatalist(state.symbolDirectory); state.datalistNarrowed = false; } return; }
       var rows = filterDirectory(v);
-      if (rows.length) fillDatalist(rows);
+      if (rows.length) { fillDatalist(rows); state.datalistNarrowed = true; }
       var opts = si.list ? si.list.options : [];
       var hit = Array.prototype.find.call(opts, function (o) { return String(o.value).toUpperCase() === v.toUpperCase(); });
       if (hit) { si.value = v.toUpperCase(); si.dispatchEvent(new Event('change', { bubbles: true })); }
+    });
+    // 輸入過濾會把 datalist 永久縮成「相符項」，原生下拉從此只看得到少數幾筆。
+    // 離開輸入框時還原完整清單，讓使用者下次開啟下拉仍能看到全部標的。
+    if (si) si.addEventListener('blur', function () {
+      if (!state.datalistNarrowed) return;
+      setTimeout(function () {
+        if (state.datalistNarrowed && state.symbolDirectory.length) {
+          fillDatalist(state.symbolDirectory);
+          state.datalistNarrowed = false;
+        }
+      }, 0);
     });
     if (ms) ms.addEventListener('change', function () {
       state.market = ms.value;
@@ -2682,6 +2879,13 @@
       state.token++;
       state.loadIntent = 'market:' + ms.value;
       state.symbolDirectory = [];
+      state.datalistNarrowed = false;
+      // 切換市場後先清掉面板的過濾字串：舊市場的關鍵字在新清單多半沒有命中，
+      // 留著會讓面板看起來像「沒有載入任何標的」。
+      var browseFilterBox = $('lab-symbol-filter'); if (browseFilterBox) browseFilterBox.value = '';
+      state.browse.query = '';
+      state.browse.remote = false; state.browse.remoteRows = null;
+      if (state.browse.open) renderBrowse(false);
       var hintBox = $('lab-symbol-count'); if (hintBox) hintBox.textContent = '';
       savePrefs();
       var saved = state.symbols[state.market];
@@ -2725,7 +2929,14 @@
     if (resetBtn) resetBtn.addEventListener('click', function () { resetIndicators(); });
     if (panel) panel.addEventListener('click', function (e) { e.stopPropagation(); });
     document.addEventListener('click', function () { if (state.indPanelOpen) setIndicatorPanel(false); });
+    document.addEventListener('click', function (e) {
+      if (!state.browse.open) return;
+      var t = e.target;
+      if (t && typeof t.closest === 'function' && t.closest('#lab-symbol-panel, #lab-symbol-browse')) return;
+      closeBrowse();
+    });
     document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && state.browse.open) { closeBrowse(); return; }
       if (drawKeydown(e)) return;
       if (e.key !== 'Escape') return;
       if (state.indPanelOpen) setIndicatorPanel(false);
@@ -2734,6 +2945,7 @@
       else if (state.agent.open && state.agent.bannerExpanded) { state.agent.bannerExpanded = false; updateAgentBanner(); }
       else if (state.agent.open) closeAgent();
     });
+    bindBrowseEvents();
     bindNewsEvents();
     bindAgentEvents();
     bindReplayEvents();
@@ -2829,6 +3041,17 @@
     renderDrawings: renderDrawings,
     overlays: function () { var m = {}; overlayEntries.forEach(function (g) { m[g.id] = g.entries.map(function (e) { return e.s; }); }); return m; },
     subs: function () { var m = {}; Object.keys(subEntries).forEach(function (id) { m[id] = subEntries[id].map(function (e) { return e.s; }); }); return m; },
+    openBrowse: openBrowse,
+    closeBrowse: closeBrowse,
+    loadPopular: loadPopular,
+    loadFullList: loadFullList,
+    browse: function () {
+      return {
+        open: state.browse.open, query: state.browse.query, shown: state.browse.shown,
+        total: browseMatch(state.browse.query).length, dir: state.symbolDirectory.length,
+        popular: state.symbolPopular.length, datalist: ($('lab-symbols') ? $('lab-symbols').options.length : 0)
+      };
+    },
     snapshot: function () {
       return {
         market: state.market, symbol: state.symbol, interval: state.interval, loading: state.loading,
