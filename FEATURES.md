@@ -1064,3 +1064,43 @@ GitHub 的 `tag` push 事件用的是**該 tag commit 裡的 workflow 檔案**�
   檔案存在、有 schedule 與 workflow_dispatch 觸發、會呼叫判定腳本、有 contents: write 權限、
   取用 default branch 的原始碼、**v3.11.20 的 workflow 確實沒有 `--latest=false`（缺口存在）**
 - 完整回歸：`REGRESSION_FILES=40 FAILED_FILES=0`
+## 一鍵更新（3.11.25）
+
+### 目標
+比照 KCODE 智圖的「設定 → 更新」：程式自己去抓 GitHub 最新版 Releases 並套用升級，
+使用者不必自己去發布頁下載安裝檔。
+
+### 流程
+1. **檢查**：`GET /api/update/check` → GitHub Releases API（`/releases?per_page=20`）→
+   排除 draft 與 prerelease → 取**版本序最高**的一版 → 找到對應的 MSI 資產（名稱與版本相符者優先）。
+2. **下載**：背景下載到 `data\updates\`，前端輪詢 `/api/update/status` 看進度。
+3. **驗證**：比對 GitHub 提供的 `digest`（`sha256:…`）與檔案大小；**不符就刪檔中止**。
+4. **安裝**：`update-helper.ps1` 等本機服務的行程結束 → `msiexec /i … /qn /norestart` →
+   成功後自動重新啟動程式。
+5. **結果**：helper 把結果寫進 `data\updates\update-result.json`，下次開啟時前端顯示「已更新到 vX」。
+
+### 安全設計
+- 下載網址限 https，主機須在 github.com／objects.githubusercontent.com／release-assets.githubusercontent.com／*.githubusercontent.com 白名單內；下載後再檢查重新導向後的網址。
+- 檔名去掉開頭的點（`..` 會跳出路徑），並斷言目標路徑仍在更新資料夾內。
+- 安裝前再驗一次 SHA-256（等待期間檔案可能被替換）。
+- API 必須帶 `x-mcode-update: 1` 標頭（跨站頁面過不了 CORS 預檢）；POST 另需同源 Origin 與 JSON content-type（沿用既有守門）。
+- 狀態回應不外洩本機路徑。
+
+### 為什麼升級輔助程式用 PowerShell 而不是 node
+node.exe 還在執行時，Windows Installer 無法覆蓋 `runtime\node.exe`，會以「檔案正在使用」失敗。
+powershell.exe 是系統程式，不在安裝包內、不受升級影響，所以由它等待服務結束後再執行 msiexec。
+輔助程式本身會先複製到 `data\updates\`（MSI 不覆蓋 data，使用者的資料不受影響）。
+
+### 使用者資料不會被動
+升級是 MSI 覆蓋安裝（`MajorUpgrade`），`data\` 目錄沒有被宣告任何檔案、也沒有清除動作
+→ 警示、模擬交易、帳戶、設定全部保留。
+
+### 測試
+- `tests/test_updater.mjs`（新增，40 項）：版本序用數字比較、網址白名單、檔名與路徑安全、
+  **下載後 SHA-256 與大小不符就刪檔中止**、開發／停用模式零對外請求、缺少 SHA-256 不安裝、
+  已是最新時不下載、安裝以 PowerShell 啟動且輔助程式複製到更新資料夾
+- `tests/browser_update.mjs`（新增，12 項）：更新按鈕掛在既有工具列、面板開啟並顯示版本、
+  停用時說明原因、**沒有 `x-mcode-update` 標頭的請求被拒（403）**、狀態端點不外洩本機路徑
+- `tests/test_installer_modules.mjs` 新增：更新機制需要的檔案（`updater.mjs`、`update-helper.ps1`、
+  `public/update.js`、`public/update.css`）都必須進安裝包
+- 完整回歸：`REGRESSION_FILES=42 FAILED_FILES=0`

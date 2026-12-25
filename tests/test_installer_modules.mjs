@@ -57,6 +57,17 @@ try {
 
   // 新增的雲端模組必須在包內
   check('cloud-client.mjs 會進入安裝包', staged.includes('cloud-client.mjs'), staged.join(','));
+
+  // 一鍵更新需要的檔案也要一起打包：少了任何一個，升級流程就會壞掉
+  // （update-helper.ps1 沒有就裝不了、public/update.js 沒有就沒有更新按鈕）。
+  const updateFiles = ['update-helper.ps1', 'updater.mjs', 'public/update.js', 'public/update.css'];
+  const missingUpdate = updateFiles.filter((f) => {
+    const base = f.split('/').pop();
+    const dir = f.split('/')[0];
+    if (excludedFiles.includes(base) || excludedDirs.includes(dir)) return true;
+    return !existsSync(join(ROOT, f));
+  });
+  check('更新機制需要的檔案都會進入安裝包', missingUpdate.length === 0, missingUpdate.join(','));
 } catch (error) {
   console.log('TEST ERROR', error && (error.stack || error));
   out.push(['FAIL', 'exception', String(error)]);

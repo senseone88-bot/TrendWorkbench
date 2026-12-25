@@ -16,6 +16,7 @@ import { createSymbolDirectory } from './symbols.mjs';
 import { getNews } from './news.mjs';
 import { createAgentService } from './agent.mjs';
 import { createCloudClient } from './cloud-client.mjs';
+import { createUpdater } from './updater.mjs';
 
 // Market adapters perform no requests at module load. Configure the existing
 // user network route before starting the listener or making any market request.
@@ -56,6 +57,9 @@ const symbols=createSymbolDirectory({dataDir:featureDataDir});
 const agent=createAgentService({dataDir:featureDataDir});
 // 雲端可插拔地基（階段 0）：預設完全本機，mode=local 時不會對雲端發出任何請求。
 const cloud=createCloudClient({dataDir:featureDataDir});
+// 一鍵更新：查 GitHub Releases → 下載 → SHA-256 驗證 → 靜默安裝 → 自動重新啟動。
+// TREND_UPDATE_DISABLED=1 可完全停用（開發與測試用）。
+const updater=createUpdater({dataDir:featureDataDir,appRoot,disabled:process.env.TREND_UPDATE_DISABLED==='1'});
 // 警示歸屬：交給雲端排程時本機不重複觸發，避免同一條件發兩次通知。
 // 階段 0 的 alertsOwner 固定為 local，因此本機警示行為與未加入雲端時完全相同。
 if(cloud.status().alertsOwner!=='cloud')alerts.start();
@@ -141,7 +145,7 @@ const server=http.createServer(async(req,res)=>{
   // using the desktop service and its locally configured data feeds.
   if(![`127.0.0.1:${port}`,`localhost:${port}`].includes(req.headers.host||''))return json(res,403,{error:'Local host only'});
   if(req.headers.origin&&![origin,`http://localhost:${port}`].includes(req.headers.origin))return json(res,403,{error:'Local origin only'});
-  const featurePath=/^\/api\/(?:alerts|notify|paper|agent|quant|symbols)(?:\/|$)/.test((req.url||'').split('?')[0]);
+  const featurePath=/^\/api\/(?:alerts|notify|paper|agent|quant|symbols|update)(?:\/|$)/.test((req.url||'').split('?')[0]);
   if(req.method!=='GET'&&req.method!=='HEAD'&&!featurePath)return json(res,405,{error:'Read-only endpoint'});
   if(featurePath&&['POST','PATCH','PUT','DELETE'].includes(req.method)){
     if(!req.headers.origin||![origin,'http://localhost:'+port].includes(req.headers.origin))return json(res,403,{error:'Local origin required'});
@@ -151,7 +155,7 @@ const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url||'/',origin);
     // 記錄活動時間：頁面切換的空檔不應讓服務結束（/health 由啟動器輪詢，不列入）
     if(url.pathname!=='/health'){ touchActivity(); scheduleIdleExit(); }
-    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.11.24',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
+    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.11.25',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
     if(url.pathname==='/session'){
       if(req.method!=='GET')return json(res,405,{error:'GET required'});
       const fetchSite=req.headers['sec-fetch-site'];
@@ -217,6 +221,38 @@ const server=http.createServer(async(req,res)=>{
       // 唯讀：雲端功能的狀態檢視。不在寫入白名單內，POST 一律 405。
       if(req.method!=='GET'&&req.method!=='HEAD')return json(res,405,{error:'Read-only endpoint'});
       return json(res,200,cloud.status());
+    }
+    if(url.pathname.startsWith('/api/update')){
+      // 一鍵更新：只接受帶 x-mcode-update 標頭的本機 UI 請求（跨站頁面過不了 CORS 預檢）。
+      const fetchSite=req.headers['sec-fetch-site'];
+      if(fetchSite&&!['same-origin','none'].includes(fetchSite))return json(res,403,{error:'Local origin only'});
+      if(req.headers['x-mcode-update']!=='1')return json(res,403,{error:'Update request requires the x-mcode-update header'});
+      if(url.pathname==='/api/update/check'){
+        if(req.method!=='GET'&&req.method!=='HEAD')return json(res,405,{error:'GET required'});
+        try{return json(res,200,await updater.check());}catch(error){return json(res,502,{error:(error&&error.message)||'無法檢查更新'});}
+      }
+      if(url.pathname==='/api/update/status'){
+        if(req.method!=='GET'&&req.method!=='HEAD')return json(res,405,{error:'GET required'});
+        return json(res,200,updater.status());
+      }
+      if(url.pathname==='/api/update/result'){
+        if(req.method!=='GET'&&req.method!=='HEAD')return json(res,405,{error:'GET required'});
+        return json(res,200,updater.readResult());
+      }
+      if(url.pathname==='/api/update/download'){
+        if(req.method!=='POST')return json(res,405,{error:'POST required'});
+        try{return json(res,200,await updater.startDownload());}catch(error){return json(res,409,{error:(error&&error.message)||'無法開始下載'});}
+      }
+      if(url.pathname==='/api/update/install'){
+        if(req.method!=='POST')return json(res,405,{error:'POST required'});
+        let result;
+        try{result=updater.install();}catch(error){return json(res,409,{error:(error&&error.message)||'無法開始安裝'});}
+        // 先讓前端收到回應（顯示「即將關閉並更新」），再結束服務。
+        // 安裝由 update-helper.ps1 接手：等本行程結束後執行 msiexec，再自動重新啟動程式。
+        setTimeout(()=>{try{process.exit(0);}catch(e){}},1500);
+        return json(res,200,result);
+      }
+      return json(res,404,{error:'Unknown update endpoint'});
     }
     if(/^\/api\/(?:alerts|notify|paper|agent|quant|symbols)(?:\/|$)/.test(url.pathname)){
       try {

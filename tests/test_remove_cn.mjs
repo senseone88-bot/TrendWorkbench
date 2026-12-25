@@ -37,7 +37,8 @@ try{
   check('no A股 tab/button', !tabs.some(t=>t.includes('A股')), tabs.join(' | ').slice(0,160));
   check('no A股 text in initial UI', !body.includes('A股') && !body.includes('貴州茅台'), body.split('\n').filter(x=>/加密貨幣 ·|美股|港股|台股/.test(x)).slice(0,3).join(' | ').slice(0,160));
   check('footer has 台股 no A股', body.includes('台股') && /大宗商品/.test(body) && !/A股/.test(body));
-  check('enhance dock still injected (5 buttons incl. lab link)', await ev('document.querySelectorAll("#tw-enhance-dock .twe-dock-btn").length')===5);
+  // 工具列自 3.11.25 起多一顆「⟳ 更新」按鈕（共 6 顆）。
+  check('enhance dock still injected (6 buttons incl. lab link and update)', await ev('document.querySelectorAll("#tw-enhance-dock .twe-dock-btn").length')===6);
   // saved watchlist containing legacy cn item must be filtered on reload
   await ev('localStorage.setItem("chan-watchlist-v1", JSON.stringify([{id:"cn:600519.SH",market:"cn",symbol:"600519.SH",name:"貴州茅台",exchange:"上交所",currency:"CNY"},{id:"tw:2330.TW",market:"tw",symbol:"2330.TW",name:"台積電",exchange:"TWSE",currency:"TWD"}])); location.reload();');
   await delay(4500);
