@@ -34,10 +34,22 @@ try {
   ev = async expr => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result?.value; };
   waitEval = async (expr, ok, tries=80, ms=300) => { let v=null; for (let i=0;i<tries;i++){ await delay(ms); try { v = await ev(expr); } catch {} if (ok(v)) return v; } return v; };
 
-  await waitEval('window.__lwLab && __lwLab.snapshot()', v => v && v.candles > 0 && !v.loading, 90, 500);
-  const base0 = await ev('({ candles: __lwLab.state.candles.length, barHidden: document.getElementById("lab-replay-bar").hidden, future: __lwLab.snapshot().futureBars, main: __lwLab.series.main.data().length, sym: __lwLab.state.symbol })');
+  await waitEval('window.__lwLab && __lwLab.snapshot()', v => v && v.candles > 0 && !v.loading, 60, 500);
+  // 上游行情偶爾逾時或限流：最多重試 3 次載入，確認真的有 K 線才往下驗證
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const st = await ev('({ c: __lwLab.state.candles.length, l: __lwLab.state.loading, e: __lwLab.state.errors.slice() })');
+    if (st && st.c > 0) break;
+    console.log('RELOAD_TRY ' + (attempt + 1) + ' ' + JSON.stringify(st));
+    await ev('__lwLab.loadCandles()');
+    await waitEval('__lwLab.state.candles.length > 0 && !__lwLab.state.loading', v => v === true, 60, 500);
+  }
+  const base0 = await ev('({ candles: __lwLab.state.candles.length, barHidden: document.getElementById("lab-replay-bar").hidden, future: __lwLab.snapshot().futureBars, main: __lwLab.series.main.data().length, sym: __lwLab.state.symbol, errors: __lwLab.state.errors.slice() })');
   console.log('BASE', JSON.stringify(base0));
   check('K 線載入後回放工具列可見', base0 && base0.candles > 50 && base0.barHidden === false, JSON.stringify(base0));
+  if (!(base0 && base0.candles > 50)) {
+    check('上游行情有回應（回放測試的前提）', false, 'K 線未載入：' + JSON.stringify(base0));
+    throw new Error('上游行情未回應，無法驗證回放功能。');
+  }
 
   // ---- 1) 進入回放：顯示視窗裁切到游標位置 ----
   await ev('__lwLab.replaySetIndex(50)');

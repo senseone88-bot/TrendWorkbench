@@ -1545,6 +1545,16 @@
   }
   function renderAll() {
     var list = visibleCandles();
+    // 沒有 K 線時直接清空畫面：指標計算需要至少 1 根 K 線，
+    // 少了這個保護會在「載入完成前按了回到最新」時讓 fibArrays 取到 undefined 而中斷整頁。
+    if (!list.length) {
+      state.indicators = null;
+      state.futureTimes = [];
+      try { S.main.setData([]); } catch (errE) { recordSeriesError('main', errE); }
+      if (S.future) { try { S.future.setData([]); } catch (errF) { recordSeriesError('future', errF); } }
+      replayUpdateUI();
+      return;
+    }
     var ind = IND.computeIndicators(list, { intraday: !!INTRADAY[state.interval] });
     state.indicators = ind;
     var p = palette();
