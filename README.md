@@ -1,3 +1,4 @@
+<img width="1328" height="976" alt="Snipaste_2026-12-26_03-18-51" src="https://github.com/user-attachments/assets/044f2f1a-c811-438d-8843-ec983fe27eb1" />
 # 趨勢交易分析工具 · Trend Workbench
 
 > Windows 桌面端的**本地優先**看盤與交易研究工作台。多市場 K 線、50 組技術指標、15 種畫線工具、AI 圖表智能體、風控閘門模擬交易，以及一套「誠實回測 + 三關晉升」的策略驗證機制。
