@@ -880,6 +880,7 @@
   --chart-segment-tint: #fcf4dc;
   --chart-support: #3b6c80;
   --chart-vwap: #6943a4;
+  --chart-btc-dfv: #0f8f7f;
   --chart-macd-fast: #996016;
   --chart-macd-slow: #355e9b;
   --chart-cross-line: #4a6070;
@@ -1303,6 +1304,7 @@ html[data-workbench-theme="tradingview"] {
   --bench-button-ink: #fff;
   --bench-support: #8fc4de;
   --bench-vwap: #c897ff;
+  --bench-btc-dfv: #3ddbd0;
   --bench-up-badge: #12695c;
   --bench-down-badge: #a63a44;
   --bench-cross-bg: #414b5e;
@@ -1336,6 +1338,7 @@ html[data-workbench-theme="parchment"] {
   --bench-button-ink: #fffaf0;
   --bench-support: #486b68;
   --bench-vwap: #805087;
+  --bench-btc-dfv: #0f8f7f;
   --bench-up-badge: #29634e;
   --bench-down-badge: #9c3c38;
   --bench-cross-bg: #564638;
@@ -1369,6 +1372,7 @@ html[data-workbench-theme="glacier"] {
   --bench-button-ink: white;
   --bench-support: #2d657c;
   --bench-vwap: #755399;
+  --bench-btc-dfv: #0f8f7f;
   --bench-up-badge: #006955;
   --bench-down-badge: #a12e4d;
   --bench-cross-bg: #2f465e;
@@ -1402,6 +1406,7 @@ html[data-workbench-theme="amethyst"] {
   --bench-button-ink: #24182d;
   --bench-support: #a2c4cf;
   --bench-vwap: #d3a3ed;
+  --bench-btc-dfv: #4fd1c5;
   --bench-up-badge: #2b695e;
   --bench-down-badge: #873e59;
   --bench-cross-bg: #594a64;
@@ -1461,6 +1466,7 @@ html[data-workbench-theme]:not([data-workbench-theme="mint"]) .trading-chart {
   --chart-segment-tint: var(--gold-bg);
   --chart-support: var(--bench-support);
   --chart-vwap: var(--bench-vwap);
+  --chart-btc-dfv: var(--bench-btc-dfv);
   --chart-macd-fast: var(--gold);
   --chart-macd-slow: var(--blue);
   --chart-cross-line: var(--secondary);
@@ -2549,6 +2555,7 @@ html[data-workbench-theme="aurora"] {
   --bench-button-ink: #041527;
   --bench-support: #8dcfff;
   --bench-vwap: #bc98ff;
+  --bench-btc-dfv: #5fe3d0;
   --bench-up-badge: #087864;
   --bench-down-badge: #af2f4e;
   --bench-cross-bg: #284361;

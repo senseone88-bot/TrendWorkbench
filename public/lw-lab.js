@@ -118,6 +118,35 @@
     { id: 'tv_rsi_div', label: 'RSI 背離指標(14)', stretch: 0.26 }
   ];
 
+  // BTC_DFV 的參數預設值與合法範圍（與 market-data.mjs 的 clamp 規則對齊）。
+  var DFV_PARAM_LIMITS = {
+    sigma: { min: 0, max: 0.9, fallback: 0.15 },
+    maxDeduction: { min: 0, max: 50, fallback: 10 },
+    smoothLength: { min: 1, max: 90, fallback: 5 },
+    zoneWidth: { min: 0, max: 50, fallback: 10 }
+  };
+  function defaultDfvParams() {
+    return { mode: '穩健模型', transferPeriod: '近365天', sigma: 0.15, maxDeduction: 10, smoothLength: 5, zoneWidth: 10 };
+  }
+  function clampDfvNumber(key, value) {
+    var lim = DFV_PARAM_LIMITS[key];
+    var n = Number(value);
+    if (!Number.isFinite(n)) return lim.fallback;
+    if (n < lim.min) return lim.min;
+    if (n > lim.max) return lim.max;
+    return key === 'smoothLength' ? Math.round(n) : n;
+  }
+  function normalizeDfvParams(saved) {
+    var out = defaultDfvParams();
+    if (saved && typeof saved === 'object') {
+      if (saved.mode === '成本模型' || saved.mode === '穩健模型') out.mode = saved.mode;
+      if (saved.transferPeriod === '全歷史' || saved.transferPeriod === '近365天') out.transferPeriod = saved.transferPeriod;
+      Object.keys(DFV_PARAM_LIMITS).forEach(function (k) {
+        if (saved[k] !== undefined && saved[k] !== null && saved[k] !== '') out[k] = clampDfvNumber(k, saved[k]);
+      });
+    }
+    return out;
+  }
   function defaultShow() {
     var o = { live: true };
     OVERLAYS.forEach(function (d) { o[d.id] = !!d.on; });
@@ -151,6 +180,8 @@
     // 完整標的清單瀏覽面板（3.11.21）：資料來源為完整清單本身，不受 datalist 縮窄影響
     browse: { open: false, query: '', shown: 0, rows: [], remote: false, remoteRows: null },
     show: defaultShow(), indPanelOpen: false,
+    // BTC_DFV 可調參數（3.11.33）：與伺服器 /api/btc-dfv 的夾邊界規則一致。
+    btcDfvParams: defaultDfvParams(),
     // K 線回放（3.11.16）：只裁切「顯示用視窗」，原始 K 線資料完全不動
     replay: { active: false, index: 0, playing: false, speed: 1, timer: null },
     news: { open: false, loading: false, seq: 0, keyword: '', items: [], sources: [], fetchedAt: '', cached: false, stale: false, staleReason: '', timer: null },
@@ -164,6 +195,7 @@
       if (p && typeof p === 'object') {
         if (p.symbols && typeof p.symbols === 'object') state.symbols = p.symbols;
         if (p.show) state.show = normalizeShow(p.show);
+        if (p.btcDfvParams) state.btcDfvParams = normalizeDfvParams(p.btcDfvParams);
         if (typeof p.interval === 'string' && ALL_INTERVALS.indexOf(p.interval) >= 0) state.interval = p.interval;
         if (typeof p.market === 'string' && MARKETS.some(function (m) { return m.id === p.market; })) state.market = p.market;
       }
@@ -171,7 +203,7 @@
   }
   function savePrefs() {
     try {
-      localStorage.setItem(LS_PREFS, JSON.stringify({ market: state.market, interval: state.interval, symbols: state.symbols, show: state.show }));
+      localStorage.setItem(LS_PREFS, JSON.stringify({ market: state.market, interval: state.interval, symbols: state.symbols, show: state.show, btcDfvParams: state.btcDfvParams }));
     } catch (e) {}
   }
   function redUpEnabled() { try { return localStorage.getItem(LS_RED_UP) !== '0'; } catch (e) { return true; } }
@@ -698,6 +730,7 @@
     var ovTitle = $('lab-ind-overlays-title'); if (ovTitle) ovTitle.textContent = '主圖疊加（' + OVERLAYS.length + '）';
     var subTitle = $('lab-ind-subs-title'); if (subTitle) subTitle.textContent = '副圖窗格（' + SUBS.length + '）';
     var live = $('lab-live-info'); if (live) { live.className = liveClass(); live.textContent = liveText(); }
+    var dfvGroup = $('lab-dfv-group'); if (dfvGroup) dfvGroup.hidden = !state.show.btc_dfv;
   }
   function buildIndicatorPanel() {
     var over = $('lab-ind-overlays'), subs = $('lab-ind-subs');
@@ -711,8 +744,55 @@
       label.appendChild(cb); label.appendChild(span); host.appendChild(label);
     }
     OVERLAYS.forEach(function (d) { make(d, over); });
+    bindDfvParamPanel();
     SUBS.forEach(function (d) { make(d, subs); });
     updateIndicatorUI();
+  }
+  // BTC_DFV 參數表單：讀取欄位、夾邊界、套用後重新向伺服器索取。
+  function syncDfvParamPanel() {
+    var p = normalizeDfvParams(state.btcDfvParams);
+    var map = { 'lab-dfv-mode': 'mode', 'lab-dfv-period': 'transferPeriod', 'lab-dfv-sigma': 'sigma', 'lab-dfv-maxdeduction': 'maxDeduction', 'lab-dfv-smooth': 'smoothLength', 'lab-dfv-zone': 'zoneWidth' };
+    Object.keys(map).forEach(function (id) {
+      var el = $(id); if (el) el.value = String(p[map[id]]);
+    });
+  }
+  function readDfvParamPanel() {
+    var p = defaultDfvParams();
+    var mode = $('lab-dfv-mode'), period = $('lab-dfv-period');
+    if (mode) p.mode = mode.value === '成本模型' ? '成本模型' : '穩健模型';
+    if (period) p.transferPeriod = period.value === '全歷史' ? '全歷史' : '近365天';
+    Object.keys(DFV_PARAM_LIMITS).forEach(function (k) {
+      var el = $('lab-dfv-' + (k === 'maxDeduction' ? 'maxdeduction' : k === 'smoothLength' ? 'smooth' : k === 'zoneWidth' ? 'zone' : k));
+      if (el) p[k] = clampDfvNumber(k, el.value);
+    });
+    return normalizeDfvParams(p);
+  }
+  function setDfvHint(text, isErr) {
+    var el = $('lab-dfv-hint'); if (!el) return;
+    el.textContent = text || ''; el.className = 'lab-dfv-hint' + (isErr ? ' err' : '');
+  }
+  function bindDfvParamPanel() {
+    var applyBtn = $('lab-dfv-apply'), defaultBtn = $('lab-dfv-default');
+    if (!applyBtn || !defaultBtn) return;
+    applyBtn.addEventListener('click', function () {
+      state.btcDfvParams = readDfvParamPanel();
+      savePrefs();
+      syncDfvParamPanel();
+      state.btcDfv = null; state.btcDfvError = '';
+      if (!state.show.btc_dfv) { setDfvHint('請先勾選 BTC_DFV 指標', true); return; }
+      setDfvHint('已套用，重新載入估值…', false);
+      loadBtcDfv();
+    });
+    defaultBtn.addEventListener('click', function () {
+      state.btcDfvParams = defaultDfvParams();
+      savePrefs();
+      syncDfvParamPanel();
+      state.btcDfv = null; state.btcDfvError = '';
+      if (!state.show.btc_dfv) { setDfvHint('已還原預設（勾選 BTC_DFV 後生效）', false); return; }
+      setDfvHint('已還原預設，重新載入估值…', false);
+      loadBtcDfv();
+    });
+    syncDfvParamPanel();
   }
   function syncIndicatorChecks() {
     var boxes = document.querySelectorAll('#lab-ind-panel input[data-ind]');
@@ -733,7 +813,12 @@
         });
       }
       if (id === 'range_extremes' && on) updateRangeExtremes();
-      if (id === 'btc_dfv') { if (on && !state.btcDfv && !state.btcDfvError) loadBtcDfv(); refreshBtcDfvMessage(); }
+      if (id === 'btc_dfv') {
+        if (on && !state.btcDfv && !state.btcDfvError) loadBtcDfv();
+        if (on) syncDfvParamPanel();
+        setDfvHint('', false);
+        refreshBtcDfvMessage();
+      }
       applyMarkers();
     } else if (isSub) {
       rebuildSubPanes();
@@ -1470,7 +1555,15 @@
     if (!isBtcSymbol()) { state.btcDfv = null; state.btcDfvError = ''; refreshBtcDfvMessage(); return; }
     var token = state.token;
     var from = state.candles.length ? Math.floor(state.candles[0].time) : 0;
-    var q = '/api/btc-dfv?mode=' + encodeURIComponent('穩健模型') + '&sigma=0.15&maxDeduction=10&transferPeriod=' + encodeURIComponent('近365天') + '&smoothLength=5&zoneWidth=10&from=' + from;
+    var p = normalizeDfvParams(state.btcDfvParams);
+    state.btcDfvParams = p;
+    var q = '/api/btc-dfv?mode=' + encodeURIComponent(p.mode) +
+      '&sigma=' + encodeURIComponent(p.sigma) +
+      '&maxDeduction=' + encodeURIComponent(p.maxDeduction) +
+      '&transferPeriod=' + encodeURIComponent(p.transferPeriod) +
+      '&smoothLength=' + encodeURIComponent(p.smoothLength) +
+      '&zoneWidth=' + encodeURIComponent(p.zoneWidth) +
+      '&from=' + from;
     getJson(q, 45000).then(function (data) {
       if (token !== state.token) return;
       state.btcDfv = data;
@@ -3072,6 +3165,8 @@
     get chart() { return chart; },
     series: S,
     OVERLAYS: OVERLAYS,
+    btcDfvParams: function () { return normalizeDfvParams(state.btcDfvParams); },
+    defaultDfvParams: defaultDfvParams,
     SUBS: SUBS,
     computeIndicators: IND.computeIndicators,
     normalizeCandles: normalizeCandles,

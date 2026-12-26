@@ -22,7 +22,8 @@ export const LIST = [
   'test_release_latest.mjs', 'test_updater.mjs', 'test_update_helper_launch.mjs', 'browser_update.mjs',
   'test_crypto_live_quote.mjs', 'browser_lw_lab_crypto_live.mjs',
   'browser_alert_events_clear.mjs',
-  'test_btc_dfv.mjs', 'browser_lw_lab_btc_dfv.mjs'
+  'test_btc_dfv.mjs', 'test_btc_dfv_sources.mjs',
+  'browser_lw_lab_btc_dfv.mjs', 'browser_lw_lab_btc_dfv_params.mjs', 'browser_main_btc_dfv.mjs'
 ];
 
 const filter = process.argv[2] || '';

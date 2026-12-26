@@ -5189,9 +5189,19 @@ async function cnSinaCandles(symbol, interval, limit, archive = false) {
 //              與 TxVolUSD（全網路交易輸出值總和）定義不同，屬近似；該來源也可能落後數日，
 //              落後天數會一併計算、回報並顯示在介面上。
 // 若環境變數 BTC_DFV_COINMETRICS_KEY 有值，改用付費層級的精確 CapRealUSD／TxVolUSD。
+// 轉移價值備援來源的顯示名稱（3.11.33）。
+const TRANSFER_SOURCE_LABELS = {
+  "blockchain-usd": "api.blockchain.info 美元計價",
+  "blockchain-com-usd": "api.blockchain.com 美元計價",
+  "blockchain-btc": "api.blockchain.info 比特幣計價 × PriceUSD",
+  "blockchain-com-btc": "api.blockchain.com 比特幣計價 × PriceUSD",
+  "coinmetrics-txvol": "CoinMetrics TxVolUSD（精確）"
+};
 const BTC_DFV_MAX_SUPPLY = 21000000;
 const BTC_DFV_DAY_SECONDS = 86400;
 const BTC_DFV_ROLLING_DAYS = 365;
+// 至少要抓到「365 日轉移視窗 + 最長 90 日平滑 + 緩衝」，否則穩健模型永遠湊不齊視窗。
+const BTC_DFV_MIN_HISTORY_DAYS = 500;
 const BTC_DFV_MODE_ROBUST = "穩健模型";
 const BTC_DFV_MODE_COST = "成本模型";
 const BTC_DFV_PERIOD_ROLLING = "近365天";
@@ -5210,7 +5220,24 @@ function createBtcDfvClient(fetcher = (url, init) => fetch(url, init), now = Dat
   const rawCache = new Map();
   let lastGood = null;
   const COINMETRICS_BASE = "https://community-api.coinmetrics.io/v4";
-  const TRANSFER_VOLUME_URL = "https://api.blockchain.info/charts/estimated-transaction-volume-usd?timespan=2years&format=json&sampled=false";
+  // 付費層級的精確指標（CapRealUSD／TxVolUSD）只有 api.coinmetrics.io 提供；
+  // 社群層即使帶了 api_key 也一律回 403（實測），所以有金鑰時必須換 host。
+  const COINMETRICS_PAID_BASE = "https://api.coinmetrics.io/v4";
+  // 轉移價值的備援來源鏈（3.11.33）：blockchain.com 的該端點在實測中頻繁回 502/503，
+  // 因此改成「多網域 × 多計價單位」候選依序嘗試，任一成功即採用：
+  //   1. estimated-transaction-volume-usd（美元計價，直接可用）
+  //   2. estimated-transaction-volume（比特幣計價，× CoinMetrics 社群層 PriceUSD 換算美元）
+  // api.blockchain.info 與 api.blockchain.com 是同一服務的不同網域，失敗模式不完全重疊。
+  const TRANSFER_VOLUME_SOURCES = [
+    { id: "blockchain-usd", host: "https://api.blockchain.info", chart: "estimated-transaction-volume-usd", usd: true },
+    { id: "blockchain-com-usd", host: "https://api.blockchain.com", chart: "estimated-transaction-volume-usd", usd: true },
+    { id: "blockchain-btc", host: "https://api.blockchain.info", chart: "estimated-transaction-volume", usd: false },
+    { id: "blockchain-com-btc", host: "https://api.blockchain.com", chart: "estimated-transaction-volume", usd: false }
+  ];
+  // 備援鏈的時間預算（3.11.33）：每個候選 8 秒、整條鏈最多 25 秒。
+  // 沒有預算時四個候選各逾時 20 秒，實測會讓 /api/btc-dfv 冷啟動拖到 54.8 秒。
+  const TRANSFER_CANDIDATE_TIMEOUT_MS = 8000;
+  const TRANSFER_CHAIN_BUDGET_MS = 25000;
 
   function dayOf(seconds) { return Math.floor(Number(seconds) / BTC_DFV_DAY_SECONDS) * BTC_DFV_DAY_SECONDS; }
   function dayOfIso(iso) {
@@ -5218,9 +5245,9 @@ function createBtcDfvClient(fetcher = (url, init) => fetch(url, init), now = Dat
     if (!m) return null;
     return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 1000;
   }
-  async function getJson(url, label) {
+  async function getJson(url, label, timeoutMs = 20000) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetcher(url, { signal: controller.signal, credentials: "omit", headers: { Accept: "application/json" } });
       if (!response.ok) throw new MarketError(label + " 回傳 HTTP " + response.status + "。", response.status === 404 ? 404 : 502, response.status);
@@ -5232,34 +5259,68 @@ function createBtcDfvClient(fetcher = (url, init) => fetch(url, init), now = Dat
     } finally { clearTimeout(timer); }
   }
   // CoinMetrics 社群 API 會分頁（預設每頁 100 筆），必須跟著 next_page_url 走完。
-  async function fetchCoinMetricsRows(metrics, apiKey, historyDays) {
+  async function fetchCoinMetricsRows(metrics, apiKey, historyDays, timeoutMs = 20000) {
     const rows = [];
     const startTime = new Date(now() - historyDays * BTC_DFV_DAY_SECONDS * 1000).toISOString().slice(0, 10);
-    let url = COINMETRICS_BASE + "/timeseries/asset-metrics?assets=btc&metrics=" + metrics + "&frequency=1d&start_time=" + startTime + "&page_size=1000";
+    let url = (apiKey ? COINMETRICS_PAID_BASE : COINMETRICS_BASE) + "/timeseries/asset-metrics?assets=btc&metrics=" + metrics + "&frequency=1d&start_time=" + startTime + "&page_size=1000";
     if (apiKey) url += "&api_key=" + encodeURIComponent(apiKey);
     let guard = 0;
     while (url && guard++ < 12) {
-      const payload = await getJson(url, "CoinMetrics");
+      const payload = await getJson(url, "CoinMetrics", timeoutMs);
       if (Array.isArray(payload?.data)) for (const row of payload.data) rows.push(row);
       url = typeof payload?.next_page_url === "string" && payload.next_page_url ? payload.next_page_url : null;
     }
     return rows;
   }
+  // 備援來源若回比特幣計價，需要當日美元價格換算；PriceUSD 在 CoinMetrics 社群層可用。
+  async function loadDailyPrices(historyDays, timeoutMs = 20000) {
+    const prices = new Map();
+    try {
+      const rows = await fetchCoinMetricsRows("PriceUSD", "", historyDays, timeoutMs);
+      for (const row of rows) {
+        const day = dayOfIso(row.time);
+        const p = Number(row.PriceUSD);
+        if (day != null && Number.isFinite(p) && p > 0) prices.set(day, p);
+      }
+    } catch (error) { /* 沒有價格就無法換算，該來源視為不可用 */ }
+    return prices;
+  }
+
+  // 同一份原始資料的並發請求共用一次上游抓取：主工作台載入歷史時會連發多個不同 from= 的請求，
+  // 沒有去重的話會同時打四條備援鏈、把上游拖慢甚至全部逾時（3.11.33 實測）。
+  const rawInflight = new Map();
   async function loadRaw(historyDays) {
     const key = "raw:" + historyDays;
     const hit = rawCache.get(key);
     if (hit && hit.expires > now()) return hit.value;
+    const pending = rawInflight.get(key);
+    if (pending) return pending;
+    const task = loadRawFromUpstream(historyDays, key);
+    rawInflight.set(key, task);
+    try { return await task; } finally { rawInflight.delete(key); }
+  }
+  async function loadRawFromUpstream(historyDays, key) {
     const apiKey = String(process.env.BTC_DFV_COINMETRICS_KEY || "").trim();
-    let rows;
-    try {
-      rows = apiKey ? await fetchCoinMetricsRows("CapRealUSD,TxVolUSD", apiKey, historyDays) : await fetchCoinMetricsRows("CapMrktCurUSD,CapMVRVCur", "", historyDays);
-    } catch (error) {
-      if (lastGood) return lastGood.value;
-      throw error;
-    }
-    const exact = Boolean(apiKey) && rows.some((row) => Number.isFinite(Number(row.CapRealUSD)));
     const realized = new Map();
     const transfer = new Map();
+    // 金鑰優先（3.11.33）：先試付費層級的精確 CapRealUSD／TxVolUSD；
+    // 抓失敗或回不出 CapRealUSD 時退回社群層還原，不因金鑰失效就讓整個指標掛掉。
+    let rows = null;
+    let exact = false;
+    if (apiKey) {
+      try {
+        const paid = await fetchCoinMetricsRows("CapRealUSD,TxVolUSD", apiKey, historyDays);
+        if (paid.some((row) => Number.isFinite(Number(row.CapRealUSD)))) { rows = paid; exact = true; }
+      } catch (error) { rows = null; exact = false; }
+    }
+    if (!exact) {
+      try {
+        rows = await fetchCoinMetricsRows("CapMrktCurUSD,CapMVRVCur", "", historyDays);
+      } catch (error) {
+        if (lastGood) return lastGood.value;
+        throw error;
+      }
+    }
     for (const row of rows) {
       const day = dayOfIso(row.time);
       if (day == null) continue;
@@ -5274,30 +5335,49 @@ function createBtcDfvClient(fetcher = (url, init) => fetch(url, init), now = Dat
         if (Number.isFinite(marketCap) && Number.isFinite(mvrv) && marketCap > 0 && mvrv > 0) realized.set(day, marketCap / mvrv);
       }
     }
+    let transferSource = exact ? "coinmetrics-txvol" : null;
     if (!exact) {
-      // 社群層沒有 TxVolUSD：改用 blockchain.com 的每日估算交易價值（近似來源）。
-      let transferOk = false;
-      for (let attempt = 0; attempt < 2 && !transferOk; attempt++) {
+      // 社群層沒有 TxVolUSD：依備援鏈依序嘗試 blockchain.com 的每日估算交易價值（近似來源）。
+      // 任一來源成功即採用；全部失敗時不拋錯——已實現市值是精確的，成本模型照常可用。
+      const chainDeadline = now() + TRANSFER_CHAIN_BUDGET_MS;
+      let priceCache = null;
+      for (const candidate of TRANSFER_VOLUME_SOURCES) {
+        if (transfer.size) break;
+        const remaining = chainDeadline - now();
+        if (remaining <= 0) break;
         try {
-        const payload = await getJson(TRANSFER_VOLUME_URL, "blockchain.com");
-        const values = Array.isArray(payload?.values) ? payload.values : [];
-        for (const item of values) {
-          const day = dayOf(item?.x);
-          const value = Number(item?.y);
-          if (!Number.isFinite(day) || !Number.isFinite(value) || value < 0) continue;
-          transfer.set(day, value);
-        }
-          transferOk = transfer.size > 0;
-        } catch (error) {
-          if (attempt === 0) await new Promise((r) => setTimeout(r, 1200));
-        }
+          const url = candidate.host + "/charts/" + candidate.chart + "?timespan=2years&format=json&sampled=false";
+          const payload = await getJson(url, "blockchain.com", Math.min(TRANSFER_CANDIDATE_TIMEOUT_MS, remaining));
+          const values = Array.isArray(payload?.values) ? payload.values : [];
+          const collected = new Map();
+          for (const item of values) {
+            const day = dayOf(item?.x);
+            const value = Number(item?.y);
+            if (!Number.isFinite(day) || !Number.isFinite(value) || value < 0) continue;
+            collected.set(day, value);
+          }
+          if (!collected.size) continue;
+          if (candidate.usd) {
+            for (const [d, v] of collected) transfer.set(d, v);
+          } else {
+            // 比特幣計價的來源要乘上當日美元價格，才與 TxVolUSD 同量綱。
+            if (!priceCache) priceCache = await loadDailyPrices(historyDays, Math.max(1000, chainDeadline - now()));
+            const prices = priceCache;
+            for (const [d, v] of collected) {
+              const p = prices.get(d);
+              if (Number.isFinite(p) && p > 0) transfer.set(d, v * p);
+            }
+          }
+          if (transfer.size) transferSource = candidate.id;
+        } catch (error) { /* 換下一個候選來源 */ }
       }
-      if (!transferOk && lastGood) {
+      if (!transfer.size && lastGood) {
         for (const [k, v] of lastGood.value.transfer) if (!transfer.has(k)) transfer.set(k, v);
+        if (lastGood.value.transferSource) transferSource = lastGood.value.transferSource;
       }
     }
     if (!realized.size) throw new MarketError("已實現市值資料無法取得，請稍後再試。", 502);
-    const value = { realized, transfer, exact, fetchedAt: now() };
+    const value = { realized, transfer, exact, transferSource, fetchedAt: now() };
     rawCache.set(key, { expires: now() + 1800000, value });
     lastGood = { value };
     return value;
@@ -5445,7 +5525,7 @@ function createBtcDfvClient(fetcher = (url, init) => fetch(url, init), now = Dat
     if (status === "確認正常" && (!last || last.floor == null || !(last.floor > 0))) status = "估值異常";
 
     if (!raw.exact) {
-      warnings.push("轉移價值採用 blockchain.com 的每日估算交易價值，與原腳本 CoinMetrics TxVolUSD 定義不同，屬近似值。");
+      warnings.push("轉移價值採用 blockchain.com 的每日估算交易價值（" + (TRANSFER_SOURCE_LABELS[raw.transferSource] || "來源不可用") + "），與原腳本 CoinMetrics TxVolUSD 定義不同，屬近似值。");
       warnings.push("已實現市值由 CoinMetrics 社群層 CapMrktCurUSD ÷ CapMVRVCur 還原，與原腳本 CapRealUSD 同源同定義。");
     }
     if (sourceLagDays > 0) {
@@ -5474,9 +5554,10 @@ function createBtcDfvClient(fetcher = (url, init) => fetch(url, init), now = Dat
       toleranceDays,
       exact: raw.exact,
       dataDays: daily.length,
+      transferSource: raw.transferSource || null,
       source: raw.exact
         ? "CoinMetrics CapRealUSD／TxVolUSD（付費層級）"
-        : "CoinMetrics 社群層 CapMrktCurUSD ÷ CapMVRVCur ＋ blockchain.com 估算交易價值",
+        : "CoinMetrics 社群層 CapMrktCurUSD ÷ CapMVRVCur ＋ blockchain.com 估算交易價值（" + (TRANSFER_SOURCE_LABELS[raw.transferSource] || "來源不可用") + "）",
       warnings,
       asOf: new Date(now()).toISOString()
     };
@@ -5500,11 +5581,14 @@ async function getBtcDfv(params) {
     zoneWidth: clampBtcDfvNumber(get("zoneWidth"), 0, 50, 10) / 100
   };
   // 圖表可能只看到很短的一段（分線）或很長的一段（月線）：依 from 推算需要幾天的日線歷史。
+  // 下限不能只看圖表視窗：穩健模型要湊滿 365 日的轉移價值視窗再加平滑長度，
+  // 視窗再短也要抓滿這個下限，否則轉移價值永遠湊不齊。
+  // （3.11.33 修正：這裡原本用 clampBtcDfvInteger 但沒給 fallback，
+  //   視窗短於 200 天時會回傳 undefined，導致 new Date(NaN) 讓整個端點回 502。）
   const from = Number(get("from"));
   const nowSec = Math.floor(Date.now() / 1000);
-  const historyDays = Number.isFinite(from) && from > 0
-    ? clampBtcDfvInteger((nowSec - from) / BTC_DFV_DAY_SECONDS, 200, 6000)
-    : 1500;
+  const wantedDays = Number.isFinite(from) && from > 0 ? (nowSec - from) / BTC_DFV_DAY_SECONDS : 1500;
+  const historyDays = Math.min(6000, Math.max(BTC_DFV_MIN_HISTORY_DAYS, Math.round(Number.isFinite(wantedDays) ? wantedDays : 1500)));
   const key = JSON.stringify(["btc-dfv", options.mode, options.transferPeriod, options.sigma, options.maxDeduction, options.smoothLength, options.zoneWidth, historyDays]);
   return cached(key, 600000, async () => {
     const raw = await btcDfvClient.loadRaw(historyDays);
