@@ -19,7 +19,8 @@ export const LIST = [
   'browser_main_draw_alert.mjs', 'browser_crypto_popular.mjs', 'browser_lw_lab_browse.mjs',
   'test_crypto_popular_refresh.mjs',
   'test_cloud_config.mjs', 'test_cloud_api.mjs', 'test_installer_modules.mjs',
-  'test_release_latest.mjs', 'test_updater.mjs', 'test_update_helper_launch.mjs', 'browser_update.mjs'
+  'test_release_latest.mjs', 'test_updater.mjs', 'test_update_helper_launch.mjs', 'browser_update.mjs',
+  'test_crypto_live_quote.mjs', 'browser_lw_lab_crypto_live.mjs'
 ];
 
 const filter = process.argv[2] || '';

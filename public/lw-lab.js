@@ -49,7 +49,7 @@
   };
   var ALL_INTERVALS = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'];
   var INTRADAY = { '1m': 1, '5m': 1, '15m': 1, '30m': 1, '1h': 1, '4h': 1 };
-  var LIVE_MARKETS = { tw: 1, us: 1, hk: 1, cnf: 1, commodity: 1, usf: 1 };
+  var LIVE_MARKETS = { tw: 1, us: 1, hk: 1, cnf: 1, commodity: 1, usf: 1, crypto: 1 };
   var LIVE_INTERVALS = { '1m': 1, '5m': 1, '15m': 1, '30m': 1, '1h': 1, '4h': 1, '1d': 1, '1w': 1, '1M': 1 };
   var PERIOD_LABEL = { '1w': '週 K 線', '1M': '月 K 線' };
   var POLL_MS = 8000;
@@ -1754,7 +1754,7 @@
     };
   }
   // 市場時區（用於日曆推算「當期」起點）
-  var MARKET_TZ = { tw: 'Asia/Taipei', hk: 'Asia/Hong_Kong', cn: 'Asia/Shanghai', us: 'America/New_York', cnf: 'America/New_York', usf: 'America/New_York', commodity: 'America/New_York' };
+  var MARKET_TZ = { tw: 'Asia/Taipei', hk: 'Asia/Hong_Kong', cn: 'Asia/Shanghai', us: 'America/New_York', cnf: 'America/New_York', usf: 'America/New_York', commodity: 'America/New_York', crypto: 'UTC' };
   function tzParts(epochSec, tz) {
     var p = { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0 };
     try {

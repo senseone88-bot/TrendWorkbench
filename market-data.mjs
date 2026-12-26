@@ -1676,11 +1676,30 @@ function createCryptoClient(fetcher = (url, init) => fetch(url, init), now = Dat
     }
     return candlesFor(provider3, pair, interval, limit, signal, signal, before);
   }
-  return { getCryptoCandles: getCryptoCandles2, getCryptoHistory: getCryptoHistory2, searchCrypto: searchCrypto2, resetMarketNetworkFailures: resetMarketNetworkFailures2 };
+  // 加密即時報價（3.11.30）：沿用「加密 K 線同一個交易所」的當期形成中 K 線，
+  // 避免圖上 K 線來自 A 交易所、即時價卻來自 B 交易所而造成價格跳動。
+  // 只帶 35 根（客戶端下限）即可取得當期 bar，請求量與一般 K 線相同量級。
+  async function getCryptoLiveQuote2(rawSymbol, interval) {
+    const symbol = canonical(rawSymbol);
+    if (!intervals.includes(interval)) throw new CryptoDataError("不支援該加密貨幣週期。", 400);
+    const data = await getCryptoCandles2(symbol, interval, 35);
+    const last = data.candles.at(-1);
+    if (!last || !Number.isFinite(last.close) || last.close <= 0) throw new CryptoDataError("加密行情暫時不可用。", 502);
+    // 只有「尚未收盤」的當期 K 線才能當即時 bar；已收盤的最後一根只提供價格。
+    const forming = last.closed === false;
+    return {
+      price: last.close,
+      time: Math.floor(now() / 1000),
+      source: data.source,
+      ...(forming && { bar: { start: last.time, open: last.open, high: last.high, low: last.low, close: last.close, volume: last.volume } })
+    };
+  }
+  return { getCryptoCandles: getCryptoCandles2, getCryptoHistory: getCryptoHistory2, getCryptoLiveQuote: getCryptoLiveQuote2, searchCrypto: searchCrypto2, resetMarketNetworkFailures: resetMarketNetworkFailures2 };
 }
 var client = createCryptoClient();
 var getCryptoCandles = client.getCryptoCandles;
 var getCryptoHistory = client.getCryptoHistory;
+var getCryptoLiveQuote = client.getCryptoLiveQuote;
 var searchCrypto = client.searchCrypto;
 var resetMarketNetworkFailures = client.resetMarketNetworkFailures;
 
@@ -4411,13 +4430,27 @@ function sanitizeCandles(rows4) {
 }
 async function getWorkbenchLiveQuote(params) {
   const market = parseMarket(params.get("market")), interval = parseInterval(params.get("interval"), market);
-  if (market === "crypto" || market === "perp") throw new MarketError("加密貨幣使用獨立推送通道。", 400);
+  if (market === "perp") throw new MarketError("加密貨幣使用獨立推送通道。", 400);
   const symbol = normalizeSymbol(market, params.get("symbol") ?? "");
   const source = params.get("source") ?? "", adjustment = params.get("adjustment") ?? "";
   const contract = params.get("contract") || void 0;
   if (source.length > 200 || adjustment.length > 200 || contract && (!isChicagoFuture(market) || !matchesFutureContract(symbol, contract)))
     throw new MarketError("\u5831\u50F9\u5F15\u6578\u6709\u8AA4\u3002", 400);
   const identity = { market, symbol, interval };
+  // 加密貨幣（3.11.30）：即時 bar 直接沿用加密 K 線的交易所來源，
+  // 價格與圖上 K 線同源，不會出現跨交易所的價格跳動。
+  if (market === "crypto") {
+    const key2 = JSON.stringify(["crypto-live-quote", symbol, interval]);
+    return cached(key2, 3000, async () => {
+      try {
+        const quote = await getCryptoLiveQuote(symbol, interval);
+        return { ...identity, status: "quote", quote };
+      } catch (error) {
+        if (error instanceof CryptoDataError) throw new MarketError(error.message, error.status, error.upstreamStatus);
+        throw error;
+      }
+    });
+  }
   if (market === "hkf") return { ...identity, status: "unconfigured" };
   if (market === "fx") return { ...identity, status: "unconfigured" };
   if (market === "index") return { ...identity, status: "unconfigured" };
@@ -5144,6 +5177,7 @@ async function cnSinaCandles(symbol, interval, limit, archive = false) {
 }
 export {
   AVAILABLE_INTERVALS,
+  createCryptoClient,
   MarketError,
   aggregateChinaCalendar,
   getBattleTape,
