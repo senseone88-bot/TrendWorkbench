@@ -1,0 +1,10 @@
+警示音效 / Alert sound credits
+
+alert.mp3
+本專案自行合成的三音提示音（A5 → C#6 → E6 上行琶音），44.1 kHz／單聲道／MP3 128 kbps。
+以正弦波與二次、三次諧波疊加，每個音帶 4 ms 起音與指數衰減，整體峰值正規化到 0.86，
+再以 ffmpeg（libmp3lame）編碼成 MP3。
+
+This alert sound is synthesized by this project (three-note A5 / C#6 / E6 arpeggio),
+44.1 kHz mono, MP3 128 kbps. It contains no third-party recording, so no external
+license or attribution is required.

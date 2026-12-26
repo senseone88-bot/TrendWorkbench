@@ -13,6 +13,9 @@ const OP_LABEL = { cross_above: '上穿', cross_below: '下穿', greater: '大�
 const DRAW_KINDS = ['horizontal', 'trendline', 'ray'];
 const DRAW_KIND_LABEL = { horizontal: '水平線', trendline: '趨勢線', ray: '射線' };
 const DRAW_COOLDOWN_MS = 30000;
+// 盤中即時報價的基準有效期：超過這個時間（休市再開、程式重啟）就重新佈防，
+// 避免拿休市前的舊價格和新價格比對而誤判成穿越。
+const LIVE_STALE_MS = 120000;
 function httpError(status, message) { const e = new Error(message); e.status = status; return e; }
 async function ensureDir(dir) { await mkdir(dir, { recursive: true }); }
 async function writeJson(file, value) {
@@ -183,7 +186,7 @@ function normalizeNotify(raw) {
   return out;
 }
 
-export function createAlertEngine({ dataDir, getCandles, getTick = null, normalizeSymbol, parseMarket, fetchImpl = (...a) => fetch(...a), pollMs = 15000, now = () => Date.now() }) {
+export function createAlertEngine({ dataDir, getCandles, getTick = null, getLiveQuote = null, normalizeSymbol, parseMarket, fetchImpl = (...a) => fetch(...a), pollMs = 15000, now = () => Date.now() }) {
   const alertsFile = join(dataDir, 'alerts.json');
   const notifyFile = join(dataDir, 'notify.json');
   const state = { alerts: [], events: [], lastSeq: 0 };
@@ -372,11 +375,22 @@ export function createAlertEngine({ dataDir, getCandles, getTick = null, normali
           else if (alert.lastError) { alert.lastError = null; changed = true; }
         }
       }
-      // 畫線警示（3.11.16）：加密貨幣優先用逐筆成交判定，其餘市場退回已收盤 K 線的收盤價。
+      // 畫線警示（3.11.16）：加密貨幣用逐筆成交判定；其餘市場改以「盤中即時報價」判定——
+      // 價格盤中穿越線就能立刻跳，不必等下一根 K 線收盤；
+      // 即時報價與逐筆都拿不到時才退回已收盤 K 線的收盤價（休市時的行為）。
       for (const dg of drawGroups.values()) {
         let tick = null;
         if (typeof getTick === 'function') { try { tick = await getTick(dg.market, dg.symbol); } catch (e) { tick = null; } }
         const hasTick = !!(tick && Number.isFinite(Number(tick.price)));
+        let live = null;
+        if (!hasTick && typeof getLiveQuote === 'function') {
+          try {
+            const q = await getLiveQuote(new URLSearchParams({ market: dg.market, symbol: dg.symbol, interval: dg.interval }));
+            const lp = Number(q && q.quote && q.quote.price);
+            if (q && q.status === 'quote' && Number.isFinite(lp) && lp > 0) live = { price: lp, time: Math.floor(now() / 1000) };
+          } catch (e) { live = null; }
+        }
+        const hasLive = !!live;
         let closed = null;
         if (!hasTick) {
           try {
@@ -385,8 +399,8 @@ export function createAlertEngine({ dataDir, getCandles, getTick = null, normali
           } catch (e) { closed = null; }
         }
         for (const alert of dg.alerts) {
-          if (!hasTick && (!closed || closed.length < 2)) {
-            const msg = '尚無足夠的已收盤 K 線或逐筆成交資料。';
+          if (!hasTick && !hasLive && (!closed || closed.length < 2)) {
+            const msg = '尚無足夠的已收盤 K 線、即時報價或逐筆成交資料。';
             if (alert.lastError !== msg) { alert.lastError = msg; changed = true; }
             continue;
           }
@@ -401,6 +415,19 @@ export function createAlertEngine({ dataDir, getCandles, getTick = null, normali
               if (alert.lastError) { alert.lastError = null; changed = true; }
               continue;
             }
+          } else if (hasLive) {
+            // 盤中即時報價：用「上一輪觀察到的價格」與「本輪價格」判定穿越。
+            // 兩點都帶真實時間，趨勢線／射線的線價才會算得對。
+            const prevLive = alert.lastLive && Number.isFinite(Number(alert.lastLive.price)) ? alert.lastLive : null;
+            const curLive = { time: live.time, price: live.price };
+            // 基準過期（休市再開、程式重啟）就重新佈防：只記基準、不誤判成穿越。
+            if (!prevLive || (now() - Number(prevLive.at || 0)) > LIVE_STALE_MS) {
+              alert.lastLive = { price: curLive.price, time: curLive.time, at: now() };
+              if (alert.lastError) { alert.lastError = null; changed = true; }
+              continue;
+            }
+            samples = [{ time: Number(prevLive.time), price: Number(prevLive.price) }, curLive];
+            alert.lastLive = { price: curLive.price, time: curLive.time, at: now() };
           } else {
             const n = closed.length;
             samples = [

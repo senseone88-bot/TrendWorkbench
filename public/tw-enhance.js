@@ -16,7 +16,7 @@
       }
     }
   } catch (e) {}
-  var LS = { redUp: 'tw-enhance:red-up', ind: 'tw-enhance:ind-toggles' };
+  var LS = { redUp: 'tw-enhance:red-up', ind: 'tw-enhance:ind-toggles', alertSound: 'tw-enhance:alert-sound' };
   var state = {
     context: null, panel: null, indicator: null, indToken: 0,
     alerts: null, lastSeq: null, paper: null, agent: { log: [], busy: false },
@@ -350,7 +350,48 @@
       if (data.events && data.events.length && state.panel === 'alerts') refreshAlerts(false);
     }).catch(reportAlertPollError).then(function () { state.alertBusy = false; });
   }
+  // 警示音效（3.11.29）：警示觸發時除了 toast 與桌面通知，再響一聲提示音。
+  // 音效檔是本專案自行合成的三音提示音（public/alert-audio/alert.mp3），不依賴外部素材。
+  var alertSoundEl = null;
+  function alertSoundEnabled() { try { return localStorage.getItem(LS.alertSound) !== 'off'; } catch (e) { return true; } }
+  function alertSoundElement() {
+    if (alertSoundEl) return alertSoundEl;
+    try {
+      alertSoundEl = new Audio('/alert-audio/alert.mp3');
+      alertSoundEl.preload = 'auto';
+      alertSoundEl.volume = 0.6;
+    } catch (e) { alertSoundEl = null; }
+    return alertSoundEl;
+  }
+  function playAlertSound() {
+    if (!alertSoundEnabled()) return;
+    try {
+      var el = alertSoundElement(); if (!el) return;
+      el.currentTime = 0;
+      var p = el.play();
+      if (p && typeof p.catch === 'function') p.catch(function () {});
+    } catch (e) {}
+  }
+  // 瀏覽器的自動播放政策：使用者第一次互動時先無聲播放一次，之後警示才能出聲。
+  function unlockAlertSound() {
+    try {
+      var el = alertSoundElement(); if (!el) return;
+      var keep = el.volume;
+      el.volume = 0;
+      var p = el.play();
+      if (p && typeof p.catch === 'function') p.catch(function () {});
+      setTimeout(function () { try { el.pause(); el.currentTime = 0; el.volume = keep; } catch (e) {} }, 90);
+    } catch (e) {}
+  }
+  function toggleAlertSound() {
+    var on = !alertSoundEnabled();
+    try { localStorage.setItem(LS.alertSound, on ? 'on' : 'off'); } catch (e) {}
+    updateNotifyState();
+    if (on) { try { playAlertSound(); } catch (e) {} toast('警示音效已開啟'); }
+    else toast('警示音效已關閉');
+  }
   function notifyAlertEvent(ev) {
+    try { playAlertSound(); } catch (e) {}
     toast(ev.message || ('警示觸發：' + ev.alertName));
     try {
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
@@ -383,7 +424,7 @@
       '<button type="button" class="twe-btn" id="twe-a-draw-below">下穿</button></div>' +
       '<div class="twe-muted" style="margin:2px 0 6px">也可在主圖表或獨立圖表把游標壓在線上按右鍵，用「畫線轉價格警示」直接建立。</div>' +
       '<div class="twe-msg" id="twe-a-msg"></div>' +
-      '<div class="twe-section-title">通知設定 <button type="button" class="twe-btn twe-small" id="twe-notify-perm">啟用桌面通知</button></div>' +
+      '<div class="twe-section-title">通知設定 <button type="button" class="twe-btn twe-small" id="twe-notify-perm">啟用桌面通知</button> <button type="button" class="twe-btn twe-small" id="twe-sound-toggle" aria-pressed="true">警示音效：開</button></div>' +
       '<div class="twe-muted" id="twe-notify-state"></div>' +
       '<details class="twe-section" style="border:0;padding-top:4px"><summary style="cursor:pointer;font-weight:600">Telegram 推播設定（選填）</summary>' +
       '<div class="twe-row" style="margin-top:8px"><label class="twe-field" style="flex:2 1 180px"><span>Bot Token</span><input class="twe-input" id="twe-tg-token" type="password" autocomplete="off" placeholder="123456:ABC…"></label>' +
@@ -406,6 +447,8 @@
     if (drawAbove) drawAbove.onclick = function () { drawAlertFromPicker('cross_above'); };
     if (drawBelow) drawBelow.onclick = function () { drawAlertFromPicker('cross_below'); };
     document.getElementById('twe-notify-perm').onclick = requestNotifyPermission;
+    var soundBtn = document.getElementById('twe-sound-toggle');
+    if (soundBtn) soundBtn.onclick = toggleAlertSound;
     document.getElementById('twe-tg-save').onclick = saveTelegram;
     document.getElementById('twe-tg-test').onclick = testTelegram;
     document.getElementById('twe-tg-clear').onclick = clearTelegram;
@@ -413,6 +456,8 @@
     if (state.alerts) renderAlertsBody();
   }
   function updateNotifyState() {
+    var s = document.getElementById('twe-sound-toggle');
+    if (s) { var on = alertSoundEnabled(); s.textContent = on ? '警示音效：開' : '警示音效：關'; s.setAttribute('aria-pressed', on ? 'true' : 'false'); }
     var e = document.getElementById('twe-notify-state'); if (!e) return;
     if (typeof Notification === 'undefined') { e.textContent = '此瀏覽器不支援桌面通知。'; return; }
     var p = Notification.permission;
@@ -1833,5 +1878,10 @@
   // 於模組層安裝報價攔截層（不等 DOMContentLoaded）：app.js 是 type="module"（deferred），
   // 會先於 DOMContentLoaded 執行；等到 boot 才包裝會漏掉 app.js 的第一次 /api/live-quote 回應。
   initLiveQuoteWatcher();
+  // 警示音效：瀏覽器自動播放政策要求先有使用者互動，於是第一次點擊／按鍵時無聲解鎖一次。
+  try {
+    document.addEventListener('pointerdown', unlockAlertSound, { once: true });
+    document.addEventListener('keydown', unlockAlertSound, { once: true });
+  } catch (e) {}
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

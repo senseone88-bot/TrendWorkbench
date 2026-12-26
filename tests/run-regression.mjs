@@ -15,7 +15,7 @@ export const LIST = [
   'browser_lw_lab_symbols.mjs', 'browser_lw_lab_structure.mjs', 'browser_main_draw_clear.mjs', 'browser_main_ctx_menu.mjs', 'browser_features.mjs', 'browser_index_market.mjs', 'browser_fx_market.mjs',
   'browser_quant.mjs', 'test_alert_engine.mjs', 'test_installer_av.mjs', 'test_installer_icon.mjs',
   'test_app_compliance.mjs', 'browser_conclusion_mask.mjs', 'browser_live_quote_status.mjs',
-  'test_paper_fixed_point.mjs', 'test_alert_drawing.mjs', 'browser_lw_lab_replay.mjs',
+  'test_paper_fixed_point.mjs', 'test_alert_drawing.mjs', 'test_alert_sound.mjs', 'browser_alert_sound.mjs', 'browser_lw_lab_replay.mjs',
   'browser_main_draw_alert.mjs', 'browser_crypto_popular.mjs', 'browser_lw_lab_browse.mjs',
   'test_crypto_popular_refresh.mjs',
   'test_cloud_config.mjs', 'test_cloud_api.mjs', 'test_installer_modules.mjs',
