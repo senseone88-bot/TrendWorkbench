@@ -1104,4 +1104,75 @@ powershell.exe 是系統程式，不在安裝包內、不受升級影響，所�
 - `tests/test_installer_modules.mjs` 新增：更新機制需要的檔案（`updater.mjs`、`update-helper.ps1`、
   `public/update.js`、`public/update.css`）都必須進安裝包
 - 完整回歸：`REGRESSION_FILES=42 FAILED_FILES=0`
-\n## 一鍵更新：安裝輔助程式啟動方式的修正（3.11.27）\n\n### 問題\n真機端到端升級實測時發現：點「下載並升級」後，程式確實會關閉，但**沒有安裝、也沒有自動重開**。\n根因不在 MSI、也不在輔助程式腳本本身，而在**啟動輔助程式的方式**：\nupdater.mjs 原本用 spawn('powershell.exe', …, { detached: true }) 啟動輔助程式。\nNode 的 detached: true 在 Windows 上會以 DETACHED_PROCESS 建立子行程，該行程**沒有主控台**；\n而 powershell.exe 是主控台程式，沒有主控台時主控台主機初始化失敗，\n行程會「以 exit code 0 結束」但**腳本完全沒有執行**——連 msiexec 都沒被啟動。\n\n### 修正\n改以 cmd.exe /c start " \
+
+## 一鍵更新：安裝輔助程式啟動方式的修正（3.11.27）
+
+### 問題
+真機端到端升級實測時發現：點「下載並升級」後，程式確實會關閉，但**沒有安裝、也沒有自動重開**。
+根因不在 MSI、也不在輔助程式腳本本身，而在**啟動輔助程式的方式**：
+updater.mjs 原本用 spawn('powershell.exe', …, { detached: true }) 啟動輔助程式。
+Node 的 detached: true 在 Windows 上會以 DETACHED_PROCESS 建立子行程，該行程**沒有主控台**；
+而 powershell.exe 是主控台程式，沒有主控台時主控台主機初始化失敗，
+行程會「以 exit code 0 結束」但**腳本完全沒有執行**——連 msiexec 都沒被啟動。
+
+### 修正
+改以 `cmd.exe /c start "" /min powershell.exe <參數>` 轉交：
+`start` 會另開主控台執行 PowerShell（主控台主機才能正常初始化），
+同時讓輔助程式脫離父行程的作業物件，服務結束後仍能跑完 msiexec；
+另加 `-WindowStyle Hidden` 避免跳出可見視窗。
+
+### 測試
+- `tests/test_update_helper_launch.mjs`（新增，8 項）：真實 Windows 上驗證轉交方式；
+  以 repo 內的 `update-helper.ps1` 為素材（**不依賴本機已安裝程式**，CI runner 上沒有安裝版也能跑）
+- 完整回歸：`REGRESSION_FILES=43 FAILED_FILES=0`
+## 獨立圖表 K 線回放失效的修復（3.11.28）
+
+### 問題（兩個缺陷，都是「按了沒反應／畫面不動」）
+獨立圖表（lw-lab.html）的 K 線回放工具列自 3.11.16 上線後就一直處於**失效**狀態，
+但當時的測試（`tests/browser_lw_lab_replay.mjs`）是綠的——因為測試全程走
+`window.__lwLab` API、而且固定從 `index 50` 起播，兩個缺陷都碰不到。
+
+**缺陷一：按「播放」完全沒反應**
+`replayToggle()` 進入回放時把游標設在**最後一根** K 線（index = 799）；
+而 `replayPlay()` 只有在「尚未進入回放」時才會把游標歸零。
+於是按「播放」時，定時器第一個 tick 就發現游標已經在尾端而立刻 `replayPause()`——
+按下去畫面紋絲不動，看起來就是整個回放壞掉。
+
+**缺陷二：回放到只剩 1～2 根 K 線時，整頁指標計算拋例外**
+`computeIndicators()` 會用 ZigZag 的最後兩個轉折點算 Fibonacci 位階
+（`fibArrays(n, lastTwo, levels)`）；但 `zigzagPivots()` 在 K 線少於 3 根時直接回傳空陣列，
+`fibArrays` 卻照樣取 `pivots[1].price`，於是拋出
+`TypeError: Cannot read properties of undefined (reading 'price')`。
+回放正好會經過「只剩 1～2 根 K 線」的開頭，因此**每個播放 tick 都拋例外**，
+圖表資料不再更新（畫面停在原地）、主控台塞滿錯誤。
+（`renderAll()` 原本只防護「0 根 K 線」，漏了「少於 3 根」這個情況。）
+
+### 修正
+- `public/lw-lab-ind.js`
+  - `fibArrays()`：轉折點不足 2 個時回傳全 `null` 的位階陣列，**寧可畫不出位階也不中斷整頁指標計算**
+  - `zigzagPivots()`：K 線少於 3 根時改用「最低點／最高點」當兩個參考點，Fibonacci 仍畫得出位階
+- `public/lw-lab.js`
+  - `replayToggle()`：**進入回放改為回到第一根 K 線**（游標 0），準備從頭播放
+  - `replayPlay()`：尚未進入回放、或游標已停在最後一根時，一律從第一根開始播
+  - `replayRender()`：逐段 try/catch 包住 `renderAll`／`renderDrawings`／`drawUpdateUI`／`renderMeta`，
+    **任何單一指標出錯都不會讓定時器迴圈中斷**（回放是迴圈，一個例外就整段停住）
+- `public/lw-lab.html`：補上 `.lab-replay-bar[hidden] { display: none; }`
+  （其他面板都有這條規則，唯獨回放工具列漏了，導致 `hidden` 屬性形同虛設、工具列永遠顯示）
+
+### 測試（`tests/browser_lw_lab_replay.mjs`：26 → 35 項，全過）
+新增 9 項**真實點擊按鈕**的驗收（不再只走 API）：
+- 點「K 線回放」從第一根 K 線起點進入回放（顯示視窗 = 1 根）
+- 點「播放」真的會前進（不再一按就停）
+- 回放經過只剩 1～2 根 K 線的區段時**指標不拋例外**
+- 回放中圖表資料跟著游標更新（畫面沒有停住）
+- 再點一次「播放」按鈕會暫停並停在原地
+- 點「下一根」會前進一根、點「上一根」會後退一根
+- 點「回到最新」會離開回放並還原未來 K 線
+- 回放工具列的 `hidden` 屬性真的會隱藏（CSS 規則存在）
+
+**守門自我驗證**：把程式碼修補暫時還原後重跑，新測試會失敗 4 項；
+只還原控制器修補（指標缺陷仍在）時，會精準抓到「指標不拋例外」（錯誤數 0→1）
+與「圖表資料沒有更新」兩項——兩個缺陷都被獨立守住。
+
+### 文件
+本節一併修回 3.11.27 那節被以字面 `\n` 壓行、且在後半句被截斷的 FEATURES.md 損毀。

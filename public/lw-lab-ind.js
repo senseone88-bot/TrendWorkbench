@@ -557,7 +557,18 @@
   // ZigZag（ATR(10) × deviation 3 的反轉門檻）
   function zigzagPivots(candles, atrMult) {
     var n = candles.length, atr = atrSeries(candles, 10), pivots = [];
-    if (n < 3) return pivots;
+    // 不足 3 根 K 線時做不出反轉判定，改用最低／最高點當兩個參考點，
+    // 讓 Fibonacci 在回放最前面幾根 K 線時仍畫得出位階。
+    if (n < 3) {
+      if (n < 1) return pivots;
+      var lo0 = candles[0].low, hi0 = candles[0].high, loI0 = 0, hiI0 = 0, k0;
+      for (k0 = 1; k0 < n; k0++) {
+        if (candles[k0].low < lo0) { lo0 = candles[k0].low; loI0 = k0; }
+        if (candles[k0].high > hi0) { hi0 = candles[k0].high; hiI0 = k0; }
+      }
+      var loP0 = { idx: loI0, price: lo0, type: 'low' }, hiP0 = { idx: hiI0, price: hi0, type: 'high' };
+      return loI0 <= hiI0 ? [loP0, hiP0] : [hiP0, loP0];
+    }
     var dir = 0, hiPrice = candles[0].high, hiIdx = 0, loPrice = candles[0].low, loIdx = 0, i;
     for (i = 1; i < n; i++) {
       var c = candles[i];
@@ -594,6 +605,12 @@
     return pivots;
   }
   function fibArrays(n, pivots, levels) {
+    // 可見 K 線不足時 ZigZag 湊不出兩個轉折點，Fibonacci 會取到 undefined.price 拋例外，
+    // 整頁指標計算就中斷了（K 線回放到最前面 1～2 根時必定踩到，畫面會停在原地不動）。
+    // 寧可畫不出位階，也不要讓回放迴圈被例外打斷。
+    if (!pivots || pivots.length < 2) {
+      return levels.map(function (m) { return { level: m, values: filled(n, null) }; });
+    }
     var startP = pivots[0], endP = pivots[1];
     var startPrice = endP.price, endPrice = startP.price;
     var height = (startPrice > endPrice ? -1 : 1) * Math.abs(startPrice - endPrice);

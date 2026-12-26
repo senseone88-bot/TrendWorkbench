@@ -188,6 +188,45 @@ try {
   const chanAlert = trendAlerts[trendAlerts.length - 1];
   check('通道警示的幾何等於中心線', !!chanAlert && Math.abs(Number(chanAlert.geometry.p1) - exp.p1) < 1e-9 && Math.abs(Number(chanAlert.geometry.p2) - exp.p2) < 1e-9 && Number(chanAlert.geometry.t1) === exp.t1 && Number(chanAlert.geometry.t2) === exp.t2, JSON.stringify({ got: chanAlert && chanAlert.geometry, exp: exp }).slice(0, 400));
 
+  // ---- 10) 真實點擊 UI：使用者實際按的按鈕（回放失效的真正路徑）----
+  // 舊版兩個缺陷，舊測試全都碰不到（舊測試全程走 __lwLab API、且固定從 index 50 起播）：
+  //   (a) 進入回放後游標停在最後一根 → 按「播放」時定時器第一個 tick 就暫停，按了沒反應
+  //   (b) 回放到只剩 1～2 根 K 線時 Fibonacci 取到 undefined.price 拋例外 → 迴圈中斷、畫面不更新
+  const clickBtn = async (btnId) => {
+    await ev(`(()=>{ const b=document.getElementById("${btnId}"); if(!b) throw new Error("missing #${btnId}"); b.click(); })()`);
+    await delay(300);
+  };
+  await ev('__lwLab.replayReset()');
+  await ev('(()=>{ const s=document.getElementById("lab-replay-speed"); s.value="1"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+  const errBase = await ev('__lwLab.state.errors.length');
+  await clickBtn('lab-replay-toggle');
+  const uiEnter = await ev('({ rs: __lwLab.replayState(), vis: __lwLab.visibleCandles().length, main: __lwLab.series.main.data().length, info: document.getElementById("lab-replay-info").textContent, label: document.getElementById("lab-replay-toggle").textContent })');
+  check('點「K 線回放」從第一根 K 線起點進入回放', uiEnter.rs.active === true && uiEnter.rs.index === 0 && uiEnter.vis === 1 && uiEnter.main === 1, JSON.stringify(uiEnter));
+  await clickBtn('lab-replay-play');
+  await delay(3000);
+  const uiPlay = await ev('({ rs: __lwLab.replayState(), vis: __lwLab.visibleCandles().length, main: __lwLab.series.main.data().length, errCount: __lwLab.state.errors.length })');
+  check('點「播放」真的會前進（不再一按就停）', uiPlay.rs.playing === true && uiPlay.rs.index > uiEnter.rs.index, JSON.stringify(uiPlay));
+  check('回放經過只剩 1～2 根 K 線的區段時指標不拋例外', uiPlay.errCount === errBase, 'errBase=' + errBase + ' errCount=' + uiPlay.errCount);
+  check('回放中圖表資料跟著游標更新（畫面沒有停住）', uiPlay.main === uiPlay.vis && uiPlay.main > 0, JSON.stringify({ main: uiPlay.main, vis: uiPlay.vis }));
+  await clickBtn('lab-replay-play');
+  await delay(400);
+  const uiPause = await ev('__lwLab.replayState()');
+  await delay(1000);
+  const uiPause2 = await ev('__lwLab.replayState()');
+  check('再點一次「播放」按鈕會暫停並停在原地', uiPause.playing === false && uiPause2.index === uiPause.index, JSON.stringify({ uiPause, uiPause2 }));
+  await clickBtn('lab-replay-next');
+  await clickBtn('lab-replay-next');
+  const uiNext = await ev('__lwLab.replayState()');
+  check('點「下一根」會前進一根', uiNext.index === uiPause2.index + 2, JSON.stringify({ uiPause2, uiNext }));
+  await clickBtn('lab-replay-prev');
+  const uiPrev = await ev('__lwLab.replayState()');
+  check('點「上一根」會後退一根', uiPrev.index === uiNext.index - 1, JSON.stringify({ uiNext, uiPrev }));
+  await clickBtn('lab-replay-latest');
+  const uiLatest = await ev('({ rs: __lwLab.replayState(), future: __lwLab.snapshot().futureBars, main: __lwLab.series.main.data().length })');
+  check('點「回到最新」會離開回放並還原未來 K 線', uiLatest.rs.active === false && uiLatest.future > 0 && uiLatest.main === uiLatest.rs.total, JSON.stringify(uiLatest));
+  const barRule = await ev('(()=>{ const b=document.getElementById("lab-replay-bar"); const was=b.hidden; b.hidden=true; const d=getComputedStyle(b).display; b.hidden=was; return { displayWhenHidden: d, hiddenNow: b.hidden }; })()');
+  check('回放工具列的 hidden 屬性真的會隱藏（CSS 規則存在）', barRule.displayWhenHidden === 'none', JSON.stringify(barRule));
+
   check('無 runtime 例外', errs.length === 0, errs.slice(0,3).join(' ;; ').slice(0, 300));
 } catch (e) { console.log('TEST ERROR', e && e.stack || e); out.push(['FAIL','exception',String(e)]); }
 finally {

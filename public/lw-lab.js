@@ -1452,7 +1452,15 @@
     return bar ? Number(bar.time) : null;
   }
   function replayStopTimer() { if (state.replay.timer) { clearInterval(state.replay.timer); state.replay.timer = null; } }
-  function replayRender() { renderAll(); renderDrawings(); drawUpdateUI(); renderMeta(); replayUpdateUI(); }
+  // 回放是定時器驅動的迴圈：任何一次例外都會讓整段回放停住（畫面不再更新，看起來像失效）。
+  // 這裡逐段包住，確保單一指標出錯不會中斷回放。
+  function replayRender() {
+    try { renderAll(); } catch (errA) { recordSeriesError('replay-render', errA); }
+    try { renderDrawings(); } catch (errB) { recordSeriesError('replay-drawings', errB); }
+    try { drawUpdateUI(); } catch (errC) { recordSeriesError('replay-draw-ui', errC); }
+    try { renderMeta(); } catch (errD) { recordSeriesError('replay-meta', errD); }
+    replayUpdateUI();
+  }
   function replaySetIndex(i) {
     if (!state.candles.length) { setMsg('請先載入 K 線資料再使用回放。', 'err'); return; }
     state.replay.active = true;
@@ -1462,8 +1470,15 @@
   function replayStep(delta) { replaySetIndex(state.replay.index + delta); }
   function replayPlay() {
     if (!state.candles.length) { setMsg('請先載入 K 線資料再使用回放。', 'err'); return; }
-    if (!state.replay.active) { state.replay.active = true; state.replay.index = 0; }
     if (state.replay.playing) return;
+    // 還沒進入回放、或游標已停在最後一根 → 一律從第一根開始播。
+    // 停在尾端時定時器會立刻暫停，等於按了「播放」沒反應。
+    if (!state.replay.active || state.replay.index >= state.candles.length - 1) {
+      state.replay.active = true;
+      state.replay.index = 0;
+      // 立刻重繪，讓畫面直接回到回放起點，不要停在最後一根再跳動。
+      replayRender();
+    }
     state.replay.playing = true;
     replayStopTimer();
     state.replay.timer = setInterval(function () {
@@ -1474,7 +1489,10 @@
     replayUpdateUI();
   }
   function replayPause() { replayStopTimer(); state.replay.playing = false; replayUpdateUI(); }
-  function replayToggle() { if (state.replay.active) { replayReset(); return; } replaySetIndex(state.candles.length - 1); }
+  // 進入回放＝回到第一根 K 線的起點，準備從頭播放。
+  // 舊版停在最後一根，結果按「播放」時定時器第一個 tick 就發現已在尾端而立刻暫停，
+  // 使用者按了完全沒反應，看起來就是整個回放失效。
+  function replayToggle() { if (state.replay.active) { replayReset(); return; } replaySetIndex(0); }
   function replayReset() {
     replayStopTimer();
     state.replay.active = false;
