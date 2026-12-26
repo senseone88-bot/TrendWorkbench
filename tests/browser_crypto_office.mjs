@@ -133,6 +133,16 @@ function clickTheme(name) {
   b.click();
   return true;
 }
+function entryLink() {
+  var a = document.querySelector('a[href="/crypto-office.html"]');
+  return a ? { ok: true, text: a.textContent, href: a.getAttribute('href') } : { ok: false };
+}
+function clickEntry() {
+  var a = document.querySelector('a[href="/crypto-office.html"]');
+  if (!a) return false;
+  a.click();
+  return true;
+}
 
 // 帶參數的頁面端呼叫：參數以 JSON 內嵌進運算式，避免 CDP 端無法傳值。
 const run = (fn, ...args) => '(' + fn.toString() + ')(' + args.map((a) => JSON.stringify(a)).join(',') + ')';
@@ -266,6 +276,17 @@ try {
   check('沒有任何外部請求', external.length === 0, external.slice(0, 3).join(' | ') || '全部同源，共 ' + reqUrls.length + ' 個請求');
   check('沒有 CSP 違規', cspErrors.length === 0, cspErrors.slice(0, 2).join(' | '));
   check('頁面沒有未捕捉的例外', errs.length === 0, errs.slice(0, 3).join(' | '));
+
+  // 入口連結：從獨立圖表點進戰情室（放在最後，避免影響上面的同源／CSP 統計）
+  await send('Page.navigate', { url: base + '/lw-lab.html' });
+  const entry = await waitFor(run(entryLink), v => !!v && v.ok === true, 60, 300);
+  check('獨立圖表有戰情室入口連結', !!(entry && entry.ok), JSON.stringify(entry));
+  if (entry && entry.ok) {
+    const clicked = await ev(run(clickEntry));
+    const arrived = await waitFor(run(pageReady), v => v === true, 60, 300);
+    let path = ''; try { path = await ev('location.pathname'); } catch {}
+    check('點入口連結會進入戰情室頁面', clicked === true && arrived === true && path === '/crypto-office.html', 'clicked=' + clicked + ' path=' + path);
+  }
 } catch (e) {
   check('測試執行未中斷', false, String(e && e.stack ? e.stack : e));
 } finally {
