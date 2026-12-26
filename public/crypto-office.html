@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#070b14">
+<title>加密貨幣模擬交易戰情室 · 趨勢交易分析工具</title>
+<link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/crypto-office.css">
+</head>
+<body data-theme="cyber">
+<header class="co-top">
+  <div class="co-brand">
+    <h1>加密貨幣模擬交易戰情室</h1>
+    <p class="co-warn">模擬帳戶・全額現金、無槓桿・僅供學習使用與模擬參考，非投資建議、非建議買賣點。</p>
+  </div>
+  <div class="co-top-right">
+    <span id="co-status" class="co-badge" role="status" aria-live="polite">連線中…</span>
+    <div class="co-tabs" role="group" aria-label="佈景主題">
+      <button type="button" data-theme-btn="cyber" aria-pressed="true">Cyber</button>
+      <button type="button" data-theme-btn="neon" aria-pressed="false">Neon</button>
+      <button type="button" data-theme-btn="matrix" aria-pressed="false">Matrix</button>
+    </div>
+    <a class="co-link" href="/">回主工作台</a>
+    <a class="co-link" href="/lw-lab.html">獨立圖表</a>
+  </div>
+</header>
+
+<main class="co-main">
+  <section class="co-panel" aria-labelledby="co-chart-title">
+    <div class="co-panel-head">
+      <h2 id="co-chart-title">即時 K 線圖終端</h2>
+      <div class="co-controls">
+        <label class="co-field"><span>幣種</span><select id="co-symbol" aria-label="交易幣種"></select></label>
+        <div id="co-tf" class="co-tabs" role="group" aria-label="週期"></div>
+        <div class="co-tabs" role="group" aria-label="指標">
+          <button type="button" data-ind="ma" aria-pressed="true">MA</button>
+          <button type="button" data-ind="boll" aria-pressed="false">BOLL</button>
+          <button type="button" data-ind="rsi" aria-pressed="false">RSI</button>
+          <button type="button" data-ind="macd" aria-pressed="false">MACD</button>
+        </div>
+      </div>
+    </div>
+    <div class="co-ohlc" id="co-ohlc">
+      <span class="co-sym" id="co-ohlc-sym">—</span>
+      <span>開 <b id="co-o">—</b></span>
+      <span>高 <b id="co-h">—</b></span>
+      <span>低 <b id="co-l">—</b></span>
+      <span>收 <b id="co-c">—</b></span>
+      <span>量 <b id="co-v">—</b></span>
+      <span class="co-live" id="co-live">—</span>
+    </div>
+    <div id="co-chart" class="co-chart-box" role="img" aria-label="K 線圖"></div>
+    <p class="co-note" id="co-chart-msg" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="co-panel" aria-labelledby="co-acct-title">
+    <div class="co-panel-head">
+      <h2 id="co-acct-title">持倉管理與模擬帳戶</h2>
+      <div class="co-actions">
+        <button type="button" id="co-close-all" class="co-btn co-danger">一鍵全部平倉</button>
+        <button type="button" id="co-reset" class="co-btn">重設模擬帳戶</button>
+      </div>
+    </div>
+
+    <div class="co-stats">
+      <div class="co-stat"><span>可用現金 (USDT)</span><b id="co-cash">—</b></div>
+      <div class="co-stat"><span>總曝險（名目值）</span><b id="co-exposure">—</b></div>
+      <div class="co-stat"><span>未實現總盈虧</span><b id="co-unrealized">—</b></div>
+      <div class="co-stat"><span>帳戶總淨值</span><b id="co-equity">—</b></div>
+      <div class="co-stat"><span>報酬率</span><b id="co-return">—</b></div>
+      <div class="co-stat"><span>風控狀態</span><b id="co-risk">—</b></div>
+    </div>
+
+    <form id="co-order-form" class="co-form" autocomplete="off">
+      <fieldset class="co-side">
+        <legend>方向</legend>
+        <label><input type="radio" name="co-side" value="long" checked> 做多</label>
+        <label><input type="radio" name="co-side" value="short"> 做空</label>
+      </fieldset>
+      <label class="co-field"><span>類型</span>
+        <select id="co-type"><option value="market">市價</option><option value="limit">限價</option></select>
+      </label>
+      <label class="co-field"><span>數量</span><input id="co-qty" type="number" min="0" step="any" value="1"></label>
+      <label class="co-field" id="co-limit-wrap" hidden><span>限價</span><input id="co-limit" type="number" min="0" step="any" placeholder="限價"></label>
+      <label class="co-field"><span>停損價（選填）</span><input id="co-sl" type="number" min="0" step="any" placeholder="停損價"></label>
+      <label class="co-field"><span>停利價（選填）</span><input id="co-tp" type="number" min="0" step="any" placeholder="停利價"></label>
+      <button type="submit" id="co-submit" class="co-btn co-primary">送出模擬單</button>
+    </form>
+    <p class="co-msg" id="co-order-msg" role="status" aria-live="polite"></p>
+
+    <div class="co-tabs co-tabbar" role="tablist" aria-label="帳戶明細">
+      <button type="button" role="tab" data-tab="positions" aria-selected="true">當前持倉 <span id="co-n-pos">0</span></button>
+      <button type="button" role="tab" data-tab="orders" aria-selected="false">委託 <span id="co-n-ord">0</span></button>
+      <button type="button" role="tab" data-tab="trades" aria-selected="false">歷史成交 <span id="co-n-trd">0</span></button>
+    </div>
+    <div class="co-table-wrap" id="co-table"></div>
+    <p class="co-note" id="co-paper-msg" role="status" aria-live="polite"></p>
+  </section>
+</main>
+
+<footer class="co-foot">
+  資料來源：<code>/api/candles</code>（K 線）、<code>/api/live-quote</code>（即時報價）、<code>/api/paper</code>（模擬帳戶）。所有成交僅在本機模擬，不會送出任何真實委託。
+</footer>
+
+<script src="/vendor/lightweight-charts.standalone.production.js"></script>
+<script src="/lw-lab-ind.js"></script>
+<script src="/crypto-office.js"></script>
+</body>
+</html>
