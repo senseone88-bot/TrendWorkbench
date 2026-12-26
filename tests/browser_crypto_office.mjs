@@ -143,6 +143,26 @@ function clickEntry() {
   a.click();
   return true;
 }
+function hasSearch() { return !!document.getElementById('co-symbol-search'); }
+function typeSearch(q) {
+  var el = document.getElementById('co-symbol-search');
+  if (!el) return false;
+  el.value = String(q);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+}
+function pressSearchKey(key) {
+  var el = document.getElementById('co-symbol-search');
+  if (!el) return false;
+  el.dispatchEvent(new KeyboardEvent('keydown', { key: String(key), bubbles: true, cancelable: true }));
+  return true;
+}
+function searchState() {
+  var sel = document.getElementById('co-symbol');
+  var cnt = document.getElementById('co-symbol-count');
+  var opts = sel ? Array.prototype.map.call(sel.options, function (o) { return { v: o.value, t: o.textContent, d: !!o.disabled }; }) : [];
+  return { n: opts.length, opts: opts, count: cnt ? cnt.textContent : '', value: sel ? sel.value : '' };
+}
 
 // 帶參數的頁面端呼叫：參數以 JSON 內嵌進運算式，避免 CDP 端無法傳值。
 const run = (fn, ...args) => '(' + fn.toString() + ')(' + args.map((a) => JSON.stringify(a)).join(',') + ')';
@@ -276,6 +296,37 @@ try {
   check('沒有任何外部請求', external.length === 0, external.slice(0, 3).join(' | ') || '全部同源，共 ' + reqUrls.length + ' 個請求');
   check('沒有 CSP 違規', cspErrors.length === 0, cspErrors.slice(0, 2).join(' | '));
   check('頁面沒有未捕捉的例外', errs.length === 0, errs.slice(0, 3).join(' | '));
+
+  // 幣種搜尋
+  check('幣種選單有搜尋框', await ev(run(hasSearch)) === true);
+  const fullList = await ev(run(searchState));
+  check('未輸入關鍵字時顯示完整清單', !!(fullList && fullList.n > 100 && /共 \d+ 檔/.test(fullList.count)), 'n=' + (fullList && fullList.n) + ' count=' + (fullList && fullList.count));
+
+  await ev(run(typeSearch, 'eth'));
+  const filtered = await waitFor(run(searchState), v => !!v && v.n > 0 && v.n < fullList.n, 20, 200);
+  check('輸入關鍵字會即時過濾幣種清單', !!(filtered && filtered.n > 0 && filtered.n < fullList.n && /符合 \d+ \/ \d+ 檔/.test(filtered.count)), 'n=' + (filtered && filtered.n) + ' count=' + (filtered && filtered.count));
+  const allMatch = !!(filtered && filtered.opts.length && filtered.opts.every(o => o.d || /eth/i.test(o.v + ' ' + o.t) || o.v === filtered.value));
+  check('過濾後每個選項都符合關鍵字或為目前標的', allMatch, JSON.stringify((filtered && filtered.opts || []).slice(0, 5)));
+  check('過濾後仍保留目前選取的幣種', !!(filtered && filtered.value && filtered.opts.some(o => o.v === filtered.value)), 'value=' + (filtered && filtered.value));
+
+  await ev(run(typeSearch, 'zzzz-not-exist'));
+  const empty = await waitFor(run(searchState), v => !!v && v.n === 1 && v.opts[0] && v.opts[0].d === true, 20, 200);
+  check('找不到時顯示明確提示', !!(empty && empty.n === 1 && empty.opts[0].d === true && /找不到/.test(empty.opts[0].t)), JSON.stringify(empty && empty.opts));
+
+  await ev(run(typeSearch, ''));
+  const restored = await waitFor(run(searchState), v => !!v && v.n === fullList.n, 20, 200);
+  check('清除關鍵字會恢復完整清單', !!(restored && restored.n === fullList.n), 'n=' + (restored && restored.n));
+
+  await ev(run(typeSearch, 'sol'));
+  await ev(run(pressSearchKey, 'Enter'));
+  const picked = await ev(run(searchState));
+  const loaded = await waitFor(run(uiState), v => !!v && String(v.status) === '已連線・' + (picked && picked.value), 120, 500);
+  check('按 Enter 會選取符合的標的並載入', !!(picked && picked.value && loaded && String(loaded.status) === '已連線・' + picked.value), 'picked=' + (picked && picked.value) + ' status=' + (loaded && loaded.status));
+
+  await ev(run(typeSearch, 'eth'));
+  await ev(run(pressSearchKey, 'Escape'));
+  const esc = await waitFor(run(searchState), v => !!v && v.n === fullList.n, 20, 200);
+  check('按 Esc 會清除關鍵字並恢復清單', !!(esc && esc.n === fullList.n), 'n=' + (esc && esc.n));
 
   // 入口連結：從獨立圖表點進戰情室（放在最後，避免影響上面的同源／CSP 統計）
   await send('Page.navigate', { url: base + '/lw-lab.html' });

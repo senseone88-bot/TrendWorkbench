@@ -99,6 +99,8 @@ code { font-family: Consolas, "Courier New", monospace; color: var(--muted); }
   border-radius: 8px; padding: 5px 8px; font: inherit; font-size: 13px; min-width: 96px;
 }
 .co-field input:focus, .co-field select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.co-symbol-field { min-width: 190px; }
+.co-count { font-size: 11px; color: var(--dim); }
 
 .co-btn {
   appearance: none; border: 1px solid var(--border-strong); background: var(--panel-2); color: var(--text);

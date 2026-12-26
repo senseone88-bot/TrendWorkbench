@@ -24,7 +24,9 @@
     tab: 'positions',
     snapshot: null,
     loadToken: 0,
-    paperEpoch: 0
+    paperEpoch: 0,
+    allSymbols: [],
+    symbolQuery: ''
   };
 
   var chart = null;
@@ -421,25 +423,54 @@
     }).catch(function () { return FALLBACK_SYMBOLS; });
   }
 
-  function fillSymbols(rows) {
+  function matchSymbol(r, q) {
+    if (!q) return true;
+    var hay = (String(r.symbol) + ' ' + String(r.name || '')).toLowerCase();
+    return hay.indexOf(q) >= 0;
+  }
+
+  // rows：完整清單；query：搜尋關鍵字（代碼或名稱，不分大小寫）
+  function fillSymbols(rows, query) {
     var sel = $('co-symbol');
+    var q = String(query == null ? '' : query).trim().toLowerCase();
     sel.textContent = '';
     var seen = {};
+    var matched = [];
+    var total = 0;
     rows.forEach(function (r) {
-      var sym = String(r.symbol);
-      if (seen[sym]) return;
+      var sym = String(r && r.symbol ? r.symbol : '');
+      if (!sym || seen[sym]) return;
       seen[sym] = 1;
+      total++;
+      if (matchSymbol(r, q)) matched.push({ symbol: sym, name: r.name || '' });
+    });
+    matched.forEach(function (r) {
       var opt = document.createElement('option');
-      opt.value = sym;
-      opt.textContent = sym + (r.name ? ' · ' + r.name : '');
+      opt.value = r.symbol;
+      opt.textContent = r.symbol + (r.name ? ' · ' + r.name : '');
       sel.appendChild(opt);
     });
-    if (!seen[state.symbol]) {
-      var opt2 = document.createElement('option');
-      opt2.value = state.symbol; opt2.textContent = state.symbol;
-      sel.appendChild(opt2);
+    if (!matched.length) {
+      // 沒有符合的標的：只放一個停用的提示選項，狀態與圖表維持不變
+      var none = document.createElement('option');
+      none.value = '';
+      none.textContent = q ? '找不到符合的幣種' : '沒有可用幣種';
+      none.disabled = true;
+      none.selected = true;
+      sel.appendChild(none);
+    } else {
+      var hasCurrent = matched.some(function (r) { return r.symbol === state.symbol; });
+      if (!hasCurrent) {
+        // 過濾後不含目前標的：補上目前標的，維持選取值與狀態一致
+        var cur = document.createElement('option');
+        cur.value = state.symbol;
+        cur.textContent = state.symbol + '（目前標的）';
+        sel.appendChild(cur);
+      }
+      sel.value = state.symbol;
     }
-    sel.value = state.symbol;
+    var cnt = $('co-symbol-count');
+    if (cnt) cnt.textContent = q ? ('符合 ' + matched.length + ' / ' + total + ' 檔') : ('共 ' + total + ' 檔');
   }
 
   function fillTimeframes() {
@@ -457,10 +488,38 @@
 
   function bind() {
     $('co-symbol').addEventListener('change', function () {
-      state.symbol = $('co-symbol').value;
+      var picked = $('co-symbol').value;
+      if (!picked) return;
+      state.symbol = picked;
       state.name = state.symbol;
       loadCandles().then(refreshLive);
     });
+    var search = $('co-symbol-search');
+    if (search) {
+      search.addEventListener('input', function () {
+        state.symbolQuery = search.value;
+        fillSymbols(state.allSymbols, state.symbolQuery);
+      });
+      search.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          if (!String(state.symbolQuery || '').trim()) return;
+          var sel = $('co-symbol');
+          for (var i = 0; i < sel.options.length; i++) {
+            var o = sel.options[i];
+            if (o.disabled || !o.value || o.value === state.symbol) continue;
+            sel.value = o.value;
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+            break;
+          }
+        } else if (ev.key === 'Escape') {
+          if (!search.value) return;
+          search.value = '';
+          state.symbolQuery = '';
+          fillSymbols(state.allSymbols, '');
+        }
+      });
+    }
     $('co-tf').addEventListener('click', function (ev) {
       var b = ev.target.closest ? ev.target.closest('[data-tf]') : null;
       if (!b) return;
@@ -515,7 +574,8 @@
     bind();
     if (!initChart()) return;
     loadSymbols().then(function (rows) {
-      fillSymbols(rows);
+      state.allSymbols = rows;
+      fillSymbols(state.allSymbols, state.symbolQuery);
       return loadCandles();
     }).then(refreshLive);
     refreshPaper();
