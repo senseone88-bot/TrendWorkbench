@@ -21,7 +21,8 @@ export const LIST = [
   'test_cloud_config.mjs', 'test_cloud_api.mjs', 'test_installer_modules.mjs',
   'test_release_latest.mjs', 'test_updater.mjs', 'test_update_helper_launch.mjs', 'browser_update.mjs',
   'test_crypto_live_quote.mjs', 'browser_lw_lab_crypto_live.mjs',
-  'browser_alert_events_clear.mjs'
+  'browser_alert_events_clear.mjs',
+  'test_btc_dfv.mjs', 'browser_lw_lab_btc_dfv.mjs'
 ];
 
 const filter = process.argv[2] || '';

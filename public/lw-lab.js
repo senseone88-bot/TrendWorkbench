@@ -1,7 +1,7 @@
 /* lw-lab.js：獨立圖表（lightweight-charts 附加模式）
    以既有 /api/candles（UTC 秒 time + OHLCV）與 /api/live-quote（即時 bar）驅動，
    提供簡潔看盤模式、主圖疊加指標與可自選的多窗格指標小圖。
-   內建指標清單：28 組主圖疊圖＋22 組副圖窗格，共 50 組；計算在 lw-lab-ind.js。
+   內建指標清單：29 組主圖疊圖＋22 組副圖窗格，共 51 組；計算在 lw-lab-ind.js。
    買賣訊號型指標不列入內建清單，計算邏輯保留供公開範例腳本使用（法遵）。
    本頁不會改動主工作台的圖表、警示或模擬交易。 */
 (function () {
@@ -90,7 +90,8 @@
     { id: 'tv_martingale', label: '馬丁格爾平均成本（DCA）' },
     { id: 'volume_profile', label: '錨定成交量分佈（120 根）' },
     { id: 'range_extremes', label: '區間高低點（可見範圍）' },
-    { id: 'tv_coil', label: 'Coil Reclaim（日線天花板／地板）' }
+    { id: 'tv_coil', label: 'Coil Reclaim（日線天花板／地板）' },
+    { id: 'btc_dfv', label: 'BTC_DFV 動態底部估值（鏈上；轉移價值近似）' }
   ];
   var SUBS = [
     { id: 'volume', label: '成交量', on: true, stretch: 0.22 },
@@ -141,7 +142,7 @@
 
   var state = {
     market: 'tw', symbol: '', interval: '1d', limit: 800,
-    candles: [], futureTimes: [], indicators: null, meta: null, source: '', asOf: '', delayNotice: '', adjustment: '',
+    candles: [], futureTimes: [], indicators: null, meta: null, source: '', asOf: '', delayNotice: '', adjustment: '', btcDfv: null, btcDfvError: '',
     warnings: [], availableIntervals: ALL_INTERVALS.slice(),
     loading: false, token: 0, errors: [], lastLoadedAt: null,
     liveTimer: null, liveBusy: false, liveInfo: null, symbols: {}, symbolDirectory: [], symbolPopular: [],
@@ -380,6 +381,12 @@
     add('tv_coil', [
       lineEntry(mk({ color: '#ffca70', lineWidth: 2 }), function (ind) { return ind.coil.ceiling; }, { gaps: true }),
       lineEntry(mk({ color: '#ff9a52', lineWidth: 2 }), function (ind) { return ind.coil.floor; }, { gaps: true })
+    ]);
+    add('btc_dfv', [
+      lineEntry(mk({ color: '#e9f0fa', lineWidth: 1.8 }), function (ind) { return ind.btcDfv.floor; }),
+      lineEntry(mk({ color: 'rgba(143,168,198,.55)', lineWidth: 1, lineStyle: LW.LineStyle.Dashed }), function (ind) { return ind.btcDfv.cost; }),
+      lineEntry(mk({ color: 'rgba(233,240,250,.3)', lineWidth: 1, lineStyle: LW.LineStyle.Dashed }), function (ind) { return ind.btcDfv.upper; }),
+      lineEntry(mk({ color: 'rgba(233,240,250,.3)', lineWidth: 1, lineStyle: LW.LineStyle.Dashed }), function (ind) { return ind.btcDfv.lower; })
     ]);
   }
 
@@ -726,6 +733,7 @@
         });
       }
       if (id === 'range_extremes' && on) updateRangeExtremes();
+      if (id === 'btc_dfv') { if (on && !state.btcDfv && !state.btcDfvError) loadBtcDfv(); refreshBtcDfvMessage(); }
       applyMarkers();
     } else if (isSub) {
       rebuildSubPanes();
@@ -1434,7 +1442,50 @@
     if (state.news.open && !state.news.keyword) { state.news.items = []; loadNews(false); }
     if (state.warnings.length) setMsg(state.warnings.join('；'), '');
     else setMsg('已載入 ' + list.length + ' 根 K 線' + (data.history && data.history.status ? '（' + data.history.status + '）' : ''), 'ok');
+    loadBtcDfv();
   }
+  // ---------- BTC_DFV 動態底部估值（3.11.32）----------
+  // 鏈上基本面（已實現市值／轉移價值）由伺服器 /api/btc-dfv 提供，
+  // 只在加密貨幣的 BTC 標的上有意義；其他標的會直接提示不適用。
+  function isBtcSymbol() { return state.market === 'crypto' && /^BTC/i.test(String(state.symbol || '')); }
+  function refreshBtcDfvMessage() {
+    if (!state.show.btc_dfv) return;
+    if (!isBtcSymbol()) { setMsg('BTC_DFV 只適用於比特幣（BTC）標的，目前標的：' + (state.symbol || '—'), 'err'); return; }
+    if (state.btcDfvError) { setMsg('BTC_DEV 資料取得失敗：' + state.btcDfvError, 'err'); return; }
+    if (!state.btcDfv) return;
+    var d = state.btcDfv;
+    var parts = ['BTC_DFV：' + (d.status || '—')];
+    var daily = Array.isArray(d.daily) ? d.daily : [];
+    if (daily.length) {
+      var last = daily[daily.length - 1];
+      if (Number.isFinite(Number(last.floor)) && Number(last.floor) > 0) parts.push('底部估值 ' + fmtNumber(last.floor, 2) + ' USD');
+      if (Number.isFinite(Number(last.transferVolumeLagDays)) && Number(last.transferVolumeLagDays) > 0) parts.push('轉移價值落後 ' + last.transferVolumeLagDays + ' 天');
+    }
+    if (d.floorModel) parts.push('目前顯示：' + d.floorModel + '估值');
+    parts = parts.concat(Array.isArray(d.warnings) ? d.warnings : []);
+    setMsg(parts.join('；'), d.status === '確認正常' ? '' : 'err');
+  }
+  function loadBtcDfv() {
+    if (!state.show.btc_dfv) { state.btcDfv = null; state.btcDfvError = ''; return; }
+    if (!isBtcSymbol()) { state.btcDfv = null; state.btcDfvError = ''; refreshBtcDfvMessage(); return; }
+    var token = state.token;
+    var from = state.candles.length ? Math.floor(state.candles[0].time) : 0;
+    var q = '/api/btc-dfv?mode=' + encodeURIComponent('穩健模型') + '&sigma=0.15&maxDeduction=10&transferPeriod=' + encodeURIComponent('近365天') + '&smoothLength=5&zoneWidth=10&from=' + from;
+    getJson(q, 45000).then(function (data) {
+      if (token !== state.token) return;
+      state.btcDfv = data;
+      state.btcDfvError = '';
+      renderAll();
+      refreshBtcDfvMessage();
+    }).catch(function (e) {
+      if (token !== state.token) return;
+      state.btcDfv = null;
+      state.btcDfvError = (e && e.message) ? e.message : String(e);
+      renderAll();
+      refreshBtcDfvMessage();
+    });
+  }
+
   // ---------- K 線回放（3.11.16）----------
   // 回放只裁切「顯示用視窗」：state.candles 保持完整，圖表、指標與畫線都改用 visibleCandles()。
   // 回放期間停止即時報價推進，回到最新一根時才恢復。
@@ -1663,7 +1714,7 @@
       replayUpdateUI();
       return;
     }
-    var ind = IND.computeIndicators(list, { intraday: !!INTRADAY[state.interval] });
+    var ind = IND.computeIndicators(list, { intraday: !!INTRADAY[state.interval], btcDfv: state.btcDfv });
     state.indicators = ind;
     var p = palette();
     S.main.applyOptions({ upColor: p.up, downColor: p.down, wickUpColor: p.up, wickDownColor: p.down });
@@ -1808,7 +1859,7 @@
       try { S.future.setData(futureSeriesData(list)); } catch (errF) { recordSeriesError('future', errF); }
       if (keepRange) { try { chart.timeScale().setVisibleLogicalRange(keepRange); } catch (e2) {} }
     }
-    var ind = IND.computeIndicators(list, { intraday: !!INTRADAY[state.interval] });
+    var ind = IND.computeIndicators(list, { intraday: !!INTRADAY[state.interval], btcDfv: state.btcDfv });
     state.indicators = ind;
     updateAllSeriesForLive(t, ind, list);
     if (state.show.range_extremes) updateRangeExtremes();

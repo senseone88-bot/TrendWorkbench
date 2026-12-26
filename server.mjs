@@ -5,7 +5,7 @@ import { fork } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, resolve, relative, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MarketError, getCandles, getOlderHistory, getWorkbenchLiveQuote, getJournalMinutes, getSpotFlow, getBattleTape, searchInstruments, parseMarket, parseSearchMarket, parseInterval, normalizeSymbol, latestHistoryGap, resetMarketNetworkFailures } from './market-data.mjs';
+import { MarketError, getCandles, getOlderHistory, getWorkbenchLiveQuote, getBtcDfv, getJournalMinutes, getSpotFlow, getBattleTape, searchInstruments, parseMarket, parseSearchMarket, parseInterval, normalizeSymbol, latestHistoryGap, resetMarketNetworkFailures } from './market-data.mjs';
 import { createNetworkRouteMonitor } from './network-bootstrap.mjs';
 import { createHistoryCache } from './history-cache.mjs';
 import { createAlertEngine } from './alert-engine.mjs';
@@ -155,7 +155,7 @@ const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url||'/',origin);
     // 記錄活動時間：頁面切換的空檔不應讓服務結束（/health 由啟動器輪詢，不列入）
     if(url.pathname!=='/health'){ touchActivity(); scheduleIdleExit(); }
-    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.11.31',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
+    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'3.11.32',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
     if(url.pathname==='/session'){
       if(req.method!=='GET')return json(res,405,{error:'GET required'});
       const fetchSite=req.headers['sec-fetch-site'];
@@ -181,6 +181,9 @@ const server=http.createServer(async(req,res)=>{
       if(q.length>60)throw new MarketError('搜尋內容最多60個字元。',400);
       const market=parseSearchMarket(url.searchParams.get('market'));
       return json(res,200,await marketRequest(()=>searchInstruments(market,q)));
+    }
+    if(url.pathname==='/api/btc-dfv'){
+      return json(res,200,await marketRequest(()=>getBtcDfv(url.searchParams)));
     }
     if(url.pathname==='/api/live-quote')return json(res,200,await marketRequest(()=>getWorkbenchLiveQuote(url.searchParams)));
     if(url.pathname==='/api/news'){

@@ -1305,3 +1305,75 @@ K 線永遠停在最後一根已收盤的 bar，看不到盤中價格。
   驗證第一下只進確認狀態、資料沒被清掉，第二下才真的清空、按鈕變成不可按、
   伺服器端也清掉、toast 有提示已清除幾筆。
 - 完整回歸 47 → 48 檔。
+## BTC_DFV 動態底部估值：獨立圖表第一個「需要鏈上基本面」的指標（3.11.32）
+
+### 動機
+獨立圖表（lw-lab.html）原本內建 50 組指標，全部由「目前圖表的 OHLCV」推算；
+需要外部資料或跨週期的指標只能改用 OHLCV 近似並在 UI 標註「近似」。
+比特幣的動態底部估值（BTC_DFV）要的是**鏈上基本面**——已實現市值與每日轉移價值——
+不是任何 K 線推得出來的東西，必須真的接外部資料。
+
+移植來源是 TradingView 的 Pine Script「BTC_DFV」（技術版本 V3.1，`indicator(... overlay=true)`，
+21 個章節：跨週期 lookahead 處理、`continuousDays()` 資料完整性檢查、
+成本模型／穩健模型雙軌、有界扣減、主圖線與區間填色、數據視窗、數據面板、3 個 `alertcondition`）。
+
+### 資料來源的關鍵發現
+原腳本的兩個來源都是 CoinMetrics 的**付費層級**指標。實測免金鑰的 CoinMetrics 社群 API：
+
+| 請求 | 結果 |
+|---|---|
+| `CapRealUSD` | HTTP 403 — `not available with supplied credentials` |
+| `TxVolUSD` | HTTP 400 — `Value 'TxVolUSD' is not supported` |
+| 社群層指標總表 | 31 項，兩者都不在裡面 |
+
+**已實現市值可以精確還原**：社群層同時提供 `CapMrktCurUSD` 與 `CapMVRVCur`，
+而 MVRV 的定義就是「市值 ÷ 已實現市值」，兩者相除即得——與原腳本的 `CapRealUSD` **同源同定義，不是近似**。
+實測連續 11 天推導值都落在 9,953～10,199 億美元之間且平滑穩定，例如：
+
+```
+2026-12-21  市值 905,015,136,957.8 ÷ MVRV 0.90515  →  已實現市值 999,852,891,031
+2026-12-25  市值 1,004,307,915,820 ÷ MVRV 1.00909  →  已實現市值 995,258,056,527
+```
+
+**轉移價值只有免費近似**：改用 blockchain.com 的 `estimated-transaction-volume-usd`
+（每日估算交易價值）。它與 TxVolUSD（全網路交易輸出值總和）定義不同，屬近似；
+而且該來源可能落後數日、偶爾回 503。落後天數與近似性質都一併回報，並顯示在圖表訊息列。
+若環境變數 `BTC_DFV_COINMETRICS_KEY` 有值，改用付費層級的精確 `CapRealUSD`／`TxVolUSD`。
+
+### 模型（移植自 Pine Script）
+- `rcSmooth = ta.sma(已實現市值, smoothLength)`（預設 5 日），缺任何一天整段視為無效（對應 `continuousDays`）
+- `costFloor = rcSmooth ÷ 21000000 × (1 − 收縮係數)`（預設收縮 0.15）
+- `transferRatio = transferTV ÷ rcSmooth`，`transferTV` 為近 365 天的累計轉移價值（或全歷史累計）
+- `deduction = 最大修正比例 × ratio ÷ (1 + ratio)`（預設上限 10%，有界）
+- `robustFloor = costFloor × (1 − deduction)`；底部距離＝（價格 ÷ 估值 − 1）× 100
+
+### 修法
+`market-data.mjs`：新增 `createBtcDfvClient(fetcher, now)`（可注入假上游）與 `getBtcDfv(params)`。
+- 分頁：CoinMetrics 社群 API 預設每頁 100 筆，會跟著 `next_page_url` 走完
+- 快取：原始資料 30 分鐘、計算結果 10 分鐘
+- **降級**：轉移價值來源掛掉時**不讓整個指標失效**——已實現市值推導的成本模型照樣輸出，
+  狀態改寫「轉移數據不足」，圖上的估值線**退回成本模型**，並用 `floorModel` 標明目前畫的是哪一個模型
+  （介面訊息列會寫「目前顯示：成本模型估值」），不會拿穩健模型的名義畫出成本模型的值
+- 狀態機：確認正常／市值數據不足／市值數據過期／轉移數據不足／轉移數據過期／轉移數據落後 N 天／估值異常
+
+`server.mjs`：新增 `GET /api/btc-dfv`（`mode`／`sigma`／`maxDeduction`／`transferPeriod`／`smoothLength`／`zoneWidth`／`from`）。
+
+`public/lw-lab-ind.js`：新增 `btcDfvCalc(candles, payload)`。
+對齊規則是「取**可用時間 ≤ K 線時間**的最新一筆」，而估值本身在資料日隔天才可用
+（`availableAt = 資料日 + 1 天`），因此**不會用到未確認的資料**，與原腳本的 `[1]` 確認邏輯一致。
+
+`public/lw-lab.js`：登記為第 29 組主圖疊圖指標（`btc_dfv`），畫出底部估值線、成本基準線與上下區間。
+預設關閉（需要外部資料，不預設索取）；只在加密貨幣的 BTC 標的上有意義，其他標的會直接提示不適用。
+
+### 測試
+- `tests/test_btc_dfv.mjs`（新增，41 項）：假上游純邏輯層——已實現市值還原、成本模型公式、
+  穩健模型有界扣減、**日期缺口守門**（已實現市值缺一天整段失效、轉移價值跨缺口失效、全歷史模式遇缺口後整段無效）、
+  **無前視**（`availableAt` 隔天）、來源落後天數與狀態機、分頁、付費金鑰路徑、
+  轉移價值來源掛掉時仍能輸出成本模型；前端對齊層在 vm 內載入 `lw-lab-ind.js` 驗證對齊規則；
+  整合層真的打一次 CoinMetrics 確認還原量級合理。
+- `tests/browser_lw_lab_btc_dfv.mjs`（新增，17 項）：headless Chrome + CDP；
+  `/api/*` 全在 CDP 層攔截回假資料，因此不依賴網路也不依賴本機已安裝程式。
+  走真實路徑：開獨立圖表（加密貨幣 BTCUSDT）→ 從指標面板真的勾選 BTC_DFV →
+  驗證有向伺服器索取資料、估值線畫到圖上、數值正確、**第一根 K 線沒有估值**（隔天才可用）、訊息列顯示狀態與近似說明。
+  另外在 CDP 攔截生效前先打一次真實 `/api/btc-dfv` 做整合層驗收。
+- 完整回歸 48 → 50 檔。

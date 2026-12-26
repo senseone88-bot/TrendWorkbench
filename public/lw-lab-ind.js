@@ -1,5 +1,6 @@
 /* lw-lab-ind.js：獨立圖表的指標計算模組（純運算，不碰 DOM／圖表）
-   對齊「智圖・專業看盤室」的 50 項核心指標與 4 項 TradingView 範本（tv_kdj／tv_avg_cost／tv_rsi_div／tv_coil）。
+   對齊「智圖・專業看盤室」的 50 項核心指標與 4 項 TradingView 範本（tv_kdj／tv_avg_cost／tv_rsi_div／tv_coil），
+   另加上 BTC_DFV 動態底部估值（鏈上基本面，需外部日線資料，由伺服器提供），共 51 組。
    全部以目前圖表 OHLCV 計算；少數原腳本需要外部資料或跨週期者，改用 OHLCV 近似並在 UI 標註（近似）。
    掛在 window.LWLabInd 供 lw-lab.js 使用。 */
 (function (global) {
@@ -882,6 +883,43 @@
     return { ceiling: ceilingA, floor: floorA };
   }
 
+  // BTC_DFV 動態底部估值（3.11.32）
+  // 資料由伺服器 /api/btc-dfv 提供（鏈上基本面日線），這裡只做「日線估值 → 圖表 K 線」的對齊與衍生值。
+  // 對齊規則：每根 K 線取「可用時間 <= K 線時間」的最新一筆估值，估值本身在資料日隔天才可用，
+  // 因此不會用到未確認的資料（與原 Pine 腳本的 [1] 確認邏輯一致，無前視）。
+  function btcDfvCalc(candles, payload) {
+    var n = candles.length;
+    var out = {
+      floor: filled(n, null), cost: filled(n, null), upper: filled(n, null), lower: filled(n, null),
+      distance: filled(n, null), ready: false, reason: '', status: '', lagDays: null, warnings: []
+    };
+    var daily = payload && Array.isArray(payload.daily) ? payload.daily : [];
+    if (!daily.length) { out.reason = '沒有可用的鏈上基本面資料'; return out; }
+    var zone = Number(payload.zoneWidth);
+    if (!Number.isFinite(zone) || zone <= 0) zone = 0.1;
+    out.status = payload.status || '';
+    out.warnings = Array.isArray(payload.warnings) ? payload.warnings.slice() : [];
+    out.lagDays = Number.isFinite(Number(payload.sourceLagDays)) ? Number(payload.sourceLagDays) : null;
+    var pointer = 0, current = null;
+    for (var i = 0; i < n; i++) {
+      var t = candles[i].time;
+      while (pointer < daily.length && Number(daily[pointer].availableAt) <= t) { current = daily[pointer]; pointer++; }
+      if (!current) continue;
+      var floor = Number(current.floor);
+      if (!Number.isFinite(floor) || floor <= 0) continue;
+      var cost = Number(current.costFloor);
+      out.floor[i] = floor;
+      if (Number.isFinite(cost) && cost > 0) out.cost[i] = cost;
+      out.upper[i] = floor * (1 + zone);
+      out.lower[i] = floor * (1 - zone);
+      var close = candles[i].close;
+      if (Number.isFinite(close) && close > 0) out.distance[i] = (close / floor - 1) * 100;
+    }
+    out.ready = out.floor.some(function (v) { return v != null; });
+    if (!out.ready) out.reason = '估值區間沒有涵蓋目前圖表的時間範圍';
+    return out;
+  }
+
   function computeIndicators(candles, opts) {
     opts = opts || {};
     var n = candles.length;
@@ -937,7 +975,8 @@
       volumeProfile: volumeProfileCalc(candles, 120, 24, 70),
       rangeExtremes: rangeExtremesCalc(candles, Math.max(0, n - 120), n - 1),
       tradePlan: tradePlanCalc(candles, closes, ema20, macd, atr14),
-      coil: coilCalc(candles, intraday)
+      coil: coilCalc(candles, intraday),
+      btcDfv: btcDfvCalc(candles, opts.btcDfv)
     };
     return s;
   }
