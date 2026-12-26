@@ -324,6 +324,16 @@ export function createAlertEngine({ dataDir, getCandles, getTick = null, getLive
     const seq = Number(after) || 0;
     return { events: state.events.filter(e => e.seq > seq), lastSeq: state.lastSeq };
   }
+  // 清除「最近觸發」紀錄（3.11.31）：只清事件紀錄，不動警示規則本身。
+  // lastSeq 保持單調遞增（不清零），否則輪詢端會把已清除的事件重新取回。
+  async function clearEvents() {
+    await load();
+    const backup = state.events.slice();
+    const cleared = backup.length;
+    state.events = [];
+    try { await persist(); } catch (e) { state.events = backup; throw e; }
+    return { ok: true, cleared, lastSeq: state.lastSeq };
+  }
   function neededLimit(alert) {
     const periods = [alert.left, alert.right].map(s => (s && typeof s.period === 'number' ? s.period : 0));
     return Math.min(1000, Math.max(120, Math.max.apply(null, periods) + 2));
@@ -485,7 +495,7 @@ export function createAlertEngine({ dataDir, getCandles, getTick = null, getLive
     } finally { running = false; }
   }
   return {
-    load, list, create, update, remove, eventsSince, settingsView, saveSettings,
+    load, list, create, update, remove, eventsSince, clearEvents, settingsView, saveSettings,
     testTelegram: async () => { await load(); return sendTelegram('[趨勢交易分析工具] 這是一則 Telegram 測試通知。'); },
     checkOnce,
     flush: async () => { try { await saveChain.catch(() => {}); await notifyChain.catch(() => {}); } catch (e) {} },

@@ -432,7 +432,7 @@
       '<div class="twe-row"><button type="button" class="twe-btn twe-small" id="twe-tg-save">儲存</button><button type="button" class="twe-btn twe-small" id="twe-tg-test">傳送測試</button><button type="button" class="twe-btn twe-small twe-danger" id="twe-tg-clear">清除 Token</button></div>' +
       '<div class="twe-msg" id="twe-tg-msg"></div></details>' +
       '<div class="twe-section"><div class="twe-section-title">我的警示 <span class="twe-muted" id="twe-a-count"></span></div><div class="twe-list" id="twe-a-list"></div></div>' +
-      '<div class="twe-section"><div class="twe-section-title">最近觸發</div><div class="twe-list" id="twe-a-events"></div></div>';
+      '<div class="twe-section"><div class="twe-section-title"><span>最近觸發 <span class="twe-muted" id="twe-a-event-count"></span></span> <button type="button" class="twe-btn twe-small twe-danger" id="twe-a-clear-events">清除紀錄</button></div><div class="twe-list" id="twe-a-events"></div></div>';
     bindClose();
     var ltype = document.getElementById('twe-a-ltype'), rtype = document.getElementById('twe-a-rtype');
     function syncForm() {
@@ -452,6 +452,8 @@
     document.getElementById('twe-tg-save').onclick = saveTelegram;
     document.getElementById('twe-tg-test').onclick = testTelegram;
     document.getElementById('twe-tg-clear').onclick = clearTelegram;
+    var clearEventsBtn = document.getElementById('twe-a-clear-events');
+    if (clearEventsBtn) clearEventsBtn.onclick = clearAlertEvents;
     updateNotifyState();
     if (state.alerts) renderAlertsBody();
   }
@@ -514,11 +516,44 @@
       evBox.innerHTML = evs.length ? evs.slice(0, 20).map(function (ev) {
         return '<div class="twe-card"><div class="twe-card-sub">' + esc(ev.symbol) + ' · ' + esc(ev.interval) + ' · ' + esc(new Date(ev.at).toLocaleString('zh-TW', { hour12: false })) + (ev.telegram ? ' · Telegram：' + esc(ev.telegram) : '') + '</div><div>' + esc(ev.message) + '</div></div>';
       }).join('') : '<div class="twe-muted">尚無觸發紀錄。</div>';
+      // 筆數要誠實：畫面只顯示最近 20 筆，儲存欄位可能有更多，兩者都要寫出來。
+      var evCount = document.getElementById('twe-a-event-count');
+      if (evCount) evCount.textContent = evs.length ? (evs.length > 20 ? ('最近 20 筆／共 ' + evs.length + ' 筆') : (evs.length + ' 筆')) : '';
+      var evClear = document.getElementById('twe-a-clear-events');
+      if (evClear) {
+        evClear.disabled = !evs.length;
+        if (!evs.length && evClear.getAttribute('data-armed')) { evClear.removeAttribute('data-armed'); evClear.textContent = '清除紀錄'; }
+      }
     }
     var notify = data.notify || {};
     var tokenInput = document.getElementById('twe-tg-token'), chatInput = document.getElementById('twe-tg-chat');
     if (tokenInput) tokenInput.placeholder = notify.hasToken ? ('已儲存 ' + notify.tokenMasked + '（留空表示不變更）') : '123456:ABC…';
     if (chatInput && document.activeElement !== chatInput && !chatInput.value) chatInput.placeholder = notify.telegramChatId || '-100…';
+  }
+  // 清除「最近觸發」紀錄（3.11.31）：兩段式確認，避免誤按就把全部觸發紀錄清掉。
+  function clearAlertEvents() {
+    var btn = document.getElementById('twe-a-clear-events');
+    if (!btn) return;
+    if (btn.getAttribute('data-armed') !== '1') {
+      btn.setAttribute('data-armed', '1');
+      btn.textContent = '確認清除全部';
+      setTimeout(function () {
+        if (!btn.parentNode) return;
+        btn.removeAttribute('data-armed');
+        btn.textContent = '清除紀錄';
+      }, 3500);
+      return;
+    }
+    btn.disabled = true;
+    api('/api/alerts/events', { method: 'DELETE' }).then(function (res) {
+      var n = res && res.cleared;
+      toast(n ? ('已清除 ' + n + ' 筆觸發紀錄') : '沒有可清除的觸發紀錄');
+      if (btn.parentNode) { btn.removeAttribute('data-armed'); btn.textContent = '清除紀錄'; btn.disabled = false; }
+      refreshAlerts(false);
+    }).catch(function (err) {
+      if (btn.parentNode) btn.disabled = false;
+      msg('twe-a-msg', '清除觸發紀錄失敗：' + err.message, 'err');
+    });
   }
   function createAlertFromForm() {
     if (!state.context) { msg('twe-a-msg', '請先選擇行情標的。', 'err'); return; }

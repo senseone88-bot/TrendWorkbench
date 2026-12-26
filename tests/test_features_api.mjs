@@ -30,6 +30,9 @@ try{
   r=await call('PATCH','/api/alerts',{id:alertId,enabled:false});
   check('PATCH disable', r.status===200 && r.data.alert.enabled===false);
   r=await call('GET','/api/alerts/events?after=0'); check('GET events', r.status===200 && Array.isArray(r.data.events));
+  r=await call('DELETE','/api/alerts/events'); check('DELETE /api/alerts/events 清除紀錄', r.status===200 && r.data.ok===true && r.data.cleared===0, JSON.stringify(r.data).slice(0,120));
+  r=await call('GET','/api/alerts/events?after=0'); check('清除後事件為空', r.status===200 && Array.isArray(r.data.events) && r.data.events.length===0, JSON.stringify(r.data).slice(0,80));
+  r=await call('POST','/api/alerts/events',{}); check('POST /api/alerts/events 仍為 405（端點未被放寬）', r.status===405, 'status='+r.status);
   r=await call('POST','/api/notify/settings',{telegramToken:'bad'}); check('bad token 400', r.status===400);
   r=await call('POST','/api/notify/settings',{telegramToken:'123456789:ABCDEFGHIJKLMNOPQRSTUVWX',telegramChatId:'-1001234567890'});
   check('save settings masked', r.status===200 && r.data.hasToken===true && r.data.tokenMasked==='••••UVWX' && !JSON.stringify(r.data).includes('ABCDEFGH'));

@@ -50,6 +50,29 @@ try {
   check('persist failure returns 500', writeErr && writeErr.status===500, writeErr && writeErr.message);
   let afterFail=null; try{ afterFail = await ae4.list(); }catch(e){ afterFail={alerts:[], err:e}; }
   check('memory rolled back after persist failure', (afterFail.alerts||[]).length === 0, 'alerts=' + (afterFail.alerts||[]).length);
+  // ---- 清除「最近觸發」紀錄（3.11.31）----
+  const cdir2 = tmp();
+  let candles5 = mk([[1000,99],[2000,99.5]]);
+  const ae5 = createAlertEngine({ dataDir: cdir2, getCandles: async () => ({ candles: candles5 }), normalizeSymbol: (m, s) => s.toUpperCase(), parseMarket: (m) => m, now: () => t0 });
+  await ae5.create({ market: 'tw', symbol: '2330.TW', interval: '1d', name: '清除測試', left: { type: 'price' }, op: 'cross_above', right: { type: 'value', value: 100 } });
+  await ae5.checkOnce();                                   // 第一次只佈防
+  candles5 = mk([[1000,99],[2000,99.5],[3000,101]]);       // 收盤穿越 100 → 觸發
+  await ae5.checkOnce();
+  let ev5 = await ae5.eventsSince(0);
+  check('（清除測試）已產生觸發事件', ev5.events.length === 1, 'n=' + ev5.events.length);
+  const seq5 = ev5.lastSeq;
+  const cl5 = await ae5.clearEvents();
+  check('clearEvents 回 ok 並回清除筆數', !!(cl5 && cl5.ok === true && cl5.cleared === 1), JSON.stringify(cl5));
+  ev5 = await ae5.eventsSince(0);
+  check('清除後沒有事件', ev5.events.length === 0, 'n=' + ev5.events.length);
+  const list5 = await ae5.list();
+  check('清除後警示規則本身仍在', list5.alerts.some(a => a.name === '清除測試'), 'alerts=' + list5.alerts.length);
+  check('清除後 lastSeq 不被重置（避免已清除事件被重新取回）', list5.lastSeq === seq5, 'before=' + seq5 + ' after=' + list5.lastSeq);
+  const cl5b = await ae5.clearEvents();
+  check('沒有紀錄時再清除不會出錯', !!(cl5b && cl5b.ok === true && cl5b.cleared === 0), JSON.stringify(cl5b));
+  const ae5b = createAlertEngine({ dataDir: cdir2, getCandles: async () => ({ candles: candles5 }), normalizeSymbol: (m, s) => s.toUpperCase(), parseMarket: (m) => m, now: () => t0 });
+  const list5b = await ae5b.list();
+  check('清除結果已寫入本機檔案（重載後仍為空）', list5b.events.length === 0, 'events=' + list5b.events.length);
 } catch(e){ console.log('ERR', e && e.stack || e); out.push(['FAIL','exception',String(e)]); }
 finally { for(const d of dirs){ try{rmSync(d,{recursive:true,force:true});}catch{} } }
 console.log('SUMMARY', out.filter(x=>x[0]==='PASS').length + '/' + out.length);
