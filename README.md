@@ -238,6 +238,14 @@ git push origin v3.11.7
 >
 > 為降低跨國連線的失誤率，程式端已加入：服務在仍有視窗或 API 使用者時不會自行結束、Yahoo 取價序列化（最小間隔 220ms）、限流或逾時自動重試一次、上游逾時放寬至 20 秒；測試端則在載入失敗時自動重試並延長等待。
 
+> **發布一律走 CI（2026-12-27 起）**：推送 `v*` 標籤後，由 GitHub Actions 建置 MSI 並建立 Release。
+>
+> 不要在本機 `gh release create` 或手動上傳 MSI——發佈工作會用 `gh release upload --clobber` 覆蓋附件，
+> 手動上傳的檔案會被換成 CI 建的那份，導致 Release 說明裡的檔案大小／SHA-256 與實際附件不符。
+>
+> 要補人話說明時，等 CI 跑完再用 `gh release edit <tag> --notes-file <檔案>`（只改文字、不動附件）；
+> 說明中的大小與 SHA-256 一律取自 `gh release view <tag> --json assets` 的實際資產，不要用本機建出來的那份。
+>
 ### 依賴自動更新（Dependabot）
 
 `.github/dependabot.yml` 已設定 `github-actions` 生態系，每週一 09:00（Asia/Taipei）檢查 `actions/*` 版本並自動開啟更新 PR，最多同時開啟 5 張。
