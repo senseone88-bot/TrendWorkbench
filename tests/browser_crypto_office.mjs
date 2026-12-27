@@ -118,6 +118,27 @@ function firstPosition() {
     return p ? { id: p.id, symbol: p.symbol, side: p.side, entry: Number(p.entryPrice), stopLoss: p.stopLoss == null ? null : Number(p.stopLoss), takeProfit: p.takeProfit == null ? null : Number(p.takeProfit) } : null;
   });
 }
+function positionSymbolButtons() {
+  return Array.prototype.map.call(document.querySelectorAll('#co-table [data-act="pick-symbol"]'), function (b) {
+    return { symbol: b.getAttribute('data-symbol'), text: b.textContent, current: b.getAttribute('aria-current') };
+  });
+}
+function clickPositionSymbol(sym) {
+  var b = document.querySelector('#co-table [data-act="pick-symbol"][data-symbol="' + sym + '"]');
+  if (!b) return false;
+  b.click();
+  return true;
+}
+function pickSymbol(sym) {
+  var sel = document.getElementById('co-symbol');
+  if (!sel) return false;
+  var found = false;
+  for (var i = 0; i < sel.options.length; i++) { if (sel.options[i].value === sym) { found = true; break; } }
+  if (!found) return false;
+  sel.value = sym;
+  sel.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+}
 function lastClose() {
   var sel = document.getElementById('co-symbol');
   var sym = sel ? sel.value : 'BTCUSDT';
@@ -236,6 +257,28 @@ try {
       check('停損／停利已回寫到帳戶', okStops, JSON.stringify(p1));
       const sMsg = await waitFor(run(orderMsg), v => !!v && /已更新停損/.test(v.text), 20, 200);
       check('儲存停損／停利有明確訊息', !!(sMsg && /已更新停損/.test(sMsg.text)), JSON.stringify(sMsg));
+    }
+
+    // 持倉「標的」欄可點選並切換即時 K 線圖（需要第二筆不同標的的持倉）
+    const altPicked = await ev(run(pickSymbol, 'ETHUSDT'));
+    const altSent = altPicked ? await ev(run(submitOrder, 0.001)) : false;
+    const altMsg = altPicked ? await waitFor(run(orderMsg), v => !!v && !!v.text && v.text !== '送出中…', 60, 300) : null;
+    const altFilled = !!(altPicked && altSent && altMsg && altMsg.kind === 'ok');
+    if (altFilled) {
+      const btns = await waitFor(run(positionSymbolButtons), v => !!v && v.length >= 2, 60, 300);
+      check('持倉標的欄是可點選的按鈕', !!(btns && btns.length >= 2 && btns.every(b => b.symbol && b.text)), JSON.stringify(btns));
+      const cur = (btns || []).find(b => b.current === 'true');
+      check('目前圖表標的在持倉列標示為選取狀態', !!cur && cur.symbol === 'ETHUSDT', JSON.stringify(cur));
+      const clicked = await ev(run(clickPositionSymbol, 'BTCUSDT'));
+      const switched = await waitFor(run(uiState), v => !!v && String(v.status) === '已連線・BTCUSDT', 120, 500);
+      check('點選持倉標的會切換圖表到該標的', clicked === true && !!switched && String(switched.status) === '已連線・BTCUSDT', 'clicked=' + clicked + ' status=' + (switched && switched.status));
+      const selAfter = await ev(run(searchState));
+      check('幣種下拉同步為點選的標的', !!(selAfter && selAfter.value === 'BTCUSDT'), 'value=' + (selAfter && selAfter.value));
+      const btns2 = await ev(run(positionSymbolButtons));
+      const cur2 = (btns2 || []).find(b => b.current === 'true');
+      check('切換後選取狀態移到新標的', !!cur2 && cur2.symbol === 'BTCUSDT', JSON.stringify(btns2));
+    } else {
+      console.log('SKIP 第二筆持倉未成交（上游或風控），未驗證持倉標的點選切換：' + (altMsg && altMsg.text));
     }
 
     // 一鍵全部平倉：兩段式確認

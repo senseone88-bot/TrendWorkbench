@@ -191,6 +191,30 @@
     });
   }
 
+  // 切換目前標的：同步幣種下拉、載入 K 線並接著更新即時報價。
+  // 持倉表格的「標的」欄與幣種下拉都走這裡，行為一致。
+  function selectSymbol(sym) {
+    if (!sym) return Promise.resolve();
+    var changed = sym !== state.symbol;
+    state.symbol = sym;
+    state.name = sym;
+    var sel = $('co-symbol');
+    if (sel) {
+      var has = false;
+      for (var i = 0; i < sel.options.length; i++) { if (sel.options[i].value === sym) { has = true; break; } }
+      if (!has) {
+        // 持倉標的可能不在目前搜尋結果裡：補一個選項，維持下拉與圖表一致
+        var opt = document.createElement('option');
+        opt.value = sym;
+        opt.textContent = sym + '（目前標的）';
+        sel.appendChild(opt);
+      }
+      sel.value = sym;
+    }
+    if (changed) renderTable();
+    return loadCandles().then(refreshLive);
+  }
+
   function refreshLive() {
     var q = '/api/live-quote?market=' + encodeURIComponent(MARKET) + '&symbol=' + encodeURIComponent(state.symbol) + '&interval=' + encodeURIComponent(state.interval);
     return api(q).then(function (data) {
@@ -251,8 +275,13 @@
       html = '<table class="co-table"><thead><tr><th>標的</th><th>方向</th><th>數量</th><th>進場價</th><th>現價</th><th>未實現</th><th>停損</th><th>停利</th><th>操作</th></tr></thead><tbody>';
       rows.forEach(function (p) {
         var mark = p.mark != null ? p.mark : p.lastMark;
+        var isCrypto = p.market === MARKET;
+        var isCurrent = isCrypto && p.symbol === state.symbol;
+        var symCell = isCrypto
+          ? '<button type="button" class="co-sym-link' + (isCurrent ? ' is-current' : '') + '" data-act="pick-symbol" data-symbol="' + esc(p.symbol) + '"' + (isCurrent ? ' aria-current="true"' : '') + ' title="切換圖表到此標的">' + esc(p.symbol) + '</button>'
+          : '<span class="co-sym-plain" title="非加密貨幣持倉，請到主工作台查看">' + esc(p.symbol) + '</span>';
         html += '<tr data-pos-id="' + esc(p.id) + '">' +
-          '<td>' + esc(p.symbol) + '</td>' +
+          '<td>' + symCell + '</td>' +
           '<td>' + (p.side === 'short' ? '做空' : '做多') + '</td>' +
           '<td class="num">' + num(p.qty, 6) + '</td>' +
           '<td class="num">' + num(p.entryPrice, 4) + '</td>' +
@@ -351,6 +380,7 @@
     var btn = ev.target.closest ? ev.target.closest('[data-act]') : null;
     if (!btn) return;
     var act = btn.getAttribute('data-act');
+    if (act === 'pick-symbol') { selectSymbol(btn.getAttribute('data-symbol')); return; }
     var row = btn.closest('tr');
     if (!row) return;
     if (act === 'close-pos') {
@@ -504,9 +534,7 @@
     $('co-symbol').addEventListener('change', function () {
       var picked = $('co-symbol').value;
       if (!picked) return;
-      state.symbol = picked;
-      state.name = state.symbol;
-      loadCandles().then(refreshLive);
+      selectSymbol(picked);
     });
     var search = $('co-symbol-search');
     if (search) {

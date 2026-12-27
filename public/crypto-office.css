@@ -151,5 +151,12 @@ code { font-family: Consolas, "Courier New", monospace; color: var(--muted); }
 .co-table tr:last-child td { border-bottom: 0; }
 .co-table input { width: 92px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border-strong); border-radius: 6px; padding: 3px 6px; font: inherit; font-size: 12px; }
 .co-empty { padding: 14px; color: var(--dim); font-size: 12px; }
+.co-sym-link {
+  appearance: none; background: none; border: 0; padding: 0; margin: 0;
+  font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px;
+}
+.co-sym-link:hover { color: var(--text); }
+.co-sym-link.is-current { color: var(--text); font-weight: 700; text-decoration: none; cursor: default; }
+.co-sym-plain { color: var(--muted); }
 
 .co-foot { padding: 0 18px 20px; font-size: 12px; color: var(--dim); }
