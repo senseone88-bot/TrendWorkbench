@@ -59,6 +59,15 @@ try {
   const dead = popular ? popular.filter((b) => !pairs.has(b + 'USDT')) : ['no-ranking'];
   check('every ranked coin has a tradable USDT pair', dead.length === 0, 'dead=' + dead.slice(0, 6).join(','));
 
+  // ---- 3b. 完整清單依市值名次排序（獨立圖表下拉／瀏覽清單、加密辦公室幣種下拉都吃這份順序）----
+  const listSyms = ((res && res.symbols) || []).map((s) => String(s.symbol || ''));
+  const rankedWant = (popular || []).filter((b) => pairs.has(b + 'USDT')).map((b) => b + 'USDT');
+  const front = listSyms.slice(0, rankedWant.length);
+  check('full list puts ranked coins first, in market-cap order', rankedWant.length > 0 && front.join(',') === rankedWant.join(','), 'ranked=' + rankedWant.length + ' first=' + listSyms[0]);
+  const tail = listSyms.slice(rankedWant.length);
+  check('unranked coins stay after the ranking, in alphabetical order', tail.join(',') === tail.slice().sort((a, b) => a.localeCompare(b)).join(','), 'tail=' + tail.length + ' head=' + tail.slice(0, 4).join(','));
+  check('full list keeps every symbol and has no duplicates', listSyms.length === pairs.size && new Set(listSyms).size === listSyms.length, 'n=' + listSyms.length);
+
   // ---- 4. --dry-run 不會動到檔案 ----
   const before = readFileSync(POPULAR_FILE, 'utf8');
   const dry = spawnSync(NODE, [REFRESH, '--dry-run'], { encoding: 'utf8', cwd: ROOT, timeout: 120000 });

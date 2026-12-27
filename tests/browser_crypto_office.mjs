@@ -202,6 +202,9 @@ try {
 
   const ui = await waitFor(run(uiState), v => !!v && v.symbols > 0 && v.cash && v.cash !== '—', 120, 500);
   check('幣種選單有選項', !!(ui && ui.symbols > 0), 'symbols=' + (ui && ui.symbols));
+  // 幣種下拉順序依市值排名（沒排名的排後面、維持字母序）
+  const coOrder = await ev('(async()=>{ const r=await fetch("/api/symbols?market=crypto"); const j=await r.json(); const pop=(j.popular||[]).filter(b=>j.symbols.some(s=>s.symbol===b+"USDT")).map(b=>b+"USDT").slice(0,5); const sel=[...document.getElementById("co-symbol").options].map(o=>o.value).filter(Boolean); return { pop: pop, sel: sel.slice(0,5), n: sel.length }; })()');
+  check('幣種下拉依市值排名排序', !!coOrder && coOrder.pop.length === 5 && coOrder.sel.join(',') === coOrder.pop.join(','), JSON.stringify(coOrder));
   check('週期按鈕齊全（8 個）', !!(ui && ui.tf === 8), 'tf=' + (ui && ui.tf));
   check('帳戶數字已渲染', !!(ui && ui.cash && ui.cash !== '—' && ui.equity && ui.equity !== '—'), JSON.stringify(ui && { cash: ui.cash, equity: ui.equity }));
   // 狀態列要等 /api/candles 回來才會變成已連線；獨立等待，避免用到過期快照。

@@ -122,6 +122,9 @@ try {
   await delay(300);
   const crOpen = await browse();
   check('切換市場後面板同步為新市場清單', crOpen.open === true && crOpen.total === crDir, 'total=' + crOpen.total + ' dir=' + crDir);
+  // 加密貨幣的下拉與瀏覽清單順序依市值排名（沒排名的排後面、維持字母序）
+  const crOrder = await ev('(async()=>{ const r=await fetch("/api/symbols?market=crypto"); const j=await r.json(); const pop=(j.popular||[]).filter(b=>j.symbols.some(s=>s.symbol===b+"USDT")).map(b=>b+"USDT").slice(0,5); const dl=[...document.getElementById("lab-symbols").options].map(o=>o.value); const rows=[...document.querySelectorAll("#lab-symbol-list .lab-symbol-row")].map(x=>x.getAttribute("data-symbol")); return { pop: pop, dl: dl.slice(0,5), row0: rows[0] || "", n: dl.length }; })()');
+  check('加密貨幣下拉與瀏覽清單依市值排名排序', !!crOrder && crOrder.pop.length === 5 && crOrder.dl.join(',') === crOrder.pop.join(',') && crOrder.row0 === crOrder.pop[0], JSON.stringify(crOrder));
   await ev('document.getElementById("lab-symbol-panel-close").click()');
   await delay(200);
   check('面板可手動關閉', (await ev('document.getElementById("lab-symbol-panel").hidden')) === true);

@@ -231,9 +231,11 @@ async function fetchCrypto() {
 
 const FETCHERS = { tw: fetchTaiwan, us: fetchUs, crypto: fetchCrypto };
 
-// 「常用標的」用的加密幣市值排名：
+// 加密幣市值排名：
 //   由 tools/refresh_crypto_popular.mjs 產生（config/crypto-popular.json），CI 定期重跑後自動 commit。
-//   這裡只是讀取並附在加密市場的回應上；檔案不存在或格式不符時不附（前端會退回內建排序）。
+//   這裡讀取後做兩件事：附在加密市場的回應上（前端「常用標的」依此排序），
+//   並把完整清單依市值名次重排（獨立圖表的下拉／瀏覽清單、加密辦公室的幣種下拉都吃這份順序）。
+//   檔案不存在或格式不符時不附排名，清單維持原本的字母序。
 const POPULAR_SCHEMA = 1;
 const POPULAR_FILE = join(dirname(fileURLToPath(import.meta.url)), 'config', 'crypto-popular.json');
 async function readPopularOrder() {
@@ -243,6 +245,22 @@ async function readPopularOrder() {
     const order = j.order.map((s) => String(s || '').toUpperCase()).filter((s) => /^[A-Z0-9]{2,20}$/.test(s));
     return order.length ? order : null;
   } catch (e) { return null; }
+}
+
+// 完整清單依市值名次重排：有排名的幣照排名在前，沒有排名的維持原本順序（字母序）排在後面。
+// 回傳新陣列，不改動快取內容（快取仍是字母序，排名檔更新後回應立即跟著變）。
+function sortByMarketCap(symbols, order) {
+  const rank = new Map(order.map((s, i) => [s, i]));
+  const ranked = [];
+  const rest = [];
+  for (const row of symbols || []) {
+    const sym = String(row && row.symbol || '').toUpperCase();
+    const base = sym.endsWith('USDT') && sym.length > 4 ? sym.slice(0, -4) : '';
+    const i = base ? rank.get(base) : undefined;
+    if (i === undefined) rest.push(row); else ranked.push([i, row]);
+  }
+  ranked.sort((a, b) => a[0] - b[0]);
+  return ranked.map(([, row]) => row).concat(rest);
 }
 
 // 供 tools/refresh_crypto_popular.mjs 重用：取得 Binance 上「USDT 計價且在交易」的交易對代號（不寫快取）
@@ -293,12 +311,16 @@ export function createSymbolDirectory({ dataDir, now = () => Date.now() }) {
     return { ...payload, cached: false };
   }
 
-  // 加密市場附上「常用標的」的市值排名（每次回應都重讀檔案，CI 更新後重整程式即可生效）
+  // 加密市場附上「常用標的」的市值排名，並讓完整清單依市值名次排序
+  // （每次回應都重讀檔案，CI 更新後重整程式即可生效）
   async function list(market) {
     const out = await listInner(market);
     if (out && out.market === 'crypto') {
       const popular = await readPopularOrder();
-      if (popular) out.popular = popular;
+      if (popular) {
+        out.popular = popular;
+        out.symbols = sortByMarketCap(out.symbols, popular);
+      }
     }
     return out;
   }
