@@ -7,7 +7,7 @@
 >
 > 本工具只呈現技術面資料與指標計算結果，**不提供投資建議、買賣指示、停損停利價位或目標價**。主介面圖表的入場區間／止損／第一・第二止盈／參考支撐阻力等參考價位，一律標示為「（模擬參考）」。主介面的方向／結構結論（結構偏多偏空、多空百分比、做多做空指示）已改為中性說法，多空百分比與比例條直接隱藏，中英文語系對稱，不對個別證券輸出多空結論。**例外（3.11.39 起）**：「多空之戰」對話框的「K線依據」三列（本週期預判／MACD／更大週期）依使用者明確要求顯示方向與五級方向評級（強多／偏多／中性／偏空／強空），並附警語「僅供學習使用與模擬參考，非投資建議、非建議買賣點。」；其餘面板的遮罩維持不變。
 
-**目前版本**：3.11.47　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
+**目前版本**：3.11.48　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
 
 [![CI](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml/badge.svg)](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml)
 
@@ -458,6 +458,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7
 
 | 版本 | 重點 |
 |---|---|
+| 3.11.48 | **戰情室幣種搜尋改為直接顯示可點選結果清單**：原本輸入關鍵字只會把結果寫進原生下拉的選項，畫面上看不到、必須另外點開才看得到。現在有輸入關鍵字時，結果會直接列在搜尋框下方（最多 50 筆，超過提示「還有 N 筆，請輸入更多關鍵字」；找不到時顯示「找不到符合的幣種」），點一下就切換標的並自動收合；支援 ↑／↓ 移動反白、Enter 選取、Esc 清除，輸入框失焦自動收合、重新聚焦自動展開，目前標的以粗體標示。另外幣種欄寬度固定 240px——原本下拉寬度會隨選項清單伸縮（539 檔約 247px、篩選後約 183px），導致標題與控制項重新換行、搜尋框在打字時移位；修正後輸入前後搜尋框位置不變（實測 x:33、y:157、w:240 不變）。`tests/browser_crypto_office.mjs` 63/63；全套回歸 56 檔全綠。 |
 | 3.11.47 | **戰情室「當前持倉」標的可點選切換即時 K 線圖**：加密貨幣模擬交易戰情室（`crypto-office.html`）的「當前持倉」表格，標的欄改為可點選——點一下就把上方即時 K 線圖切換到該持倉標的，並同步幣種下拉；目前圖表標的以粗體與 `aria-current` 標示為選取狀態，切換後選取狀態跟著移到新標的。只有加密貨幣持倉可點選（`p.market === MARKET`），非加密持倉顯示純文字並提示「非加密貨幣持倉，請到主工作台查看」，避免圖表載入失敗。持倉點選與幣種下拉共用單一入口 `selectSymbol()`，下拉若無該選項會自動補一個「代號（目前標的）」。`tests/browser_crypto_office.mjs` 55/55；全套回歸 56 檔全綠。 |
 | 3.11.46 | **獨立圖表畫線工具列貼齊圖表上緣＋棉花期貨上游核驗修正**：頁首（`.lab-top`）底部內距由 `padding: 10px 14px 9px` 改為 `10px 14px 0`，頁首底邊只保留 1px 分隔線，畫線工具列與圖表之間不再有空白（實測畫線列底 183px、頁首底 184px）；抽屜上緣由頁首下緣推算，頁首變矮後自動上移。另外上游（Yahoo Finance）把棉花期貨 `CT=F` 的 `instrumentType` 由 `FUTURE` 改為 `ALTSYMBOL`、`exchangeName` 由 `NYB` 改為 `NYM`，導致期貨核驗失敗（`tests/test_more_markets.mjs` 35/36）——`readBars2()` 的 `instrumentType` 改為接受 `FUTURE` 或 `ALTSYMBOL`，商品目錄 `CT=F` 的 `metaExchange` 跟隨上游改為 `NYM`；代號、計價幣種、交易所、週期與 K 線完整性的核驗完全不變。`tests/test_more_markets.mjs` 36/36、`tests/browser_lw_lab_replay.mjs` 52/52、`tests/browser_lw_lab_drawers.mjs` 57/57、`tests/browser_lw_lab_draw.mjs` 36/36、`tests/browser_lw_lab_structure.mjs` 16/16；全套回歸 56 檔全綠。 |
 | 3.11.45 | **獨立圖表回放列移入頁首、畫線列緊貼圖表上緣**：回放工具列從圖表下方搬進頁首、放在「市場／標的／週期」表單列正下方；畫線工具列搬到頁首末端，成為頁首最後一個元素、緊接圖表上緣。頁首順序：品牌列 → 表單列 → 回放列（只在回放中顯示）→ 標的資訊列 → 指標面板 → 畫線列 → 圖表。兩個區塊純搬移，按鈕、選單、樣式與 15 種畫線工具、快捷鍵皆不變。`syncDrawerGeometry()` 不再避開回放工具列（已移至頁首上方），抽屜上緣改由頁首下緣推算，回放列出現時抽屜自動下移。`tests/browser_lw_lab_replay.mjs` 52/52、`tests/browser_lw_lab_drawers.mjs` 57/57、`tests/browser_lw_lab_draw.mjs` 36/36、`tests/browser_lw_lab_structure.mjs` 16/16；全套回歸 56 檔全綠。 |

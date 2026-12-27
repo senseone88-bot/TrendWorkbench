@@ -172,6 +172,28 @@ function typeSearch(q) {
   el.dispatchEvent(new Event('input', { bubbles: true }));
   return true;
 }
+function resultsState() {
+  var box = document.getElementById('co-symbol-results');
+  if (!box) return null;
+  var items = Array.prototype.map.call(box.querySelectorAll('[data-symbol]'), function (b) {
+    return { symbol: b.getAttribute('data-symbol'), text: b.textContent, current: b.classList.contains('is-current') };
+  });
+  var none = box.querySelector('.co-result-empty');
+  var more = box.querySelector('.co-result-more');
+  return { hidden: !!box.hidden, n: items.length, items: items, empty: none ? none.textContent : '', more: more ? more.textContent : '' };
+}
+function clickResult(sym) {
+  var b = document.querySelector('#co-symbol-results [data-symbol="' + sym + '"]');
+  if (!b) return false;
+  b.click();
+  return true;
+}
+function searchRect() {
+  var s = document.getElementById('co-symbol-search');
+  if (!s) return null;
+  var r = s.getBoundingClientRect();
+  return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+}
 function pressSearchKey(key) {
   var el = document.getElementById('co-symbol-search');
   if (!el) return false;
@@ -347,6 +369,9 @@ try {
   check('幣種選單有搜尋框', await ev(run(hasSearch)) === true);
   const fullList = await ev(run(searchState));
   check('未輸入關鍵字時顯示完整清單', !!(fullList && fullList.n > 100 && /共 \d+ 檔/.test(fullList.count)), 'n=' + (fullList && fullList.n) + ' count=' + (fullList && fullList.count));
+  const rect0 = await ev(run(searchRect));
+  const resHidden = await ev(run(resultsState));
+  check('未輸入關鍵字時結果清單隱藏', !!(resHidden && resHidden.hidden === true && resHidden.n === 0), JSON.stringify(resHidden && { hidden: resHidden.hidden, n: resHidden.n }));
 
   await ev(run(typeSearch, 'eth'));
   const filtered = await waitFor(run(searchState), v => !!v && v.n > 0 && v.n < fullList.n, 20, 200);
@@ -354,14 +379,24 @@ try {
   const allMatch = !!(filtered && filtered.opts.length && filtered.opts.every(o => o.d || /eth/i.test(o.v + ' ' + o.t) || o.v === filtered.value));
   check('過濾後每個選項都符合關鍵字或為目前標的', allMatch, JSON.stringify((filtered && filtered.opts || []).slice(0, 5)));
   check('過濾後仍保留目前選取的幣種', !!(filtered && filtered.value && filtered.opts.some(o => o.v === filtered.value)), 'value=' + (filtered && filtered.value));
+  const res1 = await waitFor(run(resultsState), v => !!v && v.hidden === false && v.n > 0, 20, 200);
+  check('輸入關鍵字後直接顯示可見結果清單', !!(res1 && res1.hidden === false && res1.n > 0), 'n=' + (res1 && res1.n) + ' items=' + JSON.stringify((res1 && res1.items || []).slice(0, 3)));
+  const resMatch = !!(res1 && res1.items.length && res1.items.every(it => /eth/i.test(it.symbol + ' ' + it.text)));
+  check('結果清單每筆都符合關鍵字', resMatch, JSON.stringify((res1 && res1.items || []).slice(0, 3)));
+  const rect1 = await ev(run(searchRect));
+  check('輸入關鍵字時搜尋框位置不變（版面不跳動）', !!(rect0 && rect1 && rect0.x === rect1.x && rect0.y === rect1.y && rect0.w === rect1.w), JSON.stringify({ before: rect0, after: rect1 }));
 
   await ev(run(typeSearch, 'zzzz-not-exist'));
   const empty = await waitFor(run(searchState), v => !!v && v.n === 1 && v.opts[0] && v.opts[0].d === true, 20, 200);
   check('找不到時顯示明確提示', !!(empty && empty.n === 1 && empty.opts[0].d === true && /找不到/.test(empty.opts[0].t)), JSON.stringify(empty && empty.opts));
+  const resEmpty = await waitFor(run(resultsState), v => !!v && v.hidden === false && /找不到/.test(v.empty), 20, 200);
+  check('找不到時結果清單顯示明確提示', !!(resEmpty && /找不到/.test(resEmpty.empty)), 'empty=' + (resEmpty && resEmpty.empty));
 
   await ev(run(typeSearch, ''));
   const restored = await waitFor(run(searchState), v => !!v && v.n === fullList.n, 20, 200);
   check('清除關鍵字會恢復完整清單', !!(restored && restored.n === fullList.n), 'n=' + (restored && restored.n));
+  const resHidden2 = await waitFor(run(resultsState), v => !!v && v.hidden === true, 20, 200);
+  check('清除關鍵字後結果清單隱藏', !!(resHidden2 && resHidden2.hidden === true), JSON.stringify(resHidden2 && { hidden: resHidden2.hidden, n: resHidden2.n }));
 
   await ev(run(typeSearch, 'sol'));
   await ev(run(pressSearchKey, 'Enter'));
@@ -373,6 +408,15 @@ try {
   await ev(run(pressSearchKey, 'Escape'));
   const esc = await waitFor(run(searchState), v => !!v && v.n === fullList.n, 20, 200);
   check('按 Esc 會清除關鍵字並恢復清單', !!(esc && esc.n === fullList.n), 'n=' + (esc && esc.n));
+
+  await ev(run(typeSearch, 'doge'));
+  const resClick = await waitFor(run(resultsState), v => !!v && v.hidden === false && v.n > 0, 20, 200);
+  const clickedRes = await ev(run(clickResult, 'DOGEUSDT'));
+  const afterClick = await waitFor(run(uiState), v => !!v && String(v.status) === '已連線・DOGEUSDT', 120, 500);
+  check('點選結果清單會切換圖表到該標的', !!(resClick && clickedRes === true && afterClick && String(afterClick.status) === '已連線・DOGEUSDT'), 'clicked=' + clickedRes + ' status=' + (afterClick && afterClick.status));
+  const resAfterPick = await waitFor(run(resultsState), v => !!v && v.hidden === true, 20, 200);
+  check('選取後結果清單自動收合', !!(resAfterPick && resAfterPick.hidden === true), JSON.stringify(resAfterPick && { hidden: resAfterPick.hidden }));
+  await ev(run(typeSearch, ''));
 
   // 入口連結：從獨立圖表點進戰情室（放在最後，避免影響上面的同源／CSP 統計）
   await send('Page.navigate', { url: base + '/lw-lab.html' });

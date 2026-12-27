@@ -26,7 +26,8 @@
     loadToken: 0,
     paperEpoch: 0,
     allSymbols: [],
-    symbolQuery: ''
+    symbolQuery: '',
+    resultsIndex: -1
   };
 
   var chart = null;
@@ -515,8 +516,34 @@
     }
     var cnt = $('co-symbol-count');
     if (cnt) cnt.textContent = q ? ('符合 ' + matched.length + ' / ' + total + ' 檔') : ('共 ' + total + ' 檔');
+    renderResults(matched, q);
   }
 
+  // 搜尋結果清單：打字時直接顯示在搜尋框下方，點一下就切換標的（不必另外點開原生下拉）。
+  var RESULT_CAP = 50;
+  function hideResults() {
+    var box = $('co-symbol-results');
+    state.resultsIndex = -1;
+    if (box) box.hidden = true;
+  }
+  function renderResults(matched, q) {
+    var box = $('co-symbol-results');
+    if (!box) return;
+    state.resultsIndex = -1;
+    if (!q) { box.textContent = ''; box.hidden = true; return; }
+    var list = matched || [];
+    var html = '';
+    if (!list.length) {
+      html = '<div class="co-result-empty">找不到符合的幣種</div>';
+    } else {
+      list.slice(0, RESULT_CAP).forEach(function (r) {
+        html += '<button type="button" class="co-result' + (r.symbol === state.symbol ? ' is-current' : '') + '" role="option" data-symbol="' + esc(r.symbol) + '">' + esc(r.symbol) + (r.name ? ' · ' + esc(r.name) : '') + '</button>';
+      });
+      if (list.length > RESULT_CAP) html += '<div class="co-result-more">還有 ' + (list.length - RESULT_CAP) + ' 筆，請輸入更多關鍵字</div>';
+    }
+    box.innerHTML = html;
+    box.hidden = false;
+  }
   function fillTimeframes() {
     var box = $('co-tf');
     box.textContent = '';
@@ -543,9 +570,17 @@
         fillSymbols(state.allSymbols, state.symbolQuery);
       });
       search.addEventListener('keydown', function (ev) {
+        var box = $('co-symbol-results');
+        var items = box ? box.querySelectorAll('[data-symbol]') : [];
         if (ev.key === 'Enter') {
           ev.preventDefault();
           if (!String(state.symbolQuery || '').trim()) return;
+          if (items.length && state.resultsIndex >= 0 && items[state.resultsIndex]) {
+            var hit = items[state.resultsIndex].getAttribute('data-symbol');
+            hideResults();
+            selectSymbol(hit);
+            return;
+          }
           var sel = $('co-symbol');
           for (var i = 0; i < sel.options.length; i++) {
             var o = sel.options[i];
@@ -554,12 +589,36 @@
             sel.dispatchEvent(new Event('change', { bubbles: true }));
             break;
           }
+          hideResults();
+        } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+          if (!items.length) return;
+          ev.preventDefault();
+          var idx = state.resultsIndex;
+          idx = ev.key === 'ArrowDown' ? Math.min(items.length - 1, idx + 1) : Math.max(0, idx - 1);
+          state.resultsIndex = idx;
+          Array.prototype.forEach.call(items, function (el, i) { el.classList.toggle('is-active', i === idx); });
+          if (items[idx].scrollIntoView) items[idx].scrollIntoView({ block: 'nearest' });
         } else if (ev.key === 'Escape') {
           if (!search.value) return;
           search.value = '';
           state.symbolQuery = '';
           fillSymbols(state.allSymbols, '');
         }
+      });
+      search.addEventListener('focus', function () {
+        if (String(state.symbolQuery || '').trim()) fillSymbols(state.allSymbols, state.symbolQuery);
+      });
+      search.addEventListener('blur', function () { setTimeout(hideResults, 200); });
+    }
+    var resultsBox = $('co-symbol-results');
+    if (resultsBox) {
+      // mousedown 先擋掉預設行為，避免輸入框先失焦而讓清單消失
+      resultsBox.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+      resultsBox.addEventListener('click', function (ev) {
+        var b = ev.target.closest ? ev.target.closest('[data-symbol]') : null;
+        if (!b) return;
+        hideResults();
+        selectSymbol(b.getAttribute('data-symbol'));
       });
     }
     $('co-tf').addEventListener('click', function (ev) {
