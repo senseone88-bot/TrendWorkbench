@@ -45,8 +45,8 @@ try {
   // ---- 新聞抽屜 ----
   await ev('document.getElementById("lab-news-toggle").click()');
   await delay(600);
-  const newsOpen = await ev('(()=>{const p=document.getElementById("lab-news-panel"); const h=document.querySelector(".lab-top").getBoundingClientRect(); const f=document.querySelector(".lab-foot").getBoundingClientRect(); const r=p.getBoundingClientRect(); return {hidden:p.hidden, expanded:document.getElementById("lab-news-toggle").getAttribute("aria-expanded"), ctx:document.getElementById("lab-news-context").innerText, top:Math.round(r.top), bottom:Math.round(r.bottom), hb:Math.round(h.bottom), ft:Math.round(f.top), right:Math.round(r.right), vw:innerWidth};})()');
-  check('news panel opens below header and above footer', newsOpen && newsOpen.hidden===false && newsOpen.expanded==='true' && newsOpen.ctx.includes('2330.TW') && newsOpen.top >= newsOpen.hb && newsOpen.bottom <= newsOpen.ft + 1 && newsOpen.right <= newsOpen.vw, JSON.stringify(newsOpen));
+  const newsOpen = await ev('(()=>{const p=document.getElementById("lab-news-panel"); const h=document.querySelector(".lab-top").getBoundingClientRect(); const r=p.getBoundingClientRect(); return {hidden:p.hidden, expanded:document.getElementById("lab-news-toggle").getAttribute("aria-expanded"), ctx:document.getElementById("lab-news-context").innerText, top:Math.round(r.top), bottom:Math.round(r.bottom), hb:Math.round(h.bottom), vh:innerHeight, right:Math.round(r.right), vw:innerWidth};})()');
+  check('news panel opens below header and stays inside the viewport', newsOpen && newsOpen.hidden===false && newsOpen.expanded==='true' && newsOpen.ctx.includes('2330.TW') && newsOpen.top >= newsOpen.hb && newsOpen.bottom <= newsOpen.vh && newsOpen.right <= newsOpen.vw, JSON.stringify(newsOpen));
   let items = await waitEval('(()=>{const list=[...document.querySelectorAll("#lab-news-list .lab-news-item")]; return {count:list.length, status:document.getElementById("lab-news-status").innerText, hiddenStatus:document.getElementById("lab-news-status").hidden, first: list[0] ? {title:list[0].querySelector(".lab-news-item-title")?.innerText||"", href:list[0].href, target:list[0].target, rel:list[0].rel, source:list[0].querySelector(".lab-news-item-source")?.innerText||"", meta:list[0].querySelector(".lab-news-item-meta")?.innerText||""} : null, foot:document.getElementById("lab-news-foot").innerText};})()', v => v && v.count > 0, 40, 500);
   check('news items loaded with title/link/source/time and footer', items && items.count >= 1 && items.first && items.first.title.length > 4 && /^https?:\/\//.test(items.first.href) && items.first.target === '_blank' && items.first.rel.includes('noopener') && items.first.source.length > 0 && items.foot.includes('來源：'), JSON.stringify(items && {count: items.count, first: items.first && items.first.title.slice(0, 30), src: items.first && items.first.source, foot: items.foot.slice(0, 60)}));
   // 搜尋
@@ -243,6 +243,16 @@ try {
   let backPath = '';
   for (let i=0;i<40;i++) { await delay(500); try { backPath = await ev('location.pathname + " | " + document.title'); } catch {} if (backPath && backPath.indexOf('/lw-lab.html') === 0) break; }
   check('guide 返回上一頁 returns to independent chart', !!backPath && backPath.startsWith('/lw-lab.html') && backPath.includes('獨立圖表'), backPath);
+  // 回放工具列顯示時，抽屜下緣必須避開它（不蓋住回放控制項）
+  await ev('document.getElementById("lab-news-toggle").click()');
+  await delay(400);
+  await ev('__lwLab.replaySetIndex(50)');
+  await delay(700);
+  const avoid = await ev('(()=>{const p=document.getElementById("lab-news-panel"); const b=document.getElementById("lab-replay-bar").getBoundingClientRect(); const r=p.getBoundingClientRect(); return {panelHidden:p.hidden, barHidden:document.getElementById("lab-replay-bar").hidden, bottom:Math.round(r.bottom), barTop:Math.round(b.top)};})()');
+  check('回放工具列顯示時新聞抽屜不會蓋住它', !!avoid && avoid.panelHidden === false && avoid.barHidden === false && avoid.bottom <= avoid.barTop + 1, JSON.stringify(avoid));
+  await ev('__lwLab.replayReset()');
+  await ev('document.getElementById("lab-news-close").click()');
+  await delay(300);
   check('no runtime exceptions on lab page (news/agent/guide)', errs.length === 0, errs.slice(0,3).join(' ;; ').slice(0, 300));
 } catch (e) { console.log('TEST ERROR', e && e.stack || e); out.push(['FAIL','exception',String(e)]); }
 finally {

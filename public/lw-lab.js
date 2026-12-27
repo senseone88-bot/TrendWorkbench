@@ -872,9 +872,13 @@
 
   // ---------- 右側抽屜共用（新聞／智能體） ----------
   function syncDrawerGeometry() {
-    var header = document.querySelector('.lab-top'), foot = document.querySelector('.lab-foot');
+    var header = document.querySelector('.lab-top'), foot = document.querySelector('.lab-foot'), bar = $('lab-replay-bar');
     var top = header ? header.getBoundingClientRect().bottom + 8 : 112;
-    var bottom = foot ? (window.innerHeight - foot.getBoundingClientRect().top) + 8 : 40;
+    // 抽屜下緣：避開頁腳（若還在）與顯示中的回放工具列，否則貼近視窗底部
+    var edge = window.innerHeight;
+    if (foot) edge = Math.min(edge, foot.getBoundingClientRect().top);
+    if (bar && !bar.hidden) edge = Math.min(edge, bar.getBoundingClientRect().top);
+    var bottom = (window.innerHeight - edge) + 8;
     document.documentElement.style.setProperty('--drawer-top', Math.round(top) + 'px');
     document.documentElement.style.setProperty('--drawer-bottom', Math.round(bottom) + 'px');
   }
@@ -1695,7 +1699,8 @@
     replayRender();
   }
   function replayUpdateUI() {
-    var bar = $('lab-replay-bar'); if (bar) bar.hidden = !state.candles.length;
+    // 回放工具列只在進入回放時顯示（入口是圖表右鍵選單的「K 線回放」）
+    var bar = $('lab-replay-bar'); if (bar) bar.hidden = !state.replay.active;
     var toggle = $('lab-replay-toggle'), play = $('lab-replay-play'), prev = $('lab-replay-prev'), next = $('lab-replay-next'), back = $('lab-replay-latest'), speed = $('lab-replay-speed'), info = $('lab-replay-info');
     if (toggle) { toggle.textContent = state.replay.active ? '離開回放' : 'K 線回放'; toggle.setAttribute('aria-pressed', state.replay.active ? 'true' : 'false'); }
     if (play) { play.textContent = state.replay.playing ? '暫停' : '播放'; play.disabled = !state.candles.length; }
@@ -1719,6 +1724,8 @@
     if (rS) { rS.max = String(Math.max(1, n)); if (document.activeElement !== rS) rS.value = n ? String(b.start + 1) : ''; }
     if (rE) { rE.max = String(Math.max(1, n)); if (document.activeElement !== rE) rE.value = n ? String(b.end + 1) : ''; }
     if (rClear) rClear.disabled = !state.replay.rangeOn;
+    // 回放工具列的顯示與否會改變圖表高度，抽屜下緣要跟著避開
+    syncDrawerGeometry();
   }
   function bindReplayEvents() {
     var toggle = $('lab-replay-toggle'), play = $('lab-replay-play'), prev = $('lab-replay-prev'), next = $('lab-replay-next'), back = $('lab-replay-latest'), speed = $('lab-replay-speed');

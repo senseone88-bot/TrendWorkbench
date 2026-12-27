@@ -45,7 +45,12 @@ try {
   }
   const base0 = await ev('({ candles: __lwLab.state.candles.length, barHidden: document.getElementById("lab-replay-bar").hidden, future: __lwLab.snapshot().futureBars, main: __lwLab.series.main.data().length, sym: __lwLab.state.symbol, errors: __lwLab.state.errors.slice() })');
   console.log('BASE', JSON.stringify(base0));
-  check('K 線載入後回放工具列可見', base0 && base0.candles > 50 && base0.barHidden === false, JSON.stringify(base0));
+  check('未進入回放時回放工具列隱藏', base0 && base0.candles > 50 && base0.barHidden === true, JSON.stringify(base0));
+
+  // 版面位置：畫線工具列在表單列上方；頁腳已移除
+  const bars = await ev('(()=>{const d=document.getElementById("lab-draw-bar").getBoundingClientRect(); const fm=document.getElementById("lab-form").getBoundingClientRect(); return {draw:{top:Math.round(d.top),bottom:Math.round(d.bottom)}, form:{top:Math.round(fm.top),bottom:Math.round(fm.bottom)}, foot:!!document.querySelector(".lab-foot"), replayHidden:document.getElementById("lab-replay-bar").hidden};})()');
+  check('頁腳已移除', !!bars && bars.foot === false, 'foot=' + (bars && bars.foot));
+  check('畫線工具列位於表單列上方', !!bars && bars.draw.bottom <= bars.form.top + 1, JSON.stringify({ draw: bars.draw, form: bars.form }));
   if (!(base0 && base0.candles > 50)) {
     check('上游行情有回應（回放測試的前提）', false, 'K 線未載入：' + JSON.stringify(base0));
     throw new Error('上游行情未回應，無法驗證回放功能。');
@@ -57,6 +62,9 @@ try {
   console.log('REPLAY', JSON.stringify(st));
   check('回放會把顯示視窗裁切到游標位置', st.rs.active === true && st.rs.index === 50 && st.vis === 51 && st.main === 51 && st.total > 51, JSON.stringify(st));
   check('回放期間清空未來 K 線區', st.future === 0, JSON.stringify(st));
+  // 進入回放後回放工具列才出現，且位於圖表下方、頁面底部
+  const barGeo = await ev('(()=>{const el=document.getElementById("lab-replay-bar"); const b=el.getBoundingClientRect(); const c=document.getElementById("lab-chart").getBoundingClientRect(); return {hidden:el.hidden, top:Math.round(b.top), bottom:Math.round(b.bottom), chartBottom:Math.round(c.bottom), vh:innerHeight};})()');
+  check('進入回放後回放工具列顯示在圖表下方、頁面底部', !!barGeo && barGeo.hidden === false && barGeo.top >= barGeo.chartBottom - 1 && barGeo.bottom <= barGeo.vh + 1, JSON.stringify(barGeo));
 
   // ---- 2) 逐步移動 ----
   await ev('__lwLab.replayStep(1)');
@@ -106,6 +114,18 @@ try {
   await openCtx();
   const menu = await ev('(()=>{ const m=document.getElementById("lab-ctx-menu"); if(!m) return null; return { hidden:m.hidden, labels:[...m.querySelectorAll(".lab-ctx-item .lab-ctx-label")].map(x=>x.textContent) }; })()');
   check('右鍵選單含「K 線回放」與「畫線轉價格警示」', menu && menu.hidden === false && menu.labels.indexOf('K 線回放') >= 0 && menu.labels.indexOf('畫線轉價格警示') >= 0, JSON.stringify(menu));
+  // 回放工具列只在回放中顯示，入口是右鍵選單的「K 線回放」：點擊後必須真的進入回放並顯示工具列
+  const ctxEnter = await ev('(()=>{ const m=document.getElementById("lab-ctx-menu"); const it=[...m.querySelectorAll(".lab-ctx-item")].find(x=>x.querySelector(".lab-ctx-label")?.textContent==="K 線回放"); if(!it) return null; it.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true})); return true; })()');
+  await delay(300);
+  const ctxSub = await ev('(()=>{ const s=document.getElementById("lab-ctx-sub"); if(!s||s.hidden) return null; const it=[...s.querySelectorAll(".lab-ctx-item")].find(x=>(x.querySelector(".lab-ctx-label")?.textContent||"").indexOf("進入／離開回放")>=0); if(!it) return null; it.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true})); return true; })()');
+  await delay(400);
+  const ctxState = await ev('({ rs: __lwLab.replayState(), barHidden: document.getElementById("lab-replay-bar").hidden })');
+  check('右鍵選單「K 線回放 → 進入／離開回放」可進入回放並顯示工具列', ctxEnter === true && ctxSub === true && !!ctxState && ctxState.rs.active === true && ctxState.barHidden === false, JSON.stringify({ ctxEnter, ctxSub, ctxState }));
+  await ev('__lwLab.replayReset()');
+  await delay(200);
+  const ctxAfter = await ev('({ active: __lwLab.replayState().active, barHidden: document.getElementById("lab-replay-bar").hidden })');
+  check('離開回放後工具列再次隱藏', !!ctxAfter && ctxAfter.active === false && ctxAfter.barHidden === true, JSON.stringify(ctxAfter));
+  await openCtx();
   const subNoSel = await openAlertSub();
   check('未選取畫線時警示子選單為停用', subNoSel && subNoSel.hidden === false && subNoSel.items.length === 2 && subNoSel.items.every(i => i.disabled), JSON.stringify(subNoSel));
   await closeCtx();
