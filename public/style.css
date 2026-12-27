@@ -9592,3 +9592,28 @@ html[lang=en] .topbar .brand b {
     }
   }
 }
+/* 市場導航：緊湊單行（3.11.37）——隱藏英文小字，圖示與中文名同列 */
+html[lang][data-workbench-theme] .trading-workspace .market-menu button {
+  min-height: 32px;
+  padding: 4px 8px;
+  gap: 8px;
+  align-items: center;
+}
+html[lang][data-workbench-theme] .trading-workspace .market-menu button small {
+  display: none;
+}
+html[lang][data-workbench-theme] .trading-workspace .market-menu button > span:nth-child(2) {
+  flex-direction: row;
+  align-items: center;
+  gap: 0;
+}
+html[lang][data-workbench-theme] .trading-workspace .market-menu .aurora-globe {
+  width: 30px;
+  height: 24px;
+}
+@media (max-width: 1030px) {
+  html[lang][data-workbench-theme] .trading-workspace .market-menu button {
+    min-height: 38px;
+    padding: 8px;
+  }
+}
