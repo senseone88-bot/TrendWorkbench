@@ -117,15 +117,19 @@ try {
   const bias = await ev('(()=>{ const n=document.querySelector(".bias-card .bias-numbers"), b=document.querySelector(".bias-card .bias-bar"); const disp=e=>e?getComputedStyle(e).display:"missing"; return { numbers: disp(n), bar: disp(b), hasCard: !!document.querySelector(".bias-card") }; })()');
   check('多空百分比（bias-numbers）與比例條不顯示', bias && bias.numbers === 'none' && bias.bar === 'none', JSON.stringify(bias));
 
-  // ④ 開啟「多空之戰」確認對話框內的結論也被遮罩
+  // ④ 開啟「多空之戰」：3.11.39 起 K線依據三列（.battle-evidence）已獲使用者授權解除遮罩，
+  //    對話框其餘文字仍受遮罩。
   await ev('(()=>{ const all=[...document.querySelectorAll("button,a,span,div")].filter(e=>e.children.length===0 && e.textContent.trim()==="多空之戰"); const e=all[0]; if(e) (e.closest("button")||e).click(); return true; })()');
   await waitFor('(()=>{const d=document.querySelector(".market-battle"); if(!d) return false; const b=[...d.querySelectorAll(".battle-evidence b")].map(x=>x.innerText.trim()); return b.length>0;})()', v => v === true, 40, 500);
-  const battle = await ev('(()=>{ const d=document.querySelector(".market-battle"); if(!d) return null; return { ev:[...d.querySelectorAll(".battle-evidence b")].map(x=>x.innerText.trim()), sc:[...d.querySelectorAll(".battle-scenario-grid article b")].map(x=>x.innerText.trim()), txt:(d.innerText||"") }; })()');
-  const battleHit = (battle && battle.txt ? battle.txt : '').split('\n').filter(line => forbidden.some(w => line.includes(w)));
-  check('多空之戰對話框已開啟且內文不再出現多空結論文字', !!battle && battleHit.length === 0,
-    'hit=' + battleHit.slice(0, 3).join(' / ') + ' txtLen=' + (battle && battle.txt ? battle.txt.length : 0));
-  const battleOk = battle && battle.ev.every(t => !/偏多|偏空|方向待明|做多|做空/.test(t)) && battle.sc.every(t => !/偏多|偏空|方向待明|做多|做空/.test(t));
-  check('多空之戰對話框：方向結論與做多做空字樣已遮罩', !!battleOk, JSON.stringify({ ev: battle?.ev, sc: battle?.sc }).slice(0, 300));
+  const battle = await ev('(()=>{ const d=document.querySelector(".market-battle"); if(!d) return null; const evEl=d.querySelector(".battle-evidence"); const clone=d.cloneNode(true); clone.querySelectorAll(".battle-evidence").forEach(n=>n.remove()); return { ev:[...d.querySelectorAll(".battle-evidence b")].map(x=>x.innerText.trim()), evTxt: evEl?evEl.innerText:"", sc:[...d.querySelectorAll(".battle-scenario-grid article b")].map(x=>x.innerText.trim()), txt:(clone.innerText||"") }; })()');
+  const restHit = (battle && battle.txt ? battle.txt : '').split('\n').filter(line => forbidden.some(w => line.includes(w)));
+  check('多空之戰對話框已開啟，且 K線依據以外不再出現多空結論文字', !!battle && restHit.length === 0,
+    'hit=' + restHit.slice(0, 3).join(' / ') + ' txtLen=' + (battle && battle.txt ? battle.txt.length : 0));
+  check('K線依據三列已解除遮罩（方向與方向評級照實顯示）',
+    !!battle && battle.evTxt.includes('方向評級') && !battle.evTxt.includes('方向不評級'),
+    battle ? JSON.stringify(battle.ev).slice(0, 200) : 'null');
+  const scOk = battle && battle.sc.every(t => !/偏多|偏空|方向待明|做多|做空/.test(t));
+  check('多空之戰對話框：情境卡的方向結論與做多做空字樣仍被遮罩', !!scOk, JSON.stringify({ sc: battle?.sc }).slice(0, 300));
 
   // ⑤ 新插入的結論文字也要被遮罩（MutationObserver 路徑）
   const injected = await ev('(()=>{ const card=document.querySelector(".bias-card"); if(!card) return null; const d=document.createElement("div"); d.textContent="偏多"; card.appendChild(d); return new Promise(res=>setTimeout(()=>res(d.textContent),500)); })()');

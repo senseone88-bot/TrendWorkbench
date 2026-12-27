@@ -36,6 +36,7 @@
   function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
   function num(v, d) { var n = Number(v); return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: d == null ? 2 : d }) : '—'; }
   function signed(v, d, suffix) { var n = Number(v); if (!Number.isFinite(n)) return '—'; return (n > 0 ? '+' : '') + n.toLocaleString('en-US', { maximumFractionDigits: d == null ? 2 : d }) + (suffix || ''); }
+  function amt(v) { var n = Number(v); if (!Number.isFinite(n)) return '—'; var d = (n !== 0 && Math.abs(n) < 0.01) ? 6 : 2; return (n > 0 ? '+' : '') + n.toLocaleString('en-US', { maximumFractionDigits: d }); }
   function cls(v) { var n = Number(v); return !Number.isFinite(n) ? '' : (n > 0 ? 'co-pos' : (n < 0 ? 'co-neg' : '')); }
   function when(iso) { if (!iso) return '—'; var d = new Date(iso); return isNaN(d.getTime()) ? String(iso) : d.toLocaleString('zh-TW', { hour12: false }); }
 
@@ -227,7 +228,7 @@
       if (Number.isFinite(mark) && Number.isFinite(qty)) exposure += Math.abs(mark * qty);
     });
     $('co-exposure').textContent = num(exposure, 2);
-    var u = $('co-unrealized'); u.textContent = signed(s.unrealizedPnl, 2); u.className = cls(s.unrealizedPnl);
+    var u = $('co-unrealized'); u.textContent = amt(s.unrealizedPnl); u.className = cls(s.unrealizedPnl);
     $('co-equity').textContent = num(s.equity, 2);
     var r = $('co-return'); r.textContent = signed(s.returnPct, 2, '%'); r.className = cls(s.returnPct);
     var risk = s.risk || {};
@@ -255,8 +256,8 @@
           '<td>' + (p.side === 'short' ? '做空' : '做多') + '</td>' +
           '<td class="num">' + num(p.qty, 6) + '</td>' +
           '<td class="num">' + num(p.entryPrice, 4) + '</td>' +
-          '<td class="num">' + (p.stale ? '報價逾時' : num(mark, 4)) + '</td>' +
-          '<td class="num ' + cls(p.unrealized) + '">' + (p.unrealized == null ? '—' : signed(p.unrealized, 2) + ' (' + signed(p.unrealizedPct, 2, '%') + ')') + '</td>' +
+          '<td class="num">' + (p.stale ? num(mark, 4) + '（最後已知）' : num(mark, 4)) + '</td>' +
+          '<td class="num ' + cls(p.unrealized) + '">' + (p.unrealized == null ? '—' : amt(p.unrealized) + ' (' + signed(p.unrealizedPct, 2, '%') + ')' + (p.stale ? '（估）' : '')) + '</td>' +
           '<td><input type="number" step="any" min="0" data-sl value="' + esc(p.stopLoss == null ? '' : p.stopLoss) + '"></td>' +
           '<td><input type="number" step="any" min="0" data-tp value="' + esc(p.takeProfit == null ? '' : p.takeProfit) + '"></td>' +
           '<td><button type="button" class="co-btn" data-act="save-stops">儲存</button> <button type="button" class="co-btn co-danger" data-act="close-pos">平倉</button></td>' +
@@ -304,7 +305,7 @@
     if (!snapshot) return;
     state.paperEpoch++;
     state.snapshot = snapshot;
-    setMsg('co-paper-msg', '帳戶更新於 ' + when(snapshot.updatedAt) + (snapshot.lastEngineError ? '・引擎訊息：' + snapshot.lastEngineError : ''), snapshot.lastEngineError ? 'err' : '');
+    setMsg('co-paper-msg', '帳戶更新於 ' + when(snapshot.asOf || snapshot.updatedAt) + (snapshot.lastEngineError ? '・引擎訊息：' + snapshot.lastEngineError : ''), snapshot.lastEngineError ? 'err' : '');
     renderAccount();
   }
 
@@ -389,16 +390,29 @@
     setTimeout(function () { if (btn.getAttribute('data-armed') === '1') { btn.removeAttribute('data-armed'); btn.textContent = original; } }, 4000);
   }
 
+  // 一鍵平倉只平「加密貨幣」持倉：模擬帳戶是共用的，其他市場（台股／美股…）的部位
+  // 仍會顯示在這裡，但不會被這個按鈕動到，要平請到主工作台的模擬交易面板。
   function closeAllPositions() {
     var btn = $('co-close-all');
-    armButton(btn, '確認全部平倉', function () {
-      btn.removeAttribute('data-armed'); btn.textContent = '一鍵全部平倉'; btn.disabled = true;
-      api('/api/paper/close', { method: 'POST', body: { closeAll: true } }).then(function (res) {
-        applySnapshot(res.snapshot);
-        var n = res.result && res.result.closed ? res.result.closed.length : 0;
-        setMsg('co-order-msg', '已平倉 ' + n + ' 筆。', 'ok');
-      }).catch(function (e) { setMsg('co-order-msg', '全部平倉失敗：' + e.message, 'err'); })
-        .then(function () { btn.disabled = false; });
+    armButton(btn, '確認平倉（僅加密貨幣）', function () {
+      var snap = state.snapshot || {};
+      var ids = (snap.positions || []).filter(function (p) { return p && p.market === MARKET; }).map(function (p) { return p.id; });
+      btn.removeAttribute('data-armed'); btn.textContent = '一鍵平倉（僅加密）'; btn.disabled = true;
+      if (!ids.length) { setMsg('co-order-msg', '目前沒有加密貨幣持倉可平倉。', ''); btn.disabled = false; return; }
+      var done = 0, failedCount = 0, lastErr = '';
+      var chain = Promise.resolve();
+      ids.forEach(function (id) {
+        chain = chain.then(function () {
+          return api('/api/paper/close', { method: 'POST', body: { positionId: id } }).then(function (res) {
+            if (res && res.snapshot) applySnapshot(res.snapshot);
+            done++;
+          }).catch(function (e) { failedCount++; lastErr = e.message; });
+        });
+      });
+      chain.then(function () {
+        if (failedCount) setMsg('co-order-msg', '已平倉 ' + done + ' 筆，' + failedCount + ' 筆失敗：' + lastErr, 'err');
+        else setMsg('co-order-msg', '已平倉 ' + done + ' 筆加密貨幣持倉。', 'ok');
+      }).then(function () { btn.disabled = false; });
     });
   }
 

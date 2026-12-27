@@ -94,7 +94,9 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
   function riskStatus(equity) {
     const eq = Number.isFinite(equity) && equity > 0 ? equity : state.initialCash;
     const day = dayKey();
-    if (state.peakEquity == null || !Number.isFinite(Number(state.peakEquity))) state.peakEquity = eq;
+    // 峰值不得低於初始本金：否則權益一開始就低於本金時，回撤會被算成 0%。
+    const peakFloor = Number(state.initialCash) > 0 ? Number(state.initialCash) : 0;
+    if (state.peakEquity == null || !Number.isFinite(Number(state.peakEquity)) || state.peakEquity < peakFloor) state.peakEquity = Math.max(eq, peakFloor);
     if (eq > state.peakEquity) state.peakEquity = eq;
     if (state.day !== day || !Number.isFinite(Number(state.dayStartEquity))) { state.day = day; state.dayStartEquity = eq; }
     const dd = state.peakEquity > 0 ? Math.max(0, 1 - eq / state.peakEquity) : 0;
@@ -145,6 +147,21 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
       catch (e) { state = normalizeState(backup); throw e; }
     });
   }
+  // 估值價一律以「日線最後一根已收盤 K 線」為準，跨週期一致；
+  // 持倉自己的 interval 只在日線取不到時才退回，避免 1m／5m 最後一根與日線收盤不同造成帳戶數字與圖表對不上。
+  async function fallbackClose(item) {
+    const own = item.interval || '1d';
+    const tries = own === '1d' ? ['1d'] : ['1d', own];
+    for (const iv of tries) {
+      try {
+        const data = await getCandles(item.market, item.symbol, iv, 5);
+        const candles = Array.isArray(data?.candles) ? data.candles : [];
+        const usable = candles.filter((c) => c && c.closed !== false && Number(c.close) > 0);
+        if (usable.length) return Number(usable[usable.length - 1].close);
+      } catch (e) { /* 換下一個週期再試 */ }
+    }
+    throw httpError(502, '暫時無法取得該標的報價，請稍後再試。');
+  }
   async function markPrice(item) {
     const key = item.market + ':' + item.symbol;
     const hit = marks.get(key);
@@ -154,14 +171,7 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
       const quote = await getWorkbenchLiveQuote(new URLSearchParams({ market: item.market, symbol: item.symbol, interval: item.interval || '1d' }));
       if (quote && quote.status === 'quote' && quote.quote && Number(quote.quote.price) > 0) price = Number(quote.quote.price);
     } catch (e) {}
-    if (!(price > 0)) {
-      try {
-        const data = await getCandles(item.market, item.symbol, item.interval || '1d', 5);
-        const candles = data?.candles || [];
-        const last = candles[candles.length - 1];
-        if (last && Number(last.close) > 0) price = Number(last.close);
-      } catch (e) { throw httpError(502, '暫時無法取得該標的報價，請稍後再試。'); }
-    }
+    if (!(price > 0)) price = await fallbackClose(item);
     if (!(price > 0)) throw httpError(502, '暫時無法取得該標的報價，請稍後再試。');
     marks.set(key, { price, at: now() });
     return price;
@@ -180,11 +190,14 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
         pos.lastMark = mark; pos.lastError = null;
         updateExcursion(pos, mark);
         const pnl = positionPnl(pos, mark);
-        out.push({ ...pos, mark, stale: false, unrealized: round(pnl.unrealized, 2), unrealizedPct: round(pnl.pct, 2) });
+        out.push({ ...pos, mark, stale: false, unrealized: round(pnl.unrealized, 6), unrealizedPct: round(pnl.pct, 2) });
       } catch (e) {
         pos.lastError = e.message;
         const est = Number.isFinite(Number(pos.lastMark)) ? Number(pos.lastMark) : Number(pos.entryPrice);
-        out.push({ ...pos, mark: null, lastMark: est, stale: true, markError: e.message, unrealized: null, unrealizedPct: null });
+        // 報價取不到時仍以最後已知價估算未實現損益，讓「帳戶未實現總額＝各列加總」維持一致；
+        // 該列仍標記 stale，介面會註明是估算值。
+        const estPnl = est > 0 ? positionPnl(pos, est) : { unrealized: null, pct: null };
+        out.push({ ...pos, mark: null, lastMark: est, stale: true, estimated: true, markError: e.message, unrealized: estPnl.unrealized == null ? null : round(estPnl.unrealized, 6), unrealizedPct: estPnl.pct == null ? null : round(estPnl.pct, 2) });
       }
     }
     return out;
@@ -196,9 +209,10 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
       const val = notionalUnits(valuation, p.qty);
       if (val == null) continue;
       if (p.side === 'long') longValue += val; else shortLiability += val;
-      if (p.stale) { staleCount++; continue; }
+      if (p.stale) staleCount++;
+      // 未實現損益與權益用同一個估值價（報價逾時時為最後已知價），避免兩者對不上。
       const dir = p.side === 'long' ? 1 : -1;
-      const u = pnlUnits(p.mark - p.entryPrice, p.qty, dir);
+      const u = pnlUnits(valuation - p.entryPrice, p.qty, dir);
       if (u != null) unrealized += u;
     }
     const cashUnits = toUnits(state.cash) ?? 0n;
@@ -337,9 +351,9 @@ export function createPaperEngine({ dataDir, getCandles, getWorkbenchLiveQuote, 
     const risk = riskStatus(m.equity);
     return {
       initialCash: state.initialCash, cash: round(state.cash, 2), equity: round(m.equity, 2), realizedPnl: round(state.realizedPnl || 0, 2),
-      unrealizedPnl: round(m.unrealized, 2), returnPct: state.initialCash > 0 ? round((m.equity - state.initialCash) / state.initialCash * 100, 2) : 0,
+      unrealizedPnl: round(m.unrealized, 6), returnPct: state.initialCash > 0 ? round((m.equity - state.initialCash) / state.initialCash * 100, 2) : 0,
       staleMarks: m.staleCount, positions: marked, orders: state.orders, trades: state.trades.slice(-100).reverse(), equityHistory: state.equityHistory.slice(-240),
-      updatedAt: state.updatedAt, noStopCount, lastEngineError: engineError, risk
+      updatedAt: state.updatedAt, asOf: new Date(now()).toISOString(), noStopCount, lastEngineError: engineError, risk
     };
   }
   async function doOpen(input) {

@@ -30,6 +30,7 @@
   function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
   function $(sel, root) { return (root || document).querySelector(sel); }
   function num(v, d) { var n = Number(v); return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: d == null ? 2 : d }) : '—'; }
+  function amt(v) { var n = Number(v); if (!Number.isFinite(n)) return '—'; var d = (n !== 0 && Math.abs(n) < 0.01) ? 6 : 2; return (n > 0 ? '+' : '') + n.toLocaleString('en-US', { maximumFractionDigits: d }); }
   function signed(v, d, suffix) { var n = Number(v); if (!Number.isFinite(n)) return '—'; return (n > 0 ? '+' : '') + n.toLocaleString('en-US', { maximumFractionDigits: d == null ? 2 : d }) + (suffix || ''); }
   function api(path, opts) {
     opts = opts || {};
@@ -747,7 +748,7 @@
     var s = state.paper, cols = marketColors();
     var sum = document.getElementById('twe-paper-summary'); if (!sum) return;
     function clr(v) { return v > 0 ? cols.up : v < 0 ? cols.down : ''; }
-    var updated = s.updatedAt ? new Date(s.updatedAt).toLocaleString('zh-TW', { hour12: false }) : '—';
+    var updatedSrc = s.asOf || s.updatedAt; var updated = updatedSrc ? new Date(updatedSrc).toLocaleString('zh-TW', { hour12: false }) : '—';
     var warn = '';
     if (s.staleMarks > 0) warn += '<div class="twe-msg twe-err">有 ' + s.staleMarks + ' 筆持倉報價暫時無法取得，權益以最後已知價格估算。</div>';
     if (s.lastEngineError) warn += '<div class="twe-msg twe-err">背景更新錯誤：' + esc(s.lastEngineError) + '</div>';
@@ -759,7 +760,7 @@
       '<div class="twe-stat"><small>現金</small><b>' + num(s.cash, 2) + '</b></div>' +
       '<div class="twe-stat"><small>報酬率</small><b style="color:' + clr(s.returnPct) + '">' + signed(s.returnPct, 2, '%') + '</b></div>' +
       '<div class="twe-stat"><small>已實現損益</small><b style="color:' + clr(s.realizedPnl) + '">' + signed(s.realizedPnl, 2) + '</b></div>' +
-      '<div class="twe-stat"><small>未實現損益</small><b style="color:' + clr(s.unrealizedPnl) + '">' + signed(s.unrealizedPnl, 2) + '</b></div>' +
+      '<div class="twe-stat"><small>未實現損益</small><b style="color:' + clr(s.unrealizedPnl) + '">' + amt(s.unrealizedPnl) + '</b></div>' +
       '<div class="twe-stat"><small>初始本金</small><b>' + num(s.initialCash, 0) + '</b></div>' +
       '</div><div class="twe-muted">更新時間：' + esc(updated) + '</div>' + riskLine + warn);
     var eqCv = document.getElementById('twe-paper-equity');
@@ -772,8 +773,8 @@
     setHtml(posBox, (s.positions && s.positions.length) ? s.positions.map(function (p) {
       var cl = p.unrealized > 0 ? cols.up : p.unrealized < 0 ? cols.down : '';
       var sideCls = p.side === 'long' ? 'twe-badge-long' : 'twe-badge-short';
-      var markText = p.stale ? '—（報價暫不可用）' : num(p.mark, 4);
-      var pnlText = p.unrealized == null ? '—' : (signed(p.unrealized, 2) + '（' + signed(p.unrealizedPct, 2, '%') + '）');
+      var markText = p.stale ? num(p.lastMark, 4) + '（最後已知）' : num(p.mark, 4);
+      var pnlText = p.unrealized == null ? '—' : (amt(p.unrealized) + '（' + signed(p.unrealizedPct, 2, '%') + '）' + (p.stale ? '（估）' : ''));
       return '<div class="twe-card" data-pos="' + esc(p.id) + '"><div class="twe-card-head"><span class="twe-card-title">' + esc(p.name || p.symbol) + ' <span class="twe-badge ' + sideCls + '">' + (p.side === 'long' ? '做多' : '做空') + '</span></span><span class="twe-inputs-inline"><button type="button" class="twe-btn twe-small" data-pos-edit="' + esc(p.id) + '">停損停利</button><button type="button" class="twe-btn twe-small twe-danger" data-pos-close="' + esc(p.id) + '">平倉</button></span></div>' +
         '<div class="twe-card-sub">' + esc(p.symbol) + ' · 數量 ' + esc(p.qty) + ' · 均價 ' + num(p.entryPrice, 4) + ' · 現價 ' + markText + '</div>' +
         '<div class="twe-line"><span>未實現 <b style="color:' + cl + '">' + pnlText + '</b></span><span class="twe-muted">停損 ' + (p.stopLoss != null ? num(p.stopLoss, 4) : '—') + ' ／ 停利 ' + (p.takeProfit != null ? num(p.takeProfit, 4) : '—') + '</span></div>' +
@@ -1666,7 +1667,8 @@
   }
   var MASK_ATTRS = ['title', 'aria-label'];
   function scrubAttrs(el) {
-    if (!el || !el.getAttribute) return;
+    // 3.11.39：.battle-evidence 內的 title／aria-label 同樣不遮罩。
+    if (!el || !el.getAttribute || (el.closest && el.closest('.battle-evidence'))) return;
     for (var a = 0; a < MASK_ATTRS.length; a++) {
       var v = el.getAttribute(MASK_ATTRS[a]);
       if (!v) continue;
@@ -1684,6 +1686,8 @@
       var n;
       while ((n = walker.nextNode())) {
         var p = n.parentElement;
+        // 3.11.39：K線依據三列（.battle-evidence）已獲使用者授權解除遮罩，方向與方向評級照實顯示。
+        if (p && p.closest && p.closest('.battle-evidence')) continue;
         if (!p || p.tagName === 'SCRIPT' || p.tagName === 'STYLE') continue;
         var out = applyConclusionMask(n.nodeValue);
         if (out !== n.nodeValue) n.nodeValue = out;
