@@ -47,10 +47,10 @@ try {
   console.log('BASE', JSON.stringify(base0));
   check('未進入回放時回放工具列隱藏', base0 && base0.candles > 50 && base0.barHidden === true, JSON.stringify(base0));
 
-  // 版面位置：畫線工具列在表單列上方；頁腳已移除
+  // 版面位置：畫線工具列在表單列下方；頁腳已移除
   const bars = await ev('(()=>{const d=document.getElementById("lab-draw-bar").getBoundingClientRect(); const fm=document.getElementById("lab-form").getBoundingClientRect(); return {draw:{top:Math.round(d.top),bottom:Math.round(d.bottom)}, form:{top:Math.round(fm.top),bottom:Math.round(fm.bottom)}, foot:!!document.querySelector(".lab-foot"), replayHidden:document.getElementById("lab-replay-bar").hidden};})()');
   check('頁腳已移除', !!bars && bars.foot === false, 'foot=' + (bars && bars.foot));
-  check('畫線工具列位於表單列上方', !!bars && bars.draw.bottom <= bars.form.top + 1, JSON.stringify({ draw: bars.draw, form: bars.form }));
+  check('畫線工具列位於表單列下方', !!bars && bars.draw.top >= bars.form.bottom - 1, JSON.stringify({ draw: bars.draw, form: bars.form }));
   if (!(base0 && base0.candles > 50)) {
     check('上游行情有回應（回放測試的前提）', false, 'K 線未載入：' + JSON.stringify(base0));
     throw new Error('上游行情未回應，無法驗證回放功能。');

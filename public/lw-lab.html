@@ -337,17 +337,6 @@
     <a class="lab-back" href="/">← 返回工作台</a>
     <a class="lab-back" href="/crypto-office.html">加密貨幣戰情室 →</a>
   </div>
-  <div class="lab-bar lab-draw-bar" id="lab-draw-bar">
-    <div class="lab-draw-controls">
-      <button type="button" class="lab-btn lab-small lab-draw-picker" id="lab-draw-picker" aria-haspopup="menu" aria-expanded="false" aria-controls="lab-draw-menu" title="選擇畫線工具"><span aria-hidden="true">✎</span> <span id="lab-draw-picker-label">畫線</span> <span aria-hidden="true">▾</span></button>
-      <button type="button" class="lab-btn lab-small" id="lab-draw-undo" title="撤銷上一點或上一筆">撤銷</button>
-      <button type="button" class="lab-btn lab-small lab-draw-exit" id="lab-draw-exit" title="退出畫線 (Esc)" hidden>退出</button>
-      <button type="button" class="lab-btn lab-small" id="lab-draw-delete" title="刪除選中畫線 (Delete)" disabled>刪除選中</button>
-      <button type="button" class="lab-btn lab-small" id="lab-draw-clear" title="清除目前圖表全部畫線">清除全部</button>
-      <span class="lab-draw-hint" id="lab-draw-hint" role="status" aria-live="polite"></span>
-    </div>
-    <div class="lab-draw-menu" id="lab-draw-menu" role="menu" aria-label="畫線工具" hidden></div>
-  </div>
   <form class="lab-bar" id="lab-form" autocomplete="off">
     <label class="lab-field"><span>市場</span><select id="lab-market" aria-label="市場"></select></label>
     <div class="lab-symbol-wrap">
@@ -374,6 +363,17 @@
       <label class="lab-check"><input type="checkbox" id="lab-live" checked> 即時更新</label>
     </div>
   </form>
+  <div class="lab-bar lab-draw-bar" id="lab-draw-bar">
+    <div class="lab-draw-controls">
+      <button type="button" class="lab-btn lab-small lab-draw-picker" id="lab-draw-picker" aria-haspopup="menu" aria-expanded="false" aria-controls="lab-draw-menu" title="選擇畫線工具"><span aria-hidden="true">✎</span> <span id="lab-draw-picker-label">畫線</span> <span aria-hidden="true">▾</span></button>
+      <button type="button" class="lab-btn lab-small" id="lab-draw-undo" title="撤銷上一點或上一筆">撤銷</button>
+      <button type="button" class="lab-btn lab-small lab-draw-exit" id="lab-draw-exit" title="退出畫線 (Esc)" hidden>退出</button>
+      <button type="button" class="lab-btn lab-small" id="lab-draw-delete" title="刪除選中畫線 (Delete)" disabled>刪除選中</button>
+      <button type="button" class="lab-btn lab-small" id="lab-draw-clear" title="清除目前圖表全部畫線">清除全部</button>
+      <span class="lab-draw-hint" id="lab-draw-hint" role="status" aria-live="polite"></span>
+    </div>
+    <div class="lab-draw-menu" id="lab-draw-menu" role="menu" aria-label="畫線工具" hidden></div>
+  </div>
   <div class="lab-meta">
     <span id="lab-instrument">尚未載入</span>
     <span id="lab-source"></span>
