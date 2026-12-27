@@ -2758,7 +2758,7 @@ var listings2 = [
   { symbol: "KC=F", name: "咖啡期貨", exchange: "ICE", metaExchange: "NYB", metaCurrency: "USX", terms: ["咖啡", "咖啡期貨", "coffee", "KC"] },
   { symbol: "SB=F", name: "糖期貨", exchange: "ICE", metaExchange: "NYB", metaCurrency: "USX", terms: ["糖", "砂糖", "糖期貨", "sugar", "SB"] },
   { symbol: "CC=F", name: "可可期貨", exchange: "ICE", metaExchange: "NYB", metaCurrency: "USD", terms: ["可可", "可可期貨", "cocoa", "CC"] },
-  { symbol: "CT=F", name: "棉花期貨", exchange: "ICE", metaExchange: "NYB", metaCurrency: "USX", terms: ["棉花", "棉花期貨", "cotton", "CT"] },
+  { symbol: "CT=F", name: "棉花期貨", exchange: "ICE", metaExchange: "NYM", metaCurrency: "USX", terms: ["棉花", "棉花期貨", "cotton", "CT"] },
   { symbol: "OJ=F", name: "柳橙汁期貨", exchange: "ICE", metaExchange: "NYB", metaCurrency: "USX", terms: ["柳橙汁", "橙汁", "orange juice", "OJ"] },
   { symbol: "LE=F", name: "活牛期貨", exchange: "CME", metaExchange: "CME", metaCurrency: "USX", terms: ["活牛", "牛期貨", "live cattle", "LE"] },
   { symbol: "HE=F", name: "瘦肉豬期貨", exchange: "CME", metaExchange: "CME", metaCurrency: "USX", terms: ["瘦肉豬", "生豬", "lean hog", "HE"] }
@@ -2856,7 +2856,7 @@ function calendarBuckets(rows4, interval, asOf, missing) {
 function readBars2(payload, instrument4, interval, native, nowSec, missing = /* @__PURE__ */ new Set()) {
   const chart = payload?.chart, data = chart?.result?.[0], meta = data?.meta, q = data?.indicators?.quote?.[0], times = data?.timestamp;
   const venue = instrument4.metaExchange || (instrument4.market === "usf" ? "CME" : instrument4.symbol === "CL=F" ? "NYM" : "CMX");
-  if (chart?.error || !meta || meta.symbol !== instrument4.symbol || meta.instrumentType !== "FUTURE" || meta.currency !== (instrument4.metaCurrency || instrument4.currency || "USD") || meta.exchangeName !== venue)
+  if (chart?.error || !meta || meta.symbol !== instrument4.symbol || !["FUTURE", "ALTSYMBOL"].includes(meta.instrumentType) || meta.currency !== (instrument4.metaCurrency || instrument4.currency || "USD") || meta.exchangeName !== venue)
     throw new Error("\u671F\u8CA8\u884C\u60C5\u672A\u901A\u904E\u5408\u7D04\u3001\u4EA4\u6613\u6240\u6216\u8A08\u50F9\u5E63\u7A2E\u6838\u9A57\u3002");
   if (instrument4.market === "usf" && meta.exchangeTimezoneName !== "America/New_York")
     throw new Error("\u671F\u8CA8\u884C\u60C5\u672A\u901A\u904E\u65E5\u671F\u6642\u5340\u6838\u9A57\u3002");
