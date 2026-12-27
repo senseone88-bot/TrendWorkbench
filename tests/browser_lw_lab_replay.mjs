@@ -47,10 +47,11 @@ try {
   console.log('BASE', JSON.stringify(base0));
   check('未進入回放時回放工具列隱藏', base0 && base0.candles > 50 && base0.barHidden === true, JSON.stringify(base0));
 
-  // 版面位置：畫線工具列在表單列下方；頁腳已移除
-  const bars = await ev('(()=>{const d=document.getElementById("lab-draw-bar").getBoundingClientRect(); const fm=document.getElementById("lab-form").getBoundingClientRect(); return {draw:{top:Math.round(d.top),bottom:Math.round(d.bottom)}, form:{top:Math.round(fm.top),bottom:Math.round(fm.bottom)}, foot:!!document.querySelector(".lab-foot"), replayHidden:document.getElementById("lab-replay-bar").hidden};})()');
+  // 版面位置：畫線工具列緊貼圖表上緣（標的資訊列之下）；回放工具列在表單列下方；頁腳已移除
+  const bars = await ev('(()=>{const d=document.getElementById("lab-draw-bar").getBoundingClientRect(); const fm=document.getElementById("lab-form").getBoundingClientRect(); const mt=document.querySelector(".lab-meta").getBoundingClientRect(); const ch=document.getElementById("lab-chart").getBoundingClientRect(); const rb=document.getElementById("lab-replay-bar"); const hdr=document.querySelector(".lab-top"); const hb=hdr.getBoundingClientRect(); const rel=(a,b)=>!!(a&&b)&&(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING)!==0; return {draw:{top:Math.round(d.top),bottom:Math.round(d.bottom)}, form:{top:Math.round(fm.top),bottom:Math.round(fm.bottom)}, meta:{top:Math.round(mt.top),bottom:Math.round(mt.bottom)}, chart:{top:Math.round(ch.top),bottom:Math.round(ch.bottom)}, headerBottom:Math.round(hb.bottom), drawIsHeaderLast:hdr.lastElementChild===document.getElementById("lab-draw-bar"), foot:!!document.querySelector(".lab-foot"), replayHidden:rb.hidden, replayInHeader:hdr.contains(rb), domFormBeforeReplay:rel(document.getElementById("lab-form"),rb), domMetaBeforeDraw:rel(document.querySelector(".lab-meta"),document.getElementById("lab-draw-bar")), domDrawBeforeChart:rel(document.getElementById("lab-draw-bar"),document.getElementById("lab-chart"))};})()');
   check('頁腳已移除', !!bars && bars.foot === false, 'foot=' + (bars && bars.foot));
-  check('畫線工具列位於表單列下方', !!bars && bars.draw.top >= bars.form.bottom - 1, JSON.stringify({ draw: bars.draw, form: bars.form }));
+  check('畫線工具列位於標的資訊列下方、緊貼頁首末端（圖表上緣）', !!bars && bars.domMetaBeforeDraw === true && bars.domDrawBeforeChart === true && bars.drawIsHeaderLast === true && bars.draw.top >= bars.meta.bottom - 1 && bars.chart.top - bars.headerBottom <= 40, JSON.stringify({ draw: bars.draw, meta: bars.meta, headerBottom: bars.headerBottom, chart: bars.chart, drawIsHeaderLast: bars.drawIsHeaderLast }));
+  check('回放工具列位於頁首內、表單列下方', !!bars && bars.replayInHeader === true && bars.domFormBeforeReplay === true, JSON.stringify({ replayInHeader: bars.replayInHeader, domFormBeforeReplay: bars.domFormBeforeReplay }));
   if (!(base0 && base0.candles > 50)) {
     check('上游行情有回應（回放測試的前提）', false, 'K 線未載入：' + JSON.stringify(base0));
     throw new Error('上游行情未回應，無法驗證回放功能。');
@@ -62,9 +63,9 @@ try {
   console.log('REPLAY', JSON.stringify(st));
   check('回放會把顯示視窗裁切到游標位置', st.rs.active === true && st.rs.index === 50 && st.vis === 51 && st.main === 51 && st.total > 51, JSON.stringify(st));
   check('回放期間清空未來 K 線區', st.future === 0, JSON.stringify(st));
-  // 進入回放後回放工具列才出現，且位於圖表下方、頁面底部
-  const barGeo = await ev('(()=>{const el=document.getElementById("lab-replay-bar"); const b=el.getBoundingClientRect(); const c=document.getElementById("lab-chart").getBoundingClientRect(); return {hidden:el.hidden, top:Math.round(b.top), bottom:Math.round(b.bottom), chartBottom:Math.round(c.bottom), vh:innerHeight};})()');
-  check('進入回放後回放工具列顯示在圖表下方、頁面底部', !!barGeo && barGeo.hidden === false && barGeo.top >= barGeo.chartBottom - 1 && barGeo.bottom <= barGeo.vh + 1, JSON.stringify(barGeo));
+  // 進入回放後回放工具列才出現，且位於頁首內（表單列下方、圖表上方）
+  const barGeo = await ev('(()=>{const el=document.getElementById("lab-replay-bar"); const b=el.getBoundingClientRect(); const c=document.getElementById("lab-chart").getBoundingClientRect(); const f=document.getElementById("lab-form").getBoundingClientRect(); const hdr=document.querySelector(".lab-top"); return {hidden:el.hidden, inHeader:hdr.contains(el), top:Math.round(b.top), bottom:Math.round(b.bottom), formBottom:Math.round(f.bottom), chartTop:Math.round(c.top), vh:innerHeight};})()');
+  check('進入回放後回放工具列顯示在頁首內、表單列下方、圖表上方', !!barGeo && barGeo.hidden === false && barGeo.inHeader === true && barGeo.top >= barGeo.formBottom - 1 && barGeo.bottom <= barGeo.chartTop + 1, JSON.stringify(barGeo));
 
   // ---- 2) 逐步移動 ----
   await ev('__lwLab.replayStep(1)');

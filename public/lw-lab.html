@@ -363,16 +363,24 @@
       <label class="lab-check"><input type="checkbox" id="lab-live" checked> 即時更新</label>
     </div>
   </form>
-  <div class="lab-bar lab-draw-bar" id="lab-draw-bar">
-    <div class="lab-draw-controls">
-      <button type="button" class="lab-btn lab-small lab-draw-picker" id="lab-draw-picker" aria-haspopup="menu" aria-expanded="false" aria-controls="lab-draw-menu" title="選擇畫線工具"><span aria-hidden="true">✎</span> <span id="lab-draw-picker-label">畫線</span> <span aria-hidden="true">▾</span></button>
-      <button type="button" class="lab-btn lab-small" id="lab-draw-undo" title="撤銷上一點或上一筆">撤銷</button>
-      <button type="button" class="lab-btn lab-small lab-draw-exit" id="lab-draw-exit" title="退出畫線 (Esc)" hidden>退出</button>
-      <button type="button" class="lab-btn lab-small" id="lab-draw-delete" title="刪除選中畫線 (Delete)" disabled>刪除選中</button>
-      <button type="button" class="lab-btn lab-small" id="lab-draw-clear" title="清除目前圖表全部畫線">清除全部</button>
-      <span class="lab-draw-hint" id="lab-draw-hint" role="status" aria-live="polite"></span>
+  <div class="lab-bar lab-replay-bar" id="lab-replay-bar" hidden>
+    <div class="lab-replay-controls">
+      <button type="button" class="lab-btn lab-small" id="lab-replay-toggle" aria-pressed="false">K 線回放</button>
+      <button type="button" class="lab-btn lab-small" id="lab-replay-prev" title="上一根 K 線">上一根</button>
+      <button type="button" class="lab-btn lab-small" id="lab-replay-play" title="播放或暫停">播放</button>
+      <button type="button" class="lab-btn lab-small" id="lab-replay-next" title="下一根 K 線">下一根</button>
+      <label class="lab-field lab-replay-speed"><span>速度</span><select id="lab-replay-speed" aria-label="回放速度"><option value="1">1×</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option></select></label>
+      <button type="button" class="lab-btn lab-small" id="lab-replay-latest" title="回到最新一根">回到最新</button>
+      <label class="lab-field lab-replay-range-toggle"><input type="checkbox" id="lab-replay-range-on"><span>手動選區間</span></label>
+      <span class="lab-replay-range" id="lab-replay-range" hidden>
+        <button type="button" class="lab-btn lab-small" id="lab-replay-range-set-start" title="把目前回放位置設為區間起點">設為起點</button>
+        <label class="lab-field lab-replay-range-num"><span>起點</span><input type="number" id="lab-replay-range-start" min="1" step="1" inputmode="numeric" aria-label="回放區間起點（第幾根 K 線）"></label>
+        <label class="lab-field lab-replay-range-num"><span>終點</span><input type="number" id="lab-replay-range-end" min="1" step="1" inputmode="numeric" aria-label="回放區間終點（第幾根 K 線）"></label>
+        <button type="button" class="lab-btn lab-small" id="lab-replay-range-set-end" title="把目前回放位置設為區間終點">設為終點</button>
+        <button type="button" class="lab-btn lab-small" id="lab-replay-range-clear" title="清除手動區間，回到整段回放">清除區間</button>
+      </span>
+      <span class="lab-draw-hint" id="lab-replay-info" role="status" aria-live="polite"></span>
     </div>
-    <div class="lab-draw-menu" id="lab-draw-menu" role="menu" aria-label="畫線工具" hidden></div>
   </div>
   <div class="lab-meta">
     <span id="lab-instrument">尚未載入</span>
@@ -416,28 +424,20 @@
       <button type="button" class="lab-btn lab-small" id="lab-ind-reset">重設預設</button>
     </div>
   </div>
+  <div class="lab-bar lab-draw-bar" id="lab-draw-bar">
+    <div class="lab-draw-controls">
+      <button type="button" class="lab-btn lab-small lab-draw-picker" id="lab-draw-picker" aria-haspopup="menu" aria-expanded="false" aria-controls="lab-draw-menu" title="選擇畫線工具"><span aria-hidden="true">✎</span> <span id="lab-draw-picker-label">畫線</span> <span aria-hidden="true">▾</span></button>
+      <button type="button" class="lab-btn lab-small" id="lab-draw-undo" title="撤銷上一點或上一筆">撤銷</button>
+      <button type="button" class="lab-btn lab-small lab-draw-exit" id="lab-draw-exit" title="退出畫線 (Esc)" hidden>退出</button>
+      <button type="button" class="lab-btn lab-small" id="lab-draw-delete" title="刪除選中畫線 (Delete)" disabled>刪除選中</button>
+      <button type="button" class="lab-btn lab-small" id="lab-draw-clear" title="清除目前圖表全部畫線">清除全部</button>
+      <span class="lab-draw-hint" id="lab-draw-hint" role="status" aria-live="polite"></span>
+    </div>
+    <div class="lab-draw-menu" id="lab-draw-menu" role="menu" aria-label="畫線工具" hidden></div>
+  </div>
 </header>
 <div class="lab-msg" id="lab-msg" role="status" aria-live="polite" hidden></div>
 <main class="lab-chart" id="lab-chart" aria-label="獨立 K 線圖表"></main>
-  <div class="lab-bar lab-replay-bar" id="lab-replay-bar" hidden>
-    <div class="lab-replay-controls">
-      <button type="button" class="lab-btn lab-small" id="lab-replay-toggle" aria-pressed="false">K 線回放</button>
-      <button type="button" class="lab-btn lab-small" id="lab-replay-prev" title="上一根 K 線">上一根</button>
-      <button type="button" class="lab-btn lab-small" id="lab-replay-play" title="播放或暫停">播放</button>
-      <button type="button" class="lab-btn lab-small" id="lab-replay-next" title="下一根 K 線">下一根</button>
-      <label class="lab-field lab-replay-speed"><span>速度</span><select id="lab-replay-speed" aria-label="回放速度"><option value="1">1×</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option></select></label>
-      <button type="button" class="lab-btn lab-small" id="lab-replay-latest" title="回到最新一根">回到最新</button>
-      <label class="lab-field lab-replay-range-toggle"><input type="checkbox" id="lab-replay-range-on"><span>手動選區間</span></label>
-      <span class="lab-replay-range" id="lab-replay-range" hidden>
-        <button type="button" class="lab-btn lab-small" id="lab-replay-range-set-start" title="把目前回放位置設為區間起點">設為起點</button>
-        <label class="lab-field lab-replay-range-num"><span>起點</span><input type="number" id="lab-replay-range-start" min="1" step="1" inputmode="numeric" aria-label="回放區間起點（第幾根 K 線）"></label>
-        <label class="lab-field lab-replay-range-num"><span>終點</span><input type="number" id="lab-replay-range-end" min="1" step="1" inputmode="numeric" aria-label="回放區間終點（第幾根 K 線）"></label>
-        <button type="button" class="lab-btn lab-small" id="lab-replay-range-set-end" title="把目前回放位置設為區間終點">設為終點</button>
-        <button type="button" class="lab-btn lab-small" id="lab-replay-range-clear" title="清除手動區間，回到整段回放">清除區間</button>
-      </span>
-      <span class="lab-draw-hint" id="lab-replay-info" role="status" aria-live="polite"></span>
-    </div>
-  </div>
 <aside class="lab-drawer" id="lab-news-panel" hidden aria-label="新聞">
   <div class="lab-drawer-head">
     <div class="lab-drawer-title">新聞 <span class="lab-drawer-sub" id="lab-news-context"></span></div>

@@ -243,13 +243,13 @@ try {
   let backPath = '';
   for (let i=0;i<40;i++) { await delay(500); try { backPath = await ev('location.pathname + " | " + document.title'); } catch {} if (backPath && backPath.indexOf('/lw-lab.html') === 0) break; }
   check('guide 返回上一頁 returns to independent chart', !!backPath && backPath.startsWith('/lw-lab.html') && backPath.includes('獨立圖表'), backPath);
-  // 回放工具列顯示時，抽屜下緣必須避開它（不蓋住回放控制項）
+  // 回放工具列顯示時（位於頁首內），抽屜上緣必須在它下方（不蓋住回放控制項），下緣貼近視窗底部
   await ev('document.getElementById("lab-news-toggle").click()');
   await delay(400);
   await ev('__lwLab.replaySetIndex(50)');
   await delay(700);
-  const avoid = await ev('(()=>{const p=document.getElementById("lab-news-panel"); const b=document.getElementById("lab-replay-bar").getBoundingClientRect(); const r=p.getBoundingClientRect(); return {panelHidden:p.hidden, barHidden:document.getElementById("lab-replay-bar").hidden, bottom:Math.round(r.bottom), barTop:Math.round(b.top)};})()');
-  check('回放工具列顯示時新聞抽屜不會蓋住它', !!avoid && avoid.panelHidden === false && avoid.barHidden === false && avoid.bottom <= avoid.barTop + 1, JSON.stringify(avoid));
+  const avoid = await ev('(()=>{const p=document.getElementById("lab-news-panel"); const b=document.getElementById("lab-replay-bar").getBoundingClientRect(); const r=p.getBoundingClientRect(); return {panelHidden:p.hidden, barHidden:document.getElementById("lab-replay-bar").hidden, top:Math.round(r.top), bottom:Math.round(r.bottom), barTop:Math.round(b.top), barBottom:Math.round(b.bottom), vh:innerHeight};})()');
+  check('回放工具列顯示時新聞抽屜不會蓋住它', !!avoid && avoid.panelHidden === false && avoid.barHidden === false && avoid.top >= avoid.barBottom - 1 && avoid.bottom <= avoid.vh + 1, JSON.stringify(avoid));
   await ev('__lwLab.replayReset()');
   await ev('document.getElementById("lab-news-close").click()');
   await delay(300);

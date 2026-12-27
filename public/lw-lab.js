@@ -872,12 +872,11 @@
 
   // ---------- 右側抽屜共用（新聞／智能體） ----------
   function syncDrawerGeometry() {
-    var header = document.querySelector('.lab-top'), foot = document.querySelector('.lab-foot'), bar = $('lab-replay-bar');
+    var header = document.querySelector('.lab-top'), foot = document.querySelector('.lab-foot');
     var top = header ? header.getBoundingClientRect().bottom + 8 : 112;
-    // 抽屜下緣：避開頁腳（若還在）與顯示中的回放工具列，否則貼近視窗底部
+    // 抽屜下緣：避開頁腳（若還在），否則貼近視窗底部。回放工具列已移入頁首，抽屜上緣自然在它下方。
     var edge = window.innerHeight;
     if (foot) edge = Math.min(edge, foot.getBoundingClientRect().top);
-    if (bar && !bar.hidden) edge = Math.min(edge, bar.getBoundingClientRect().top);
     var bottom = (window.innerHeight - edge) + 8;
     document.documentElement.style.setProperty('--drawer-top', Math.round(top) + 'px');
     document.documentElement.style.setProperty('--drawer-bottom', Math.round(bottom) + 'px');
@@ -1724,7 +1723,7 @@
     if (rS) { rS.max = String(Math.max(1, n)); if (document.activeElement !== rS) rS.value = n ? String(b.start + 1) : ''; }
     if (rE) { rE.max = String(Math.max(1, n)); if (document.activeElement !== rE) rE.value = n ? String(b.end + 1) : ''; }
     if (rClear) rClear.disabled = !state.replay.rangeOn;
-    // 回放工具列的顯示與否會改變圖表高度，抽屜下緣要跟著避開
+    // 回放工具列的顯示與否會改變頁首高度，抽屜上緣要跟著重算
     syncDrawerGeometry();
   }
   function bindReplayEvents() {

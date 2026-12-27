@@ -7,7 +7,7 @@
 >
 > 本工具只呈現技術面資料與指標計算結果，**不提供投資建議、買賣指示、停損停利價位或目標價**。主介面圖表的入場區間／止損／第一・第二止盈／參考支撐阻力等參考價位，一律標示為「（模擬參考）」。主介面的方向／結構結論（結構偏多偏空、多空百分比、做多做空指示）已改為中性說法，多空百分比與比例條直接隱藏，中英文語系對稱，不對個別證券輸出多空結論。**例外（3.11.39 起）**：「多空之戰」對話框的「K線依據」三列（本週期預判／MACD／更大週期）依使用者明確要求顯示方向與五級方向評級（強多／偏多／中性／偏空／強空），並附警語「僅供學習使用與模擬參考，非投資建議、非建議買賣點。」；其餘面板的遮罩維持不變。
 
-**目前版本**：3.11.44　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
+**目前版本**：3.11.45　·　**授權**：Apache-2.0（`meme-radar/` 為 GNU AGPL v3）　·　**平台**：Windows 10 / 11 x64
 
 [![CI](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml/badge.svg)](https://github.com/senseone88-bot/TrendWorkbench/actions/workflows/ci.yml)
 
@@ -458,6 +458,7 @@ Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\TrendWorkbench-3.11.7
 
 | 版本 | 重點 |
 |---|---|
+| 3.11.45 | **獨立圖表回放列移入頁首、畫線列緊貼圖表上緣**：回放工具列從圖表下方搬進頁首、放在「市場／標的／週期」表單列正下方；畫線工具列搬到頁首末端，成為頁首最後一個元素、緊接圖表上緣。頁首順序：品牌列 → 表單列 → 回放列（只在回放中顯示）→ 標的資訊列 → 指標面板 → 畫線列 → 圖表。兩個區塊純搬移，按鈕、選單、樣式與 15 種畫線工具、快捷鍵皆不變。`syncDrawerGeometry()` 不再避開回放工具列（已移至頁首上方），抽屜上緣改由頁首下緣推算，回放列出現時抽屜自動下移。`tests/browser_lw_lab_replay.mjs` 52/52、`tests/browser_lw_lab_drawers.mjs` 57/57、`tests/browser_lw_lab_draw.mjs` 36/36、`tests/browser_lw_lab_structure.mjs` 16/16；全套回歸 56 檔全綠。 |
 | 3.11.44 | **獨立圖表畫線工具列移到表單列下方**：畫線工具列（✎ 畫線／撤銷／刪除選中／清除全部）從「市場／標的／週期」表單列上方移到表單列下方，頁首順序改為品牌列 → 表單列 → 畫線工具列 → 標的資訊列 → 圖表；畫線選單仍在工具列下方展開，15 種工具與快捷鍵不變。回放工具列位置與「只在回放中顯示」的規則不變，抽屜幾何不受影響。`tests/browser_lw_lab_replay.mjs` 51/51、`tests/browser_lw_lab_draw.mjs` 36/36、`tests/browser_lw_lab_structure.mjs` 16/16、`tests/browser_lw_lab_drawers.mjs` 57/57；全套回歸 56 檔全綠。 |
 | 3.11.43 | **獨立圖表工具列版面調整**：畫線工具列（✎ 畫線／撤銷／刪除選中／清除全部）移到表單列上方；K 線回放功能組從頁首移到圖表下方、頁面底部。回放工具列改為**只在進入回放時才顯示**（入口為圖表右鍵選單「K 線回放 → 進入／離開回放」），不再常駐。頁腳（`.lab-foot`）元素與樣式一併移除；抽屜（新聞／智能體）下緣改為自動避開顯示中的回放工具列。`tests/browser_lw_lab_replay.mjs` 51/51、`tests/browser_lw_lab_drawers.mjs` 57/57；全套回歸 56 檔全綠。 |
 | 3.11.42 | **獨立圖表頁腳移除操作說明文字**：`lw-lab.html` 的頁腳（`.lab-foot`）原本顯示一整段操作說明（滾輪縮放／拖曳平移／雙擊時間軸重設、15 種畫線工具與 Delete 刪除、右鍵選單、資料映射說明），依使用者要求整段移除。頁腳元素與樣式刻意保留——`public/lw-lab.js` 的抽屜幾何計算（`syncDrawerGeometry`）與 `tests/browser_lw_lab_drawers.mjs` 都依賴它；移除後頁面底部只留一條約 11px 的空白細條。`tests/browser_lw_lab_drawers.mjs` 56/56、`tests/browser_lw_lab.mjs` 33/33；全套回歸 56 檔全綠。 |
