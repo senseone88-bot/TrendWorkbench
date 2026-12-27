@@ -183,7 +183,7 @@
     // BTC_DFV 可調參數（3.11.33）：與伺服器 /api/btc-dfv 的夾邊界規則一致。
     btcDfvParams: defaultDfvParams(),
     // K 線回放（3.11.16）：只裁切「顯示用視窗」，原始 K 線資料完全不動
-    replay: { active: false, index: 0, playing: false, speed: 1, timer: null },
+    replay: { active: false, index: 0, playing: false, speed: 1, timer: null, rangeOn: false, rangeStart: 0, rangeEnd: null },
     news: { open: false, loading: false, seq: 0, keyword: '', items: [], sources: [], fetchedAt: '', cached: false, stale: false, staleReason: '', timer: null },
     agent: { open: false, busy: false, settingsOpen: false, bannerExpanded: false, messages: [], config: null, configLoaded: false, configError: '', reqSeq: 0 }
   };
@@ -1513,6 +1513,10 @@
     state.replay.active = false;
     state.replay.playing = false;
     state.replay.index = Math.max(0, list.length - 1);
+    // 換標的／換週期後，舊的區間索引不再對應任何 K 線 → 一律清除，避免回放範圍錯位。
+    state.replay.rangeOn = false;
+    state.replay.rangeStart = 0;
+    state.replay.rangeEnd = null;
     state.symbols[state.market] = state.symbol;
     savePrefs();
     syncUrl();
@@ -1585,6 +1589,47 @@
   var REPLAY_SPEEDS = [1, 2, 5, 10];
   var REPLAY_BASE_MS = 500;
   function replaySpeed() { var s = Number(state.replay.speed) || 1; return REPLAY_SPEEDS.indexOf(s) >= 0 ? s : 1; }
+  // ---------- 回放區間（3.11.40：可選手動選區間）----------
+  // 區間只限制「播放與游標的範圍」：起點之前的 K 線照常顯示（保留歷史背景），
+  // 游標不會離開 [起點, 終點]。未開啟時行為與舊版完全相同（整段回放）。
+  function replayClampIndex(i, fallback) {
+    var n = state.candles.length;
+    if (!n) return 0;
+    var v = Math.round(Number(i));
+    if (!isFinite(v)) v = fallback;
+    return Math.max(0, Math.min(v, n - 1));
+  }
+  function replayBounds() {
+    var n = state.candles.length;
+    if (!n) return { start: 0, end: -1, on: false };
+    if (!state.replay.rangeOn) return { start: 0, end: n - 1, on: false };
+    var s = replayClampIndex(state.replay.rangeStart, 0);
+    var e = state.replay.rangeEnd == null ? n - 1 : replayClampIndex(state.replay.rangeEnd, n - 1);
+    if (e < s) e = s;
+    return { start: s, end: e, on: true };
+  }
+  function replaySetRange(startIdx, endIdx) {
+    if (!state.candles.length) { setMsg('請先載入 K 線資料再設定回放區間。', 'err'); return false; }
+    var n = state.candles.length;
+    var s = startIdx == null ? 0 : replayClampIndex(startIdx, 0);
+    var e = endIdx == null ? n - 1 : replayClampIndex(endIdx, n - 1);
+    if (e < s) e = s;
+    state.replay.rangeOn = true;
+    state.replay.rangeStart = s;
+    state.replay.rangeEnd = e;
+    if (state.replay.active) {
+      state.replay.index = Math.max(s, Math.min(state.replay.index, e));
+      replayRender();
+    } else replayUpdateUI();
+    return true;
+  }
+  function replayClearRange() {
+    state.replay.rangeOn = false;
+    state.replay.rangeStart = 0;
+    state.replay.rangeEnd = null;
+    if (state.replay.active) { state.replay.index = replayClampIndex(state.replay.index, 0); replayRender(); }
+    else replayUpdateUI();
+  }
   function visibleCandles() {
     if (!state.replay.active) return state.candles;
     var n = Math.max(0, Math.min(state.replay.index + 1, state.candles.length));
@@ -1607,26 +1652,31 @@
   }
   function replaySetIndex(i) {
     if (!state.candles.length) { setMsg('請先載入 K 線資料再使用回放。', 'err'); return; }
+    var b = replayBounds();
+    var v = Math.round(Number(i));
+    if (!isFinite(v)) v = b.start;
     state.replay.active = true;
-    state.replay.index = Math.max(0, Math.min(Math.round(i), state.candles.length - 1));
+    state.replay.index = Math.max(b.start, Math.min(v, b.end));
     replayRender();
   }
   function replayStep(delta) { replaySetIndex(state.replay.index + delta); }
   function replayPlay() {
     if (!state.candles.length) { setMsg('請先載入 K 線資料再使用回放。', 'err'); return; }
     if (state.replay.playing) return;
-    // 還沒進入回放、或游標已停在最後一根 → 一律從第一根開始播。
+    // 還沒進入回放、或游標已停在區間終點 → 一律從區間起點開始播。
     // 停在尾端時定時器會立刻暫停，等於按了「播放」沒反應。
-    if (!state.replay.active || state.replay.index >= state.candles.length - 1) {
+    var b = replayBounds();
+    if (!state.replay.active || state.replay.index >= b.end) {
       state.replay.active = true;
-      state.replay.index = 0;
+      state.replay.index = b.start;
       // 立刻重繪，讓畫面直接回到回放起點，不要停在最後一根再跳動。
       replayRender();
     }
     state.replay.playing = true;
     replayStopTimer();
     state.replay.timer = setInterval(function () {
-      if (!state.candles.length || state.replay.index >= state.candles.length - 1) { replayPause(); return; }
+      var bb = replayBounds();
+      if (!state.candles.length || state.replay.index >= bb.end) { replayPause(); return; }
       state.replay.index++;
       replayRender();
     }, Math.max(80, Math.round(REPLAY_BASE_MS / replaySpeed())));
@@ -1636,7 +1686,7 @@
   // 進入回放＝回到第一根 K 線的起點，準備從頭播放。
   // 舊版停在最後一根，結果按「播放」時定時器第一個 tick 就發現已在尾端而立刻暫停，
   // 使用者按了完全沒反應，看起來就是整個回放失效。
-  function replayToggle() { if (state.replay.active) { replayReset(); return; } replaySetIndex(0); }
+  function replayToggle() { if (state.replay.active) { replayReset(); return; } replaySetIndex(replayBounds().start); }
   function replayReset() {
     replayStopTimer();
     state.replay.active = false;
@@ -1649,15 +1699,26 @@
     var toggle = $('lab-replay-toggle'), play = $('lab-replay-play'), prev = $('lab-replay-prev'), next = $('lab-replay-next'), back = $('lab-replay-latest'), speed = $('lab-replay-speed'), info = $('lab-replay-info');
     if (toggle) { toggle.textContent = state.replay.active ? '離開回放' : 'K 線回放'; toggle.setAttribute('aria-pressed', state.replay.active ? 'true' : 'false'); }
     if (play) { play.textContent = state.replay.playing ? '暫停' : '播放'; play.disabled = !state.candles.length; }
-    if (prev) prev.disabled = !state.candles.length || state.replay.index <= 0;
-    if (next) next.disabled = !state.candles.length || state.replay.index >= state.candles.length - 1;
+    var b = replayBounds();
+    var n = state.candles.length;
+    if (prev) prev.disabled = !n || state.replay.index <= b.start;
+    if (next) next.disabled = !n || state.replay.index >= b.end;
     if (back) back.disabled = !state.replay.active;
     if (speed) speed.value = String(replaySpeed());
     if (info) {
-      if (!state.candles.length) info.textContent = '';
-      else if (state.replay.active) info.textContent = '回放中：第 ' + (state.replay.index + 1) + ' / ' + state.candles.length + ' 根 · ' + replaySpeed() + '×';
-      else info.textContent = '共 ' + state.candles.length + ' 根 K 線';
+      if (!n) info.textContent = '';
+      else {
+        var rangeTxt = b.on ? '（區間 ' + (b.start + 1) + '–' + (b.end + 1) + '）' : '';
+        if (state.replay.active) info.textContent = '回放中：第 ' + (state.replay.index + 1) + ' / ' + n + ' 根' + rangeTxt + ' · ' + replaySpeed() + '×';
+        else info.textContent = '共 ' + n + ' 根 K 線' + rangeTxt;
+      }
     }
+    var rOn = $('lab-replay-range-on'), rBox = $('lab-replay-range'), rS = $('lab-replay-range-start'), rE = $('lab-replay-range-end'), rClear = $('lab-replay-range-clear');
+    if (rOn) rOn.checked = !!state.replay.rangeOn;
+    if (rBox) rBox.hidden = !state.replay.rangeOn || !n;
+    if (rS) { rS.max = String(Math.max(1, n)); if (document.activeElement !== rS) rS.value = n ? String(b.start + 1) : ''; }
+    if (rE) { rE.max = String(Math.max(1, n)); if (document.activeElement !== rE) rE.value = n ? String(b.end + 1) : ''; }
+    if (rClear) rClear.disabled = !state.replay.rangeOn;
   }
   function bindReplayEvents() {
     var toggle = $('lab-replay-toggle'), play = $('lab-replay-play'), prev = $('lab-replay-prev'), next = $('lab-replay-next'), back = $('lab-replay-latest'), speed = $('lab-replay-speed');
@@ -1672,6 +1733,39 @@
       if (state.replay.playing) { replayPause(); replayPlay(); }
       replayUpdateUI();
     });
+    // ---- 手動選區間（3.11.40）----
+    var rOn = $('lab-replay-range-on'), rS = $('lab-replay-range-start'), rE = $('lab-replay-range-end'), setS = $('lab-replay-range-set-start'), setE = $('lab-replay-range-set-end'), rClear = $('lab-replay-range-clear');
+    function applyRangeInputs() {
+      if (!state.candles.length) return;
+      var n = state.candles.length;
+      var s = Math.round(Number(rS.value)) - 1;
+      var e = Math.round(Number(rE.value)) - 1;
+      if (!isFinite(s)) s = 0;
+      if (!isFinite(e)) e = n - 1;
+      replaySetRange(Math.max(0, Math.min(s, n - 1)), Math.max(0, Math.min(e, n - 1)));
+    }
+    function setRangeFromCursor(kind) {
+      if (!state.candles.length) { setMsg('請先載入 K 線資料再設定回放區間。', 'err'); return; }
+      if (!state.replay.active) { setMsg('請先按「K 線回放」進入回放，再把目前位置設為起點或終點。', 'err'); return; }
+      var n = state.candles.length;
+      var cur = state.replay.index;
+      var s = kind === 'start' ? cur : (state.replay.rangeOn ? state.replay.rangeStart : 0);
+      var e = kind === 'end' ? cur : (state.replay.rangeOn && state.replay.rangeEnd != null ? state.replay.rangeEnd : n - 1);
+      if (e < s) { if (kind === 'start') e = s; else s = e; }
+      replaySetRange(s, e);
+    }
+    if (rOn) rOn.addEventListener('change', function () {
+      if (!state.candles.length) { rOn.checked = false; setMsg('請先載入 K 線資料再設定回放區間。', 'err'); return; }
+      if (!rOn.checked) { replayClearRange(); return; }
+      state.replay.rangeOn = true;
+      if (state.replay.rangeEnd == null) state.replay.rangeEnd = state.candles.length - 1;
+      replaySetRange(state.replay.rangeStart, state.replay.rangeEnd);
+    });
+    if (rS) rS.addEventListener('change', applyRangeInputs);
+    if (rE) rE.addEventListener('change', applyRangeInputs);
+    if (setS) setS.addEventListener('click', function () { setRangeFromCursor('start'); });
+    if (setE) setE.addEventListener('click', function () { setRangeFromCursor('end'); });
+    if (rClear) rClear.addEventListener('click', function () { replayClearRange(); });
     replayUpdateUI();
   }
   // ---------- 畫線轉價格警示（3.11.16；3.11.18 支援通道中線與游標判線）----------
@@ -3179,7 +3273,10 @@
     replayPause: replayPause,
     replayToggle: replayToggle,
     replayReset: replayReset,
-    replayState: function () { return { active: state.replay.active, index: state.replay.index, playing: state.replay.playing, speed: replaySpeed(), total: state.candles.length, visible: visibleCandles().length }; },
+    replaySetRange: replaySetRange,
+    replayClearRange: replayClearRange,
+    replayBounds: replayBounds,
+    replayState: function () { var rb = replayBounds(); return { active: state.replay.active, index: state.replay.index, playing: state.replay.playing, speed: replaySpeed(), total: state.candles.length, visible: visibleCandles().length, rangeOn: rb.on, rangeStart: rb.start, rangeEnd: rb.end }; },
     visibleCandles: visibleCandles,
     createDrawingAlert: createDrawingAlert,
     alertableDrawing: alertableDrawing,

@@ -227,6 +227,51 @@ try {
   const barRule = await ev('(()=>{ const b=document.getElementById("lab-replay-bar"); const was=b.hidden; b.hidden=true; const d=getComputedStyle(b).display; b.hidden=was; return { displayWhenHidden: d, hiddenNow: b.hidden }; })()');
   check('回放工具列的 hidden 屬性真的會隱藏（CSS 規則存在）', barRule.displayWhenHidden === 'none', JSON.stringify(barRule));
 
+  // ---- 11) 可選手動選區間（3.11.40）----
+  // 區間只限制播放與游標範圍；起點之前的 K 線照常顯示（保留歷史背景）。
+  const defRange = await ev('(()=>{ __lwLab.replayClearRange(); const s=__lwLab.replayState(); return { on:s.rangeOn, start:s.rangeStart, end:s.rangeEnd, total:s.total, boxHidden:document.getElementById("lab-replay-range").hidden, chk:document.getElementById("lab-replay-range-on").checked }; })()');
+  check('預設未開啟手動區間（維持整段回放）', defRange.on === false && defRange.start === 0 && defRange.end === defRange.total - 1 && defRange.boxHidden === true && defRange.chk === false, JSON.stringify(defRange));
+
+  await ev('__lwLab.replaySetRange(40, 60)');
+  const rng = await ev('(()=>{ const s=__lwLab.replayState(); return { on:s.rangeOn, start:s.rangeStart, end:s.rangeEnd, boxHidden:document.getElementById("lab-replay-range").hidden, chk:document.getElementById("lab-replay-range-on").checked, inS:document.getElementById("lab-replay-range-start").value, inE:document.getElementById("lab-replay-range-end").value }; })()');
+  check('設定區間後控制項同步（勾選、起訖輸入框為 1-based）', rng.on === true && rng.start === 40 && rng.end === 60 && rng.boxHidden === false && rng.chk === true && rng.inS === '41' && rng.inE === '61', JSON.stringify(rng));
+
+  await ev('__lwLab.replaySetIndex(0)');
+  const clampLow = await ev('({ rs:__lwLab.replayState(), vis:__lwLab.visibleCandles().length, main:__lwLab.series.main.data().length })');
+  check('游標不會離開區間起點（設定 0 會被夾到起點）', clampLow.rs.active === true && clampLow.rs.index === 40, JSON.stringify(clampLow));
+  check('起點之前的 K 線照常顯示（只限制播放範圍，不裁切畫面）', clampLow.vis === 41 && clampLow.main === 41, JSON.stringify(clampLow));
+
+  await ev('__lwLab.replaySetIndex(999999)');
+  const clampHigh = await ev('__lwLab.replayState()');
+  check('游標不會超過區間終點', clampHigh.index === 60, JSON.stringify(clampHigh));
+
+  await ev('__lwLab.replayPlay()');
+  const playStart = await ev('__lwLab.replayState()');
+  check('游標停在終點時按播放會從區間起點重新開始', playStart.playing === true && playStart.index >= 40 && playStart.index <= 45, JSON.stringify(playStart));
+  for (let i = 0; i < 80; i++) { await delay(300); const s = await ev('__lwLab.replayState()'); if (!s.playing) break; }
+  const playEnd = await ev('__lwLab.replayState()');
+  check('播到區間終點會自動暫停', playEnd.playing === false && playEnd.index === 60, JSON.stringify(playEnd));
+
+  await ev('__lwLab.replayClearRange()');
+  await ev('__lwLab.replaySetIndex(30)');
+  await clickBtn('lab-replay-range-set-start');
+  const setStart = await ev('__lwLab.replayState()');
+  check('「設為起點」把目前位置設為區間起點（終點維持整段末端）', setStart.rangeOn === true && setStart.rangeStart === 30 && setStart.rangeEnd === setStart.total - 1, JSON.stringify(setStart));
+  await ev('__lwLab.replaySetIndex(50)');
+  await clickBtn('lab-replay-range-set-end');
+  const setEnd = await ev('__lwLab.replayState()');
+  check('「設為終點」把目前位置設為區間終點（起點維持不變）', setEnd.rangeStart === 30 && setEnd.rangeEnd === 50, JSON.stringify(setEnd));
+
+  await ev('(()=>{ const s=document.getElementById("lab-replay-range-start"); s.value="20"; s.dispatchEvent(new Event("change",{bubbles:true})); const e=document.getElementById("lab-replay-range-end"); e.value="45"; e.dispatchEvent(new Event("change",{bubbles:true})); })()');
+  const typed = await ev('__lwLab.replayState()');
+  check('直接輸入起訖根數會套用（1-based）', typed.rangeStart === 19 && typed.rangeEnd === 44, JSON.stringify(typed));
+
+  await clickBtn('lab-replay-range-clear');
+  const cleared = await ev('(()=>{ const s=__lwLab.replayState(); return { on:s.rangeOn, start:s.rangeStart, end:s.rangeEnd, total:s.total, chk:document.getElementById("lab-replay-range-on").checked, boxHidden:document.getElementById("lab-replay-range").hidden }; })()');
+  check('「清除區間」回到整段回放', cleared.on === false && cleared.start === 0 && cleared.end === cleared.total - 1 && cleared.chk === false && cleared.boxHidden === true, JSON.stringify(cleared));
+
+  await ev('__lwLab.replayReset()');
+
   check('無 runtime 例外', errs.length === 0, errs.slice(0,3).join(' ;; ').slice(0, 300));
 } catch (e) { console.log('TEST ERROR', e && e.stack || e); out.push(['FAIL','exception',String(e)]); }
 finally {
