@@ -824,6 +824,7 @@
       rebuildSubPanes();
     }
     updateIndicatorUI();
+    refreshTreePanel();
   }
   function setIndicatorPanel(open) {
     state.indPanelOpen = !!open;
@@ -884,6 +885,7 @@
   function closeDrawers(except) {
     if (except !== 'news' && state.news.open) closeNews();
     if (except !== 'agent' && state.agent.open) closeAgent();
+    if (except !== 'tree' && treeState.open) closeTree();
   }
   function relTime(iso) {
     var t = Date.parse(iso);
@@ -1856,7 +1858,7 @@
     var cx = pt.x - m.rect.left, cy = pt.y - m.rect.top;
     var best = null, bestD = 6;
     draw.marks.forEach(function (mark) {
-      if (!mark || !ALERTABLE_TOOLS[mark.tool]) return;
+      if (!mark || !ALERTABLE_TOOLS[mark.tool] || drawIsHidden(mark.id)) return;
       markSegmentsPx(mark).forEach(function (s) {
         var d = alertPointSegDist(cx, cy, s.x1, s.y1, s.x2, s.y2);
         if (d < bestD) { bestD = d; best = mark; }
@@ -2391,8 +2393,9 @@
   function drawToolDef(id) { for (var i = 0; i < DRAW_TOOLS.length; i++) if (DRAW_TOOLS[i].id === id) return DRAW_TOOLS[i]; return null; }
   function drawStoreKey() { return state.market + ':' + state.symbol + ':' + state.interval; }
   function drawStorageKey() { return LS_DRAWINGS + (draw.key || drawStoreKey()); }
-  function drawSave() { try { localStorage.setItem(drawStorageKey(), JSON.stringify({ marks: draw.marks.slice(0, DRAW_MAX_MARKS) })); } catch (e) {} }
+  function drawSave() { try { localStorage.setItem(drawStorageKey(), JSON.stringify({ marks: draw.marks.slice(0, DRAW_MAX_MARKS) })); } catch (e) {} refreshTreePanel(); }
   function drawLoad() {
+    drawHiddenLoad();
     draw.marks = []; draw.selectedId = null; draw.draft = []; draw.drag = null; draw.hover = null;
     try {
       var raw = JSON.parse(localStorage.getItem(LS_DRAWINGS + draw.key) || 'null');
@@ -2621,8 +2624,8 @@
     }
 
     var selId = draw.selectedId;
-    draw.marks.forEach(function (mark) { if (mark.id !== selId) drawMark(mark, false, false); });
-    if (selId) { var selMark = drawMarkBy(selId); if (selMark) drawMark(selMark, false, true); }
+    draw.marks.forEach(function (mark) { if (mark.id !== selId && !drawIsHidden(mark.id)) drawMark(mark, false, false); });
+    if (selId) { var selMark = drawMarkBy(selId); if (selMark && !drawIsHidden(selId)) drawMark(selMark, false, true); }
     if (draw.tool) {
       var def = drawToolDef(draw.tool);
       if (def) {
@@ -2872,6 +2875,58 @@
     if (removed) { draw.selectedId = null; drawSave(); drawUpdateUI(); renderDrawings(); }
     return removed;
   }
+  // ---------- 依圖層刪除畫線 ----------
+  // 只動「手動畫的線」：智能體結構線（id 以 agent- 開頭）不納入，避免誤刪分析結果；
+  // 要清智能體線請用右鍵選單既有的「清除智能體畫線」。
+  // 圖層 = DRAW_GROUPS 的三組（線條／通道／矩形與測量），細項 = DRAW_TOOLS 的各工具。
+  function manualMarks() { return draw.marks.filter(function (m) { return m && !isAgentMark(m) && !!drawToolDef(m.tool); }); }
+  function drawLayerCounts() {
+    var counts = { total: 0, groups: {}, tools: {} };
+    manualMarks().forEach(function (m) {
+      var def = drawToolDef(m.tool); if (!def) return;
+      counts.total++;
+      counts.groups[def.group] = (counts.groups[def.group] || 0) + 1;
+      counts.tools[def.id] = (counts.tools[def.id] || 0) + 1;
+    });
+    return counts;
+  }
+  // 刪除符合條件的手動畫線；回傳實際刪掉的筆數（0 表示沒動到任何東西，不重繪也不寫檔）。
+  function drawClearWhere(pred) {
+    var before = draw.marks.length;
+    draw.marks = draw.marks.filter(function (m) {
+      if (!m || isAgentMark(m)) return true;
+      var def = drawToolDef(m.tool); if (!def) return true;
+      return !pred(def);
+    });
+    var removed = before - draw.marks.length;
+    if (removed) {
+      // 被刪掉的線可能正是選取中／游標下／拖曳中的那條 → 全部收回，避免殘留指向不存在的 id
+      if (draw.selectedId && !drawMarkBy(draw.selectedId)) draw.selectedId = null;
+      draw.hover = null; draw.alertTarget = null; draw.drag = null;
+      drawSave(); drawUpdateUI(); renderDrawings();
+    }
+    return removed;
+  }
+  function drawClearByGroup(groupId) { return drawClearWhere(function (def) { return def.group === groupId; }); }
+  function drawClearByTool(toolId) { return drawClearWhere(function (def) { return def.id === toolId; }); }
+  function ctxLayerRows() {
+    var counts = drawLayerCounts();
+    if (!counts.total) return [{ type: 'item', label: '目前沒有手動畫線', disabled: true }];
+    var rows = [];
+    DRAW_GROUPS.forEach(function (g) {
+      var n = counts.groups[g[0]] || 0;
+      rows.push({ type: 'subtitle', text: g[1] });
+      rows.push({ type: 'item', id: 'lab-ctx-layer-' + g[0], label: '刪除整個圖層（' + n + ' 筆）', disabled: !n, action: function () { drawClearByGroup(g[0]); } });
+      DRAW_TOOLS.forEach(function (def) {
+        if (def.group !== g[0]) return;
+        var t = counts.tools[def.id] || 0;
+        if (!t) return;
+        rows.push({ type: 'item', id: 'lab-ctx-tool-' + def.id, label: '\u3000只刪「' + def.label + '」（' + t + ' 筆）', action: function () { drawClearByTool(def.id); } });
+      });
+    });
+    return rows;
+  }
+
   // 套用結構線：每次重畫都先清掉舊的智能體線，避免重複疊圖
   function applyStructureDrawings(snapshot) {
     if (!snapshot || !snapshot.structure) return { ok: false, count: 0, message: '目前資料不足以做結構化分析（需要至少 30 根 K 線）。' };
@@ -2938,6 +2993,7 @@
       { type: 'item', icon: '⏱', label: 'K 線回放', sub: replayRows },
       { type: 'item', icon: '🔔', label: '畫線轉價格警示', sub: alertRows },
       { type: 'sep' },
+      { type: 'item', id: 'lab-ctx-clear-layer', icon: '🗑', label: '依圖層刪除畫線', sub: ctxLayerRows },
       { type: 'item', id: 'lab-ctx-clear-ind', icon: '⌫', label: '清除指標', disabled: !hasActiveIndicators(), action: function () { clearChartIndicators(); } },
       { type: 'item', id: 'lab-ctx-clear-draw', icon: '⌫', label: '清除繪圖', disabled: !hasDrawingsToClear(), action: function () { drawClearAll(); } },
       { type: 'item', id: 'lab-ctx-clear-agent-draw', icon: '⌫', label: '清除智能體畫線', disabled: !agentMarkCount(), action: function () { clearAgentDrawings(); } },
@@ -3243,6 +3299,7 @@
     bindEvents();
     initAgentPanel();
     buildAgentChips();
+    initTreePanel();
     syncDrawerGeometry();
     renderMeta();
     if (state.symbol) {
@@ -3259,6 +3316,316 @@
     }
   }
 
+  // ---------- 物件樹與數據視窗 ----------
+  // 物件樹：標的 + 畫線 + 指標，工具列只做「顯示切換」與「刪除」。
+  // 數據視窗：跟著十字游標，顯示游標所在 K 線的 OHLCV 與各指標當根數值（純事實數字，不含任何評級或價位建議）。
+  // 指標 entries 本身沒有顯示名稱欄位，故以「指標組 id → 各線名稱」對照；未登記者退回「#n」。
+  var SERIES_NAMES = {
+    ema: ['EMA 20', 'EMA 60'],
+    sma: ['SMA 20', 'SMA 60'],
+    wma: ['WMA 20'],
+    hma: ['HMA 20'],
+    vwma: ['VWMA 20'],
+    alma: ['ALMA 20'],
+    bb: ['BOLL 上軌', 'BOLL 中軌', 'BOLL 下軌'],
+    tv_bb_channel: ['布林通道 上軌', '布林通道 中軌', '布林通道 下軌'],
+    vwap: ['VWAP'],
+    supertrend: ['Supertrend 多頭', 'Supertrend 空頭'],
+    ema_scalper: ['EMA 20（穿越標記）'],
+    tv_ma_rain: ['SMA 7', 'SMA 30', 'SMA 60', 'SMA 90', 'SMA 138', 'EMA 20'],
+    tv_ma_7_21: ['SMA 7', 'SMA 21'],
+    tv_avg_cost: ['即時平均成本'],
+    kc: ['Keltner 上軌', 'Keltner 中軌', 'Keltner 下軌'],
+    donchian: ['Donchian 上軌', 'Donchian 中軌', 'Donchian 下軌'],
+    sar: ['Parabolic SAR'],
+    linreg_channel: ['回歸通道 上軌', '回歸通道 中軌', '回歸通道 下軌'],
+    tv_trend_channel: ['趨勢通道 上軌', '趨勢通道 中軌', '趨勢通道 下軌'],
+    tv_momentum_range: ['動能區間 上緣', '動能區間 中線', '動能區間 下緣', '動能區間 POC'],
+    tv_fib_retracement: ['斐波回測 0%', '斐波回測 23.6%', '斐波回測 38.2%', '斐波回測 50%', '斐波回測 61.8%', '斐波回測 78.6%', '斐波回測 100%'],
+    tv_fib_extension: ['斐波擴展 0%', '斐波擴展 61.8%', '斐波擴展 100%', '斐波擴展 127.2%', '斐波擴展 161.8%', '斐波擴展 261.8%', '斐波擴展 423.6%'],
+    tv_box_pattern: ['亞洲時段 高', '亞洲時段 中', '亞洲時段 低'],
+    tv_breakout_channel: ['突破通道 上緣', '突破通道 中線', '突破通道 下緣'],
+    tv_martingale: ['馬丁格爾平均成本'],
+    volume_profile: ['成交量分佈 POC', '成交量分佈 VAH', '成交量分佈 VAL'],
+    range_extremes: ['區間高點', '區間低點'],
+    tv_coil: ['Coil 天花板', 'Coil 地板'],
+    btc_dfv: ['BTC_DFV 底部', 'BTC_DFV 成本', 'BTC_DFV 上緣', 'BTC_DFV 下緣'],
+    volume: ['成交量'],
+    rsi: ['RSI(14)'],
+    macd: ['MACD 柱', 'DIF', 'DEA'],
+    tv_macd: ['MACD 柱', 'MACD 線', '訊號線'],
+    kdj: ['K', 'D', 'J'],
+    tv_kdj: ['K', 'D', 'J'],
+    stoch: ['%K', '%D'],
+    dmi: ['+DI', '-DI', 'ADX'],
+    atr: ['ATR(14)'],
+    obv: ['OBV', 'OBV EMA20'],
+    mfi: ['MFI(14)'],
+    cci: ['CCI(20)'],
+    wpr: ['Williams %R(14)'],
+    roc: ['ROC(14)'],
+    mom: ['Momentum(10)'],
+    tsi: ['TSI(13,25)'],
+    ma_deviation: ['均線偏離度'],
+    session_volume_cum: ['時段成交量累計'],
+    tv_volume24h: ['24小時成交量'],
+    tv_cvd: ['CVD'],
+    tv_open_interest: ['未平倉合約（代理）'],
+    tv_rsi_div: ['RSI(14)', 'RSI 多頭背離', 'RSI 空頭背離']
+  };
+  var LS_DRAW_HIDDEN = 'lw-lab:draw-hidden-v1:';
+  // open：抽屜是否展開；sections：兩個區塊是否展開；hidden：被隱藏的畫線 id；time：十字游標所在 K 線時間；
+  // indTouched：曾從物件樹關掉、仍要列出的指標（讓使用者能從物件樹再開回來）。
+  var treeState = { open: false, sections: { objects: true, data: true }, hidden: {}, time: null, bound: false, indTouched: {} };
+
+  function treeEl(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; return e; }
+
+  // ---- 畫線的顯示／隱藏（與刪除分開：隱藏只是不畫、不給點選，資料仍在） ----
+  function drawHiddenKey() { return LS_DRAW_HIDDEN + (draw.key || drawStoreKey()); }
+  function drawHiddenLoad() {
+    treeState.hidden = {};
+    try {
+      var raw = JSON.parse(localStorage.getItem(drawHiddenKey()) || 'null');
+      if (raw && Array.isArray(raw.ids)) raw.ids.forEach(function (id) { if (id) treeState.hidden[String(id)] = true; });
+    } catch (e) {}
+  }
+  function drawHiddenSave() {
+    try {
+      var ids = Object.keys(treeState.hidden).filter(function (id) { return treeState.hidden[id] && !!drawMarkBy(id); });
+      localStorage.setItem(drawHiddenKey(), JSON.stringify({ ids: ids }));
+    } catch (e) {}
+  }
+  function drawIsHidden(id) { return !!(id && treeState.hidden[id]); }
+  function drawSetHidden(id, hidden) {
+    if (!id || !drawMarkBy(id)) return false;
+    if (hidden) treeState.hidden[id] = true; else delete treeState.hidden[id];
+    if (hidden && draw.selectedId === id) draw.selectedId = null;
+    drawHiddenSave(); renderDrawings(); refreshTreePanel();
+    return true;
+  }
+  function drawSetAllHidden(hidden) {
+    draw.marks.forEach(function (m) { if (!m || !m.id) return; if (hidden) treeState.hidden[m.id] = true; else delete treeState.hidden[m.id]; });
+    if (hidden) draw.selectedId = null;
+    drawHiddenSave(); renderDrawings(); refreshTreePanel();
+  }
+  function drawDeleteById(id) {
+    if (!id || !drawMarkBy(id)) return 0;
+    draw.marks = draw.marks.filter(function (m) { return m.id !== id; });
+    delete treeState.hidden[id];
+    if (draw.selectedId === id) draw.selectedId = null;
+    if (draw.alertTarget && draw.alertTarget.id === id) draw.alertTarget = null;
+    draw.hover = null; draw.drag = null;
+    drawSave(); drawUpdateUI(); renderDrawings();
+    return 1;
+  }
+
+  // ---- 物件樹資料模型（畫面與自動化驗證共用同一份） ----
+  function treeMarkLabel(mark) {
+    var def = drawToolDef(mark.tool);
+    var name = def ? def.label : '畫線';
+    if (isAgentMark(mark)) name = '智能體 ' + name;
+    var p = mark.start && Number.isFinite(Number(mark.start.price)) ? Number(mark.start.price) : null;
+    return p == null ? name : name + ' ' + fmtNumber(p, pricePrecision(p));
+  }
+  function treeGroupLabel(groupId) {
+    for (var i = 0; i < DRAW_GROUPS.length; i++) if (DRAW_GROUPS[i][0] === groupId) return DRAW_GROUPS[i][1];
+    return '';
+  }
+  function treeObjectRows() {
+    var rows = [], m = state.meta;
+    var symName = m ? ((m.name && m.name !== m.symbol ? m.name + ' ' : '') + m.symbol) : (state.symbol || '尚未載入');
+    rows.push({ kind: 'symbol', label: symName, sub: (INTERVAL_LABEL[state.interval] || state.interval) + ' · ' + state.candles.length + ' 根' });
+    draw.marks.forEach(function (mark) {
+      if (!mark || !mark.id) return;
+      var def = drawToolDef(mark.tool);
+      rows.push({ kind: 'drawing', id: mark.id, tool: mark.tool, agent: isAgentMark(mark), label: treeMarkLabel(mark), sub: def ? treeGroupLabel(def.group) : '', hidden: drawIsHidden(mark.id), selected: draw.selectedId === mark.id });
+    });
+    OVERLAYS.forEach(function (d) { if (state.show[d.id] || treeState.indTouched[d.id]) rows.push({ kind: 'indicator', scope: 'overlay', id: d.id, label: d.label, on: !!state.show[d.id] }); });
+    SUBS.forEach(function (d) { if (state.show[d.id] || treeState.indTouched[d.id]) rows.push({ kind: 'indicator', scope: 'sub', id: d.id, label: d.label, on: !!state.show[d.id] }); });
+    return rows;
+  }
+  function treeIconButton(cls, glyph, title, onClick) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'lab-tree-icon ' + cls;
+    b.setAttribute('aria-label', title); b.title = title; b.textContent = glyph;
+    b.addEventListener('click', function (e) { e.stopPropagation(); onClick(); });
+    return b;
+  }
+  function renderTreeObjects(host) {
+    if (!host) return;
+    host.textContent = '';
+    var rows = treeObjectRows();
+    var groups = [['symbol', '標的'], ['drawing', '畫線'], ['indicator', '指標']];
+    groups.forEach(function (g) {
+      var list = rows.filter(function (r) { return r.kind === g[0]; });
+      var box = treeEl('div', 'lab-tree-group');
+      box.appendChild(treeEl('div', 'lab-tree-group-title', g[1] + '（' + list.length + '）'));
+      if (!list.length) box.appendChild(treeEl('div', 'lab-tree-empty', g[0] === 'drawing' ? '目前沒有畫線' : '目前沒有指標'));
+      list.forEach(function (r) {
+        var row = treeEl('div', 'lab-tree-row' + (r.kind === 'drawing' ? ' pick' : '') + (r.hidden || (r.kind === 'indicator' && !r.on) ? ' off' : '') + (r.selected ? ' sel' : ''));
+        row.appendChild(treeEl('span', 'lab-tree-name', r.label));
+        if (r.sub) row.appendChild(treeEl('span', 'lab-tree-sub', r.sub));
+        if (r.kind === 'drawing') {
+          row.setAttribute('data-draw-id', r.id);
+          row.addEventListener('click', function () { draw.selectedId = r.id; drawUpdateUI(); renderDrawings(); refreshTreePanel(); });
+          row.appendChild(treeIconButton('eye', r.hidden ? '\uD83D\uDEAB' : '\uD83D\uDC41', r.hidden ? '顯示這條畫線' : '隱藏這條畫線', function () { drawSetHidden(r.id, !r.hidden); }));
+          row.appendChild(treeIconButton('del', '\uD83D\uDDD1', '刪除這條畫線', function () { drawDeleteById(r.id); }));
+        } else if (r.kind === 'indicator') {
+          row.setAttribute('data-ind-id', r.id);
+          row.appendChild(treeIconButton('eye', r.on ? '\uD83D\uDC41' : '\uD83D\uDEAB', r.on ? '關閉這個指標' : '重新開啟這個指標', function () {
+            treeState.indTouched[r.id] = true;
+            setIndicator(r.id, !r.on);
+            if (state.show[r.id]) delete treeState.indTouched[r.id];
+            refreshTreePanel();
+          }));
+        }
+        box.appendChild(row);
+      });
+      host.appendChild(box);
+    });
+    host.appendChild(treeEl('div', 'lab-tree-hint', '關閉的指標仍會列在這裡，可按眼睛圖示再開回來；完全移除請用上方「指標」面板。'));
+  }
+
+  // ---- 數據視窗資料模型 ----
+  function dataWindowModel() {
+    var list = state.candles;
+    if (!list.length) return { ok: false, reason: '尚未載入 K 線資料', rows: [], groups: [] };
+    var idx = treeState.time == null ? list.length - 1 : drawCandleIndex(treeState.time);
+    if (idx < 0) return { ok: false, reason: '游標所在位置沒有 K 線資料', rows: [], groups: [] };
+    var c = list[idx], prec = pricePrecision(list[list.length - 1].close), ind = state.indicators;
+    var rows = [
+      ['開', fmtNumber(c.open, prec)],
+      ['高', fmtNumber(c.high, prec)],
+      ['低', fmtNumber(c.low, prec)],
+      ['收', fmtNumber(c.close, prec)],
+      ['量', c.volume == null ? '—' : fmtNumber(c.volume, 0)]
+    ];
+    var prev = idx > 0 ? list[idx - 1].close : null;
+    if (prev != null && Number.isFinite(prev) && prev !== 0) {
+      var chg = c.close - prev;
+      rows.push(['漲跌', (chg > 0 ? '+' : '') + fmtNumber(chg, prec)]);
+      rows.push(['漲跌幅', (chg > 0 ? '+' : '') + (chg / prev * 100).toFixed(2) + '%']);
+    }
+    var groups = [];
+    function collect(def, entries) {
+      if (!state.show[def.id] || !entries || !entries.length) return;
+      var names = SERIES_NAMES[def.id] || [], out = [];
+      entries.forEach(function (e, i) {
+        var val = null;
+        try {
+          if (e.kind === 'volume') val = c.volume;
+          else if (e.values && ind) { var arr = e.values(ind); val = arr ? arr[idx] : null; }
+        } catch (err) { val = null; }
+        var num = Number(val);
+        var text = (val == null || !Number.isFinite(num)) ? '—' : fmtNumber(num, e.kind === 'volume' ? 0 : 2);
+        out.push([names[i] || (def.label + ' #' + (i + 1)), text]);
+      });
+      groups.push({ id: def.id, label: def.label, rows: out });
+    }
+    overlayEntries.forEach(function (g) {
+      var def = null;
+      for (var i = 0; i < OVERLAYS.length; i++) if (OVERLAYS[i].id === g.id) { def = OVERLAYS[i]; break; }
+      if (def) collect(def, g.entries);
+    });
+    SUBS.forEach(function (def) { if (subEntries[def.id]) collect(def, subEntries[def.id]); });
+    return {
+      ok: true, time: c.time, index: idx, symbol: (state.meta && state.meta.symbol) || state.symbol || '',
+      timeText: fmtDay(c.time) + ' ' + fmtClock(c.time), rows: rows, groups: groups
+    };
+  }
+  function renderDataWindow(host) {
+    if (!host) return;
+    host.textContent = '';
+    var m = dataWindowModel();
+    if (!m.ok) { host.appendChild(treeEl('div', 'lab-tree-empty', m.reason)); return; }
+    var head = treeEl('div', 'lab-dw-head');
+    head.appendChild(treeEl('span', 'lab-dw-sym', m.symbol));
+    head.appendChild(treeEl('span', 'lab-dw-time', m.timeText));
+    host.appendChild(head);
+    function grid(pairs) {
+      var g = treeEl('div', 'lab-dw-grid');
+      pairs.forEach(function (p) { g.appendChild(treeEl('span', 'lab-dw-k', p[0])); g.appendChild(treeEl('span', 'lab-dw-v', p[1])); });
+      return g;
+    }
+    host.appendChild(grid(m.rows));
+    m.groups.forEach(function (grp) {
+      host.appendChild(treeEl('div', 'lab-dw-group', grp.label));
+      host.appendChild(grid(grp.rows));
+    });
+  }
+
+  // ---- 抽屜開合 ----
+  function treeSyncDom() {
+    var panel = $('lab-tree-panel');
+    if (panel) panel.hidden = !treeState.open;
+    var ob = $('lab-tree-objects-body'), dw = $('lab-tree-data-body');
+    if (ob) ob.hidden = !treeState.sections.objects;
+    if (dw) dw.hidden = !treeState.sections.data;
+    var oHead = $('lab-tree-objects-head'), dHead = $('lab-tree-data-head');
+    if (oHead) oHead.setAttribute('aria-expanded', treeState.sections.objects ? 'true' : 'false');
+    if (dHead) dHead.setAttribute('aria-expanded', treeState.sections.data ? 'true' : 'false');
+    var tBtn = $('lab-tree-toggle'), dBtn = $('lab-data-toggle');
+    if (tBtn) tBtn.setAttribute('aria-expanded', treeState.open && treeState.sections.objects ? 'true' : 'false');
+    if (dBtn) dBtn.setAttribute('aria-expanded', treeState.open && treeState.sections.data ? 'true' : 'false');
+  }
+  function refreshTreePanel() {
+    if (!treeState.open) return;
+    // 標的與週期已經顯示在「標的」那一列，抽屜標題不再重複，避免標題被擠成兩行。
+    if (treeState.sections.objects) renderTreeObjects($('lab-tree-objects-body'));
+    if (treeState.sections.data) renderDataWindow($('lab-tree-data-body'));
+  }
+  function setTreeSection(which, open) {
+    treeState.sections[which] = !!open;
+    treeState.open = treeState.sections.objects || treeState.sections.data;
+    treeSyncDom();
+    if (treeState.open) { syncDrawerGeometry(); refreshTreePanel(); }
+  }
+  function toggleTreeButton(which) {
+    if (!treeState.open) {
+      if (state.indPanelOpen) setIndicatorPanel(false);
+      closeDrawers('tree');
+      // 任一顆按鈕都把抽屜打開並展開兩個區塊，再把對應區塊捲到可視範圍；
+      // 抽屜已開時，按鈕只切換自己那一個區塊的收合。
+      treeState.sections.objects = true;
+      treeState.sections.data = true;
+      treeState.open = true;
+      treeSyncDom(); syncDrawerGeometry(); refreshTreePanel();
+      var sec = which === 'data' ? $('lab-tree-data') : $('lab-tree-objects');
+      if (sec && sec.scrollIntoView) { try { sec.scrollIntoView({ block: 'nearest' }); } catch (e) {} }
+      return;
+    }
+    setTreeSection(which, !treeState.sections[which]);
+  }
+  function closeTree() { treeState.open = false; treeSyncDom(); }
+  function initTreePanel() {
+    var tBtn = $('lab-tree-toggle'), dBtn = $('lab-data-toggle'), closeBtn = $('lab-tree-close');
+    if (tBtn) tBtn.addEventListener('click', function () { toggleTreeButton('objects'); });
+    if (dBtn) dBtn.addEventListener('click', function () { toggleTreeButton('data'); });
+    if (closeBtn) closeBtn.addEventListener('click', function () { closeTree(); });
+    var oHead = $('lab-tree-objects-head'), dHead = $('lab-tree-data-head');
+    if (oHead) oHead.addEventListener('click', function () { setTreeSection('objects', !treeState.sections.objects); });
+    if (dHead) dHead.addEventListener('click', function () { setTreeSection('data', !treeState.sections.data); });
+    var showAll = $('lab-tree-show-all'), hideAll = $('lab-tree-hide-all');
+    if (showAll) showAll.addEventListener('click', function () { drawSetAllHidden(false); });
+    if (hideAll) hideAll.addEventListener('click', function () { drawSetAllHidden(true); });
+    if (chart && !treeState.bound) {
+      try {
+        chart.subscribeCrosshairMove(function (param) {
+          var t = param && param.time != null ? Number(param.time) : null;
+          if (!Number.isFinite(t)) return; // 游標離開圖表時保留最後一根，避免面板跳動
+          treeState.time = t;
+          if (treeState.open && treeState.sections.data) renderDataWindow($('lab-tree-data-body'));
+        });
+        treeState.bound = true;
+      } catch (e) {}
+    }
+    treeSyncDom();
+  }
+  // renderMeta 是載入完成與即時更新都會走的出口，借它把物件樹／數據視窗一起刷新。
+  (function () {
+    var origRenderMeta = renderMeta;
+    renderMeta = function () { origRenderMeta.apply(null, arguments); refreshTreePanel(); };
+  })();
   // 供除錯與自動化驗證使用（不影響 UI 行為）
   window.__lwLab = {
     state: state,
@@ -3308,6 +3675,14 @@
     renderDrawings: renderDrawings,
     overlays: function () { var m = {}; overlayEntries.forEach(function (g) { m[g.id] = g.entries.map(function (e) { return e.s; }); }); return m; },
     subs: function () { var m = {}; Object.keys(subEntries).forEach(function (id) { m[id] = subEntries[id].map(function (e) { return e.s; }); }); return m; },
+    treeState: function () { return { open: treeState.open, sections: { objects: treeState.sections.objects, data: treeState.sections.data }, hidden: Object.keys(treeState.hidden).filter(function (id) { return treeState.hidden[id]; }), time: treeState.time }; },
+    treeRows: treeObjectRows,
+    dataWindow: dataWindowModel,
+    toggleTree: toggleTreeButton,
+    closeTree: closeTree,
+    drawSetHidden: drawSetHidden,
+    drawSetAllHidden: drawSetAllHidden,
+    drawDeleteById: drawDeleteById,
     openBrowse: openBrowse,
     closeBrowse: closeBrowse,
     loadPopular: loadPopular,

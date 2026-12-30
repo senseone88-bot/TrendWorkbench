@@ -327,6 +327,39 @@
   .lab-ctx-label { flex: 1 1 auto; }
   .lab-ctx-arrow { flex: none; opacity: .7; font-size: 12px; }
   .lab-ctx-sub .lab-ctx-item { padding: 6px 8px; }
+  /* ---- 物件樹／數據視窗抽屜 ---- */
+  .lab-tree-btn { color: var(--primary); border-color: rgba(82, 229, 255, .45); background: rgba(82, 229, 255, .1); }
+  .lab-tree-btn:hover { background: rgba(82, 229, 255, .18); border-color: var(--primary-bright); color: var(--primary-bright); }
+  .lab-tree-btn[aria-expanded="true"] { background: var(--active-bg); border-color: var(--primary-bright); color: var(--primary-bright); box-shadow: inset 0 0 0 1px var(--active-ring); }
+  #lab-tree-panel { width: min(340px, calc(100vw - 28px)); }
+  .lab-tree-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  .lab-tree-sec { border-bottom: 1px solid rgba(143, 168, 198, .14); }
+  .lab-tree-sec-head { appearance: none; display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 12px; border: 0; background: #0f1b2f; color: var(--text); font: inherit; font-size: 12.5px; font-weight: 700; text-align: left; cursor: pointer; }
+  .lab-tree-sec-head::before { content: '\25BE'; color: var(--muted); font-size: 11px; }
+  .lab-tree-sec-head[aria-expanded="false"]::before { content: '\25B8'; }
+  .lab-tree-body { padding: 6px 8px 10px; }
+  .lab-tree-body[hidden] { display: none; }
+  .lab-tree-group { margin-bottom: 8px; }
+  .lab-tree-group-title { padding: 4px 4px 3px; font-size: 11px; font-weight: 700; color: var(--muted); }
+  .lab-tree-row { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: 5px; }
+  .lab-tree-row:hover { background: rgba(82, 229, 255, .08); }
+  .lab-tree-row.pick { cursor: pointer; }
+  .lab-tree-row.sel { background: var(--active-bg); }
+  .lab-tree-row.off .lab-tree-name { opacity: .45; text-decoration: line-through; }
+  .lab-tree-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text); }
+  .lab-tree-sub { flex: none; font-size: 11px; color: var(--dim); }
+  .lab-tree-icon { appearance: none; flex: none; width: 22px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--muted); font-size: 12px; line-height: 1; cursor: pointer; }
+  .lab-tree-icon:hover { color: var(--text); border-color: var(--border-strong); background: rgba(127, 145, 175, .12); }
+  .lab-tree-icon.del:hover { color: var(--err); border-color: rgba(239, 107, 118, .5); }
+  .lab-tree-empty { padding: 6px 4px; font-size: 12px; color: var(--dim); }
+  .lab-tree-hint { padding: 4px 4px 0; font-size: 11px; color: var(--dim); }
+  .lab-dw-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 2px 4px 6px; }
+  .lab-dw-sym { font-size: 12.5px; font-weight: 700; color: var(--text); }
+  .lab-dw-time { font-size: 11px; color: var(--muted); }
+  .lab-dw-grid { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 0 4px; }
+  .lab-dw-k { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lab-dw-v { font-size: 12px; color: var(--text); font-family: Consolas, "Courier New", monospace; text-align: right; }
+  .lab-dw-group { margin: 8px 0 3px; padding-top: 6px; border-top: 1px solid rgba(143, 168, 198, .12); font-size: 11px; font-weight: 700; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -360,6 +393,9 @@
       <button class="lab-btn lab-ind-btn" type="button" id="lab-ind-toggle" aria-expanded="false" aria-controls="lab-ind-panel">指標 <span id="lab-ind-count"></span></button>
       <button class="lab-btn lab-news-btn" type="button" id="lab-news-toggle" aria-expanded="false" aria-controls="lab-news-panel">新聞</button>
       <button class="lab-btn lab-agent-btn" type="button" id="lab-agent-toggle" aria-expanded="false" aria-controls="lab-agent-panel">智能體</button>
+      <button class="lab-btn lab-tree-btn" type="button" id="lab-tree-toggle" aria-expanded="false" aria-controls="lab-tree-panel">物件樹</button>
+      <button class="lab-btn lab-tree-btn" type="button" id="lab-data-toggle" aria-expanded="false" aria-controls="lab-tree-panel">數據視窗</button>
+
       <label class="lab-check"><input type="checkbox" id="lab-live" checked> 即時更新</label>
     </div>
   </form>
@@ -498,6 +534,26 @@
     </div>
   </div>
   <div class="lab-agent-foot" id="lab-agent-foot">本機技術分析模式 · 內容僅供參考，不構成投資建議</div>
+</aside>
+<aside class="lab-drawer" id="lab-tree-panel" hidden aria-label="物件樹與數據視窗">
+  <div class="lab-drawer-head">
+    <div class="lab-drawer-title">物件與數據</div>
+    <div class="lab-drawer-actions">
+      <button type="button" class="lab-btn lab-small" id="lab-tree-show-all" title="顯示全部畫線">全部顯示</button>
+      <button type="button" class="lab-btn lab-small" id="lab-tree-hide-all" title="隱藏全部畫線">全部隱藏</button>
+      <button type="button" class="lab-drawer-close" id="lab-tree-close" aria-label="關閉物件樹與數據視窗">×</button>
+    </div>
+  </div>
+  <div class="lab-tree-scroll">
+    <section class="lab-tree-sec" id="lab-tree-objects">
+      <button type="button" class="lab-tree-sec-head" id="lab-tree-objects-head" aria-expanded="true">物件樹</button>
+      <div class="lab-tree-body" id="lab-tree-objects-body"></div>
+    </section>
+    <section class="lab-tree-sec" id="lab-tree-data">
+      <button type="button" class="lab-tree-sec-head" id="lab-tree-data-head" aria-expanded="true">數據視窗</button>
+      <div class="lab-tree-body" id="lab-tree-data-body"></div>
+    </section>
+  </div>
 </aside>
 <script src="/vendor/lightweight-charts.standalone.production.js"></script>
 <script src="/lw-lab-ind.js"></script>

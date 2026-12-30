@@ -187,7 +187,9 @@ try {
   await rightClick(rc);
   const ctx0 = await ev(`(()=>{ const m=document.getElementById("lab-ctx-menu"); if(!m) return null; const sub=document.getElementById("lab-ctx-sub"); return { hidden:m.hidden, title:m.querySelector(".lab-ctx-title")?.textContent||"", items:[...m.querySelectorAll(".lab-ctx-item")].map(b=>({id:b.id||"", label:b.querySelector(".lab-ctx-label")?.textContent||"", arrow:!!b.querySelector(".lab-ctx-arrow"), haspopup:b.getAttribute("aria-haspopup")||"", icon:b.querySelector(".lab-ctx-ico")?.textContent||"", disabled:b.disabled})), seps:m.querySelectorAll(".lab-ctx-sep").length, subHidden:sub?sub.hidden:null, z:getComputedStyle(m).zIndex }; })()`);
   console.log('CTX0', JSON.stringify(ctx0).slice(0, 800));
-  check('right-click on chart opens context menu with AI 智能體 group + clear items', ctx0 && ctx0.hidden === false && ctx0.title === 'AI 智能體' && ctx0.items.map(i=>i.label).join(',') === '問 AI 智能體...,AI 快速分析,自訂提問,新增畫線,新增指標...,K 線回放,畫線轉價格警示,清除指標,清除繪圖,清除智能體畫線,全部清除' && ctx0.items[1].arrow && ctx0.items[1].haspopup === 'menu' && ctx0.items[2].arrow && ctx0.items[3].arrow && ctx0.items[4].arrow === false && ctx0.items[5].arrow && ctx0.items[6].arrow && ctx0.seps === 2 && ctx0.subHidden === true && ctx0.items[0].icon.length > 0, JSON.stringify(ctx0).slice(0, 300));
+  // 3.11.49 起多了「依圖層刪除畫線」（子選單），位置在「畫線轉價格警示」與「清除指標」之間；
+  // 既有的四個清除項與兩條分隔線維持不變。
+  check('right-click on chart opens context menu with AI 智能體 group + clear items', ctx0 && ctx0.hidden === false && ctx0.title === 'AI 智能體' && ctx0.items.map(i=>i.label).join(',') === '問 AI 智能體...,AI 快速分析,自訂提問,新增畫線,新增指標...,K 線回放,畫線轉價格警示,依圖層刪除畫線,清除指標,清除繪圖,清除智能體畫線,全部清除' && ctx0.items[1].arrow && ctx0.items[1].haspopup === 'menu' && ctx0.items[2].arrow && ctx0.items[3].arrow && ctx0.items[4].arrow === false && ctx0.items[5].arrow && ctx0.items[6].arrow && ctx0.items[7].arrow && ctx0.items[7].haspopup === 'menu' && ctx0.seps === 2 && ctx0.subHidden === true && ctx0.items[0].icon.length > 0, JSON.stringify(ctx0).slice(0, 300));
 
   let c = await menuItemCenter('lab-ctx-menu', 'AI 快速分析');
   await moveTo(c); await delay(200);

@@ -1391,9 +1391,15 @@
   // 主程式把畫線畫在 [data-testid=manual-chart-drawings]，用來驗證「真的有畫出來」
   function mainRenderedMarkStats() {
     var groups = document.querySelectorAll('[data-testid="manual-chart-drawings"] > *');
-    var total = groups.length, geom = 0;
-    Array.prototype.forEach.call(groups, function (g) { if (g.querySelector('line,rect,path')) geom++; });
-    return { total: total, geom: geom };
+    var total = groups.length, geom = 0, agent = 0;
+    Array.prototype.forEach.call(groups, function (g) {
+      // 幾何元素不只 line/rect/path（部分工具畫成 polyline/circle 等），選擇器放寬；
+      // 真正用來判定成功的是「畫出的智能體線數」，避免某一筆換了圖元就整批被誤判失敗。
+      if (g.querySelector('line,rect,path,polyline,polygon,circle,ellipse')) geom++;
+      var did = g.getAttribute('data-drawing-id') || '';
+      if (did.indexOf(AGENT_MARK_PREFIX) === 0) agent++;
+    });
+    return { total: total, geom: geom, agent: agent };
   }
   // 把結構線寫進主程式的畫線儲存；寫完會驗證主程式真的有畫出來，沒有就換下一把候選鍵。
   // 回傳 { ok, count, message, key, marks }；ok=false 表示連候補鍵都沒被主程式採用。
@@ -1427,17 +1433,22 @@
       try { localStorage.setItem(key, JSON.stringify(obj)); } catch (e) { tryNext(); return; }
       var before = mainRenderedMarkStats();
       try { window.dispatchEvent(new Event(DRAWINGS_EVENT)); } catch (e) {}
-      setTimeout(function () {
+      // 主程式重畫不一定在 240ms 內完成（加密貨幣走即時推播、React 重繪較慢），
+      // 原本只等一次就判定失敗，會把正確的鍵誤判成「儲存鍵不一致」並還原。
+      // 改成輪詢：最多約 1.5 秒，確認真的畫出來才算成功。
+      var pollTries = 0, POLL_MAX = 12, POLL_MS = 120;
+      (function poll() {
         var after = mainRenderedMarkStats();
-        if (after.total >= before.total + marks.length && after.geom >= before.geom + marks.length) {
+        if (after.total >= before.total + marks.length && after.agent >= marks.length) {
           done({ ok: true, count: marks.length, message: message, key: key, marks: marks });
           return;
         }
+        if (++pollTries < POLL_MAX) { setTimeout(poll, POLL_MS); return; }
         // 這把鍵不是主程式在讀的那一把 → 還原（原本沒有就刪掉），再試下一把
         try { if (raw == null) localStorage.removeItem(key); else localStorage.setItem(key, raw); } catch (e) {}
         try { window.dispatchEvent(new Event(DRAWINGS_EVENT)); } catch (e) {}
         tryNext();
-      }, 240);
+      })();
     }
     tryNext();
   }
@@ -1590,11 +1601,65 @@
     state.ctxPoint = { x: e.clientX, y: e.clientY };
     ctxOpenAt(e.clientX, e.clientY);
   }
+  // ---------- 未來區段長度（工具列輸入框）----------
+  // 主圖表右側留出的未來空間長度，單位是「可視 K 線根數」的百分比。
+  // app.js（tools/patch_future_space.mjs 注入）讀 localStorage["twFuturePct"]；
+  // 這裡改值後寫回 localStorage 再派 "tw-future-pct" 事件，圖表就會重新計算寬度。
+  var FUTURE_KEY = 'twFuturePct';
+  var FUTURE_MIN = 0, FUTURE_MAX = 80, FUTURE_DEFAULT = 15;
+  function readFuturePct() {
+    var raw = null;
+    try { raw = localStorage.getItem(FUTURE_KEY); } catch (err) {}
+    // 沒設定過時 getItem 回傳 null，而 Number(null) 是 0 → 先擋掉 null 與空字串，否則預設值永遠不會生效。
+    if (raw == null || raw === '') return FUTURE_DEFAULT;
+    var v = Number(raw);
+    return Number.isFinite(v) && v >= FUTURE_MIN && v <= FUTURE_MAX ? v : FUTURE_DEFAULT;
+  }
+  function onFutureChange(e) {
+    var raw = e.target.value === '' ? NaN : Number(e.target.value);
+    var v = Number.isFinite(raw) ? Math.max(FUTURE_MIN, Math.min(FUTURE_MAX, Math.round(raw))) : FUTURE_DEFAULT;
+    try { localStorage.setItem(FUTURE_KEY, String(v)); } catch (err) {}
+    e.target.value = String(v);
+    try { window.dispatchEvent(new CustomEvent('tw-future-pct', { detail: v })); } catch (err) {}
+  }
+  function renderFutureCtl() {
+    var host = document.querySelector('.trading-workspace .chart-toolbar');
+    if (!host) return;
+    var el = host.querySelector('.twe-future-ctl');
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'twe-future-ctl';
+      el.setAttribute('data-testid', 'future-space-control');
+      el.innerHTML = '<label for="twe-future-pct">未來</label>' +
+        '<input id="twe-future-pct" type="number" min="0" max="80" step="1" inputmode="numeric" aria-label="未來區段長度（百分比）">' +
+        '<span class="twe-future-unit">%</span>';
+      el.querySelector('input').addEventListener('change', onFutureChange);
+      host.appendChild(el);
+    }
+    var input = el.querySelector('input');
+    var cur = String(readFuturePct());
+    if (document.activeElement !== input && input.value !== cur) input.value = cur;
+  }
+  function initFutureSpaceControl() {
+    if (window.__twFutureCtl) return;
+    window.__twFutureCtl = true;
+    // 焦點在輸入框時，不要讓主程式的全域快捷鍵（例如 "/" 開搜尋）被數字鍵盤觸發。
+    document.addEventListener('keydown', function (ev) {
+      var t = ev.target;
+      if (t && t.id === 'twe-future-pct') ev.stopPropagation();
+    }, true);
+    renderFutureCtl();
+    var mo = new MutationObserver(function () { renderFutureCtl(); });
+    try { mo.observe(document.body, { childList: true, subtree: true }); }
+    catch (err) { console.warn('[tw] 未來區段控制項：MutationObserver 啟動失敗，改用 5 秒輪詢', err); }
+    window.setInterval(renderFutureCtl, 5000);
+  }
   // ---------- 啟動 ----------
   function boot() {
     ensureUI();
     initConclusionMask();
     initLiveStatus();
+    initFutureSpaceControl();
     applyRedUp();
     initAlertPolling();
     var resizeRaf = 0;

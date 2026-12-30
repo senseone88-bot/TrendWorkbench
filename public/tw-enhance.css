@@ -198,3 +198,10 @@ html.tw-red-up .twe-badge-short { background: rgba(15, 177, 123, .2); color: #2b
 .twe-live-status.muted { color: var(--muted, #8fa3bd); }
 .twe-live-status.warn { color: #e0b341; }
 .twe-live-status.err { color: #e0556a; }
+
+/* 主圖表未來區段長度（工具列輸入框；實際行為見 tw-enhance.js 的 initFutureSpaceControl） */
+.twe-future-ctl { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted, #8fa3bd); white-space: nowrap; }
+.twe-future-ctl label { cursor: pointer; }
+.twe-future-ctl input { width: 58px; padding: 2px 4px; border: 1px solid var(--border, #2a3a55); border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 12px; text-align: right; }
+.twe-future-ctl input:focus-visible { outline: 2px solid rgba(82, 229, 255, .5); outline-offset: 1px; }
+.twe-future-ctl .twe-future-unit { opacity: .8; }
