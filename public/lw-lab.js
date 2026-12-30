@@ -3408,6 +3408,27 @@
     if (hidden) draw.selectedId = null;
     drawHiddenSave(); renderDrawings(); refreshTreePanel();
   }
+  // 依圖層批次隱藏／顯示：範圍與「依圖層刪除畫線」一致，只動手動畫的線，智能體結構線不納入。
+  function drawGroupHiddenState(groupId) {
+    var total = 0, hidden = 0;
+    manualMarks().forEach(function (m) {
+      var def = drawToolDef(m.tool); if (!def || def.group !== groupId) return;
+      total++;
+      if (drawIsHidden(m.id)) hidden++;
+    });
+    return { total: total, hidden: hidden };
+  }
+  function drawSetGroupHidden(groupId, hidden) {
+    var changed = 0;
+    manualMarks().forEach(function (m) {
+      var def = drawToolDef(m.tool); if (!def || def.group !== groupId) return;
+      if (hidden) { if (!treeState.hidden[m.id]) { treeState.hidden[m.id] = true; changed++; } }
+      else if (treeState.hidden[m.id]) { delete treeState.hidden[m.id]; changed++; }
+    });
+    if (hidden && draw.selectedId && drawIsHidden(draw.selectedId)) draw.selectedId = null;
+    drawHiddenSave(); renderDrawings(); refreshTreePanel();
+    return changed;
+  }
   function drawDeleteById(id) {
     if (!id || !drawMarkBy(id)) return 0;
     draw.marks = draw.marks.filter(function (m) { return m.id !== id; });
@@ -3435,6 +3456,10 @@
     var rows = [], m = state.meta;
     var symName = m ? ((m.name && m.name !== m.symbol ? m.name + ' ' : '') + m.symbol) : (state.symbol || '尚未載入');
     rows.push({ kind: 'symbol', label: symName, sub: (INTERVAL_LABEL[state.interval] || state.interval) + ' · ' + state.candles.length + ' 根' });
+    DRAW_GROUPS.forEach(function (g) {
+      var st = drawGroupHiddenState(g[0]);
+      rows.push({ kind: 'layer', id: g[0], label: g[1], total: st.total, hidden: st.hidden });
+    });
     draw.marks.forEach(function (mark) {
       if (!mark || !mark.id) return;
       var def = drawToolDef(mark.tool);
@@ -3461,6 +3486,18 @@
       var box = treeEl('div', 'lab-tree-group');
       box.appendChild(treeEl('div', 'lab-tree-group-title', g[1] + '（' + list.length + '）'));
       if (!list.length) box.appendChild(treeEl('div', 'lab-tree-empty', g[0] === 'drawing' ? '目前沒有畫線' : '目前沒有指標'));
+      if (g[0] === 'drawing') {
+        // 圖層列：一次隱藏／顯示整層的手動畫線（智能體結構線不納入，維持逐條控制）
+        rows.filter(function (r) { return r.kind === 'layer' && r.total > 0; }).forEach(function (r) {
+          var allHidden = r.hidden === r.total;
+          var row = treeEl('div', 'lab-tree-row layer' + (allHidden ? ' off' : ''));
+          row.setAttribute('data-layer-id', r.id);
+          row.appendChild(treeEl('span', 'lab-tree-name', r.label));
+          row.appendChild(treeEl('span', 'lab-tree-sub', r.hidden + '/' + r.total + ' 隱藏'));
+          row.appendChild(treeIconButton('eye', allHidden ? '\uD83D\uDEAB' : '\uD83D\uDC41', allHidden ? '顯示整個圖層' : '隱藏整個圖層', function () { drawSetGroupHidden(r.id, !allHidden); }));
+          box.appendChild(row);
+        });
+      }
       list.forEach(function (r) {
         var row = treeEl('div', 'lab-tree-row' + (r.kind === 'drawing' ? ' pick' : '') + (r.hidden || (r.kind === 'indicator' && !r.on) ? ' off' : '') + (r.selected ? ' sel' : ''));
         row.appendChild(treeEl('span', 'lab-tree-name', r.label));
@@ -3483,7 +3520,7 @@
       });
       host.appendChild(box);
     });
-    host.appendChild(treeEl('div', 'lab-tree-hint', '關閉的指標仍會列在這裡，可按眼睛圖示再開回來；完全移除請用上方「指標」面板。'));
+    host.appendChild(treeEl('div', 'lab-tree-hint', '圖層列可一次隱藏／顯示整層的手動畫線；關閉的指標仍會列在這裡，可按眼睛圖示再開回來，完全移除請用上方「指標」面板。'));
   }
 
   // ---- 數據視窗資料模型 ----
@@ -3682,6 +3719,8 @@
     closeTree: closeTree,
     drawSetHidden: drawSetHidden,
     drawSetAllHidden: drawSetAllHidden,
+    drawSetGroupHidden: drawSetGroupHidden,
+    drawGroupHiddenState: drawGroupHiddenState,
     drawDeleteById: drawDeleteById,
     openBrowse: openBrowse,
     closeBrowse: closeBrowse,

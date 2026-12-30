@@ -64,9 +64,10 @@ try {
 
   // ---- 頁面內觀測 ----
   const PANEL = "(()=>{ const p=document.getElementById('lab-tree-panel'); const ob=document.getElementById('lab-tree-objects-body'); const dw=document.getElementById('lab-tree-data-body'); return { hidden:p?p.hidden:null, objectsHidden:ob?ob.hidden:null, dataHidden:dw?dw.hidden:null, btnTree:document.getElementById('lab-tree-toggle')?document.getElementById('lab-tree-toggle').getAttribute('aria-expanded'):null, btnData:document.getElementById('lab-data-toggle')?document.getElementById('lab-data-toggle').getAttribute('aria-expanded'):null }; })()";
-  const TREE = "(()=>{ const rows=[...document.querySelectorAll('#lab-tree-objects-body .lab-tree-row')].map(function(r){ return { cls:r.className, name:(r.querySelector('.lab-tree-name')||{}).textContent||'', sub:(r.querySelector('.lab-tree-sub')||{}).textContent||'', drawId:r.getAttribute('data-draw-id'), indId:r.getAttribute('data-ind-id'), icons:r.querySelectorAll('.lab-tree-icon').length }; }); const groups=[...document.querySelectorAll('#lab-tree-objects-body .lab-tree-group-title')].map(function(x){return x.textContent;}); return { groups:groups, rows:rows }; })()";
+  const TREE = "(()=>{ const rows=[...document.querySelectorAll('#lab-tree-objects-body .lab-tree-row')].map(function(r){ return { cls:r.className, name:(r.querySelector('.lab-tree-name')||{}).textContent||'', sub:(r.querySelector('.lab-tree-sub')||{}).textContent||'', drawId:r.getAttribute('data-draw-id'), indId:r.getAttribute('data-ind-id'), layerId:r.getAttribute('data-layer-id'), icons:r.querySelectorAll('.lab-tree-icon').length }; }); const groups=[...document.querySelectorAll('#lab-tree-objects-body .lab-tree-group-title')].map(function(x){return x.textContent;}); return { groups:groups, rows:rows }; })()";
   const DW = "(()=>{ const m=__lwLab.dataWindow(); const host=document.getElementById('lab-tree-data-body'); return { ok:m.ok, reason:m.reason||'', time:m.time, index:m.index, symbol:m.symbol, timeText:m.timeText, rows:m.rows, groups:(m.groups||[]).map(function(g){ return { id:g.id, label:g.label, names:g.rows.map(function(r){return r[0];}), values:g.rows.map(function(r){return r[1];}) }; }), dom: host?host.textContent.slice(0,600):'' }; })()";
   const MARKS = "(()=>{ const st=__lwLab.drawState(); const raw=JSON.parse(localStorage.getItem('lw-lab:drawings-v1:'+st.key)||'{}'); const hid=JSON.parse(localStorage.getItem('lw-lab:draw-hidden-v1:'+st.key)||'{}'); return { total:st.marks.length, ids:st.marks.map(function(m){return m.id;}), svg:document.querySelectorAll('#lab-draw-svg .lab-draw-mark').length, stored:(raw.marks||[]).length, hiddenIds:(hid.ids||[]), selectedId:st.selectedId }; })()";
+  const clickLayerIcon = async (id) => ev("(()=>{ const row=[...document.querySelectorAll('#lab-tree-objects-body .lab-tree-row')].find(function(r){ return r.getAttribute('data-layer-id')===" + JSON.stringify(id) + "; }); if(!row) return false; const b=row.querySelector('.lab-tree-icon.eye'); if(!b) return false; b.click(); return true; })()");
   const clickRowIcon = async (kind, id, cls) => ev("(()=>{ const attr=" + JSON.stringify(kind === 'draw' ? 'data-draw-id' : 'data-ind-id') + "; const row=[...document.querySelectorAll('#lab-tree-objects-body .lab-tree-row')].find(function(r){ return r.getAttribute(attr)===" + JSON.stringify(id) + "; }); if(!row) return false; const b=row.querySelector('.lab-tree-icon.' + " + JSON.stringify(cls) + "); if(!b) return false; b.click(); return true; })()");
 
   // ---- 預設收合 ----
@@ -96,10 +97,24 @@ try {
   const t1 = await ev(TREE);
   const drawRows = t1 ? t1.rows.filter(r => r.drawId) : [];
   const indRows = t1 ? t1.rows.filter(r => r.indId) : [];
-  const symRows = t1 ? t1.rows.filter(r => !r.drawId && !r.indId) : [];
+  const symRows = t1 ? t1.rows.filter(r => !r.drawId && !r.indId && !r.layerId) : [];
   check('工具列按鈕可展開抽屜，兩個區塊都在', p1 && p1.hidden === false && p1.objectsHidden === false && p1.dataHidden === false && p1.btnTree === 'true' && p1.btnData === 'true', JSON.stringify(p1));
   check('物件樹列出標的＋畫線＋指標三組', t1 && t1.groups.length === 3 && t1.groups[0].indexOf('標的') === 0 && t1.groups[1].indexOf('畫線') === 0 && t1.groups[2].indexOf('指標') === 0 && symRows.length === 1 && drawRows.length === 2 && indRows.length > 0, JSON.stringify({ groups: t1 && t1.groups, sym: symRows.length, draw: drawRows.length, ind: indRows.length }).slice(0, 400));
   check('畫線列有眼睛與垃圾桶兩個按鈕，指標列只有眼睛', drawRows.every(r => r.icons === 2) && indRows.every(r => r.icons === 1) && symRows.every(r => r.icons === 0), JSON.stringify({ draw: drawRows.map(r => r.icons), ind: indRows.slice(0, 3).map(r => r.icons) }));
+
+  // ---- 依圖層批次隱藏 ----
+  const layerRows0 = t1 ? t1.rows.filter(r => r.layerId) : [];
+  check('畫線組只列出有畫線的圖層列', layerRows0.length === 1 && layerRows0[0].layerId === 'line' && layerRows0[0].icons === 1 && /線條/.test(layerRows0[0].name), JSON.stringify(layerRows0));
+  const layerHide = await clickLayerIcon('line');
+  await delay(300);
+  const mL1 = await ev(MARKS);
+  const tL1 = await ev(TREE);
+  const layerAfter1 = tL1 ? tL1.rows.filter(r => r.layerId) : [];
+  check('按圖層眼睛可一次隱藏整層手動畫線（資料與存檔不動）', layerHide === true && mL1 && mL1.total === 2 && mL1.svg === 0 && mL1.stored === 2 && mL1.hiddenIds.length === 2 && layerAfter1.length === 1 && /2\/2/.test(layerAfter1[0].sub), JSON.stringify({ layerHide, mL1, layerAfter1 }).slice(0, 500));
+  const layerShow = await clickLayerIcon('line');
+  await delay(300);
+  const mL2 = await ev(MARKS);
+  check('再按一次圖層眼睛可整層顯示回來', layerShow === true && mL2 && mL2.total === 2 && mL2.svg === 2 && mL2.hiddenIds.length === 0, JSON.stringify(mL2));
 
   // ---- 數據視窗：預設顯示最後一根 ----
   const dw0 = await ev(DW);
