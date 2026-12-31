@@ -920,6 +920,106 @@
     return out;
   }
 
+  // ---------- 艾略特波浪五浪（QuantEdge Elliott Wave Pro 繁中量化版） ----------
+  // 以左右各 len 根的轉折偵測（ZigZag）收集最近 8 個轉折點，驗證五浪推動結構，
+  // 並在回撤 0.45～0.786 且通過 RSI 濾網時標出「第 2 浪」參考訊號。
+  // 訊號與 ABC 回撤價位屬模擬參考，不是買賣建議（警語由介面負責顯示）。
+  var ELLIOTT_DEFAULTS = { len: 10, rsiLen: 14, rsiOB: 65, rsiOS: 40, retMin: 0.45, retMax: 0.786, fibA: 0.382, fibB: 0.618, forwardBars: 15 };
+  var ELLIOTT_LABELS = ['0', '1', '2', '3', '4', '5（留意修正）'];
+  function elliottWaveCalc(candles, opts) {
+    var cfg = Object.assign({}, ELLIOTT_DEFAULTS, opts || {});
+    var n = candles.length, len = cfg.len;
+    var rsi = rsiSeries(candles.map(function (c) { return c.close; }), cfg.rsiLen);
+    var pPrices = [], pBars = [], pTypes = [];
+    var signalBull = filled(n, false), signalBear = filled(n, false);
+    var wave = null, waveCount = 0;
+
+    function addPivot(price, barIdx, pType) {
+      var size = pPrices.length;
+      if (!size) { pPrices.push(price); pBars.push(barIdx); pTypes.push(pType); return; }
+      var lastType = pTypes[size - 1], lastPrice = pPrices[size - 1];
+      if (pType === lastType) {
+        // 同方向取極端值更新（不新增轉折點）
+        if ((pType === 1 && price > lastPrice) || (pType === -1 && price < lastPrice)) { pPrices[size - 1] = price; pBars[size - 1] = barIdx; }
+        return;
+      }
+      pPrices.push(price); pBars.push(barIdx); pTypes.push(pType);
+      if (pPrices.length > 8) { pPrices.shift(); pBars.shift(); pTypes.shift(); }
+    }
+    function makeWave(dir, prices, bars, types, start, fibA, fibB) {
+      var points = [];
+      for (var q = 0; q < 6; q++) {
+        var idx = bars[start + q];
+        points.push({ index: idx, time: candles[idx].time, price: prices[start + q], type: types[start + q] === 1 ? 'high' : 'low', label: ELLIOTT_LABELS[q] });
+      }
+      return {
+        dir: dir, points: points, startIndex: bars[start], endIndex: bars[start + 5],
+        fib: [
+          { ratio: cfg.fibA, text: '0.382', price: fibA },
+          { ratio: cfg.fibB, text: '0.618', price: fibB }
+        ]
+      };
+    }
+
+    for (var i = 0; i < n; i++) {
+      var p = i - len, ph = null, pl = null;
+      if (p >= len) {
+        // 左側必須嚴格極端、右側允許平高／平低：避免盤整等價區段每一根都被當成轉折點。
+        var isHigh = true, isLow = true;
+        for (var k = p - len; k <= p + len; k++) {
+          if (k === p) continue;
+          var strict = k < p;
+          if (strict ? candles[k].high >= candles[p].high : candles[k].high > candles[p].high) isHigh = false;
+          if (strict ? candles[k].low <= candles[p].low : candles[k].low < candles[p].low) isLow = false;
+        }
+        if (isHigh) ph = candles[p].high;
+        if (isLow) pl = candles[p].low;
+      }
+      if (ph == null && pl == null) continue;
+      if (ph != null) addPivot(ph, p, 1);
+      if (pl != null) addPivot(pl, p, -1);
+      var sz = pPrices.length;
+      if (sz < 6) continue;
+      var p0 = pPrices[sz - 6], p1 = pPrices[sz - 5], p2 = pPrices[sz - 4];
+      var p3 = pPrices[sz - 3], p4 = pPrices[sz - 2], p5 = pPrices[sz - 1];
+      var t0 = pTypes[sz - 6];
+      if (t0 === -1) {
+        // 多頭五浪：0 為低點起漲，1/3/5 為高點
+        var w1 = p1 - p0, w3 = p3 - p2, w5 = p5 - p4;
+        if (p2 > p0 && (w3 >= w1 || w3 >= w5) && p4 > p1) {
+          var totalUp = p5 - p0;
+          wave = makeWave('bull', pPrices, pBars, pTypes, sz - 6, p5 - totalUp * cfg.fibA, p5 - totalUp * cfg.fibB);
+          waveCount++;
+        }
+      } else if (t0 === 1) {
+        // 空頭五浪：0 為高點起跌，1/3/5 為低點（多頭規則的鏡像）
+        var w1d = p0 - p1, w3d = p2 - p3, w5d = p4 - p5;
+        if (p2 < p0 && (w3d >= w1d || w3d >= w5d) && p4 < p1) {
+          var totalDown = p0 - p5;
+          wave = makeWave('bear', pPrices, pBars, pTypes, sz - 6, p5 + totalDown * cfg.fibA, p5 + totalDown * cfg.fibB);
+          waveCount++;
+        }
+      }
+      // 第 2 浪參考訊號：回撤 0.45～0.786 且通過 RSI 濾網
+      var lastType = pTypes[sz - 1], rv = rsi[i];
+      if (lastType === -1) {
+        var l0 = pPrices[sz - 3], l1 = pPrices[sz - 2], l2 = pPrices[sz - 1];
+        var ret = (l1 - l2) / Math.max(l1 - l0, 0.00001);
+        if (l2 > l0 && ret >= cfg.retMin && ret <= cfg.retMax && rv != null && Number.isFinite(rv) && rv < cfg.rsiOS + 15) signalBull[i] = true;
+      } else if (lastType === 1) {
+        var h0 = pPrices[sz - 3], h1 = pPrices[sz - 2], h2 = pPrices[sz - 1];
+        var retDown = (h2 - h1) / Math.max(h0 - h1, 0.00001);
+        if (h2 < h0 && retDown >= cfg.retMin && retDown <= cfg.retMax && rv != null && Number.isFinite(rv) && rv > cfg.rsiOB - 15) signalBear[i] = true;
+      }
+    }
+
+    var pivots = [];
+    for (var j = 0; j < pPrices.length; j++) {
+      pivots.push({ index: pBars[j], time: candles[pBars[j]].time, price: pPrices[j], type: pTypes[j] === 1 ? 'high' : 'low' });
+    }
+    return { len: len, rsiLen: cfg.rsiLen, rsiOB: cfg.rsiOB, rsiOS: cfg.rsiOS, forwardBars: cfg.forwardBars, pivots: pivots, wave: wave, waveCount: waveCount, signalBull: signalBull, signalBear: signalBear };
+  }
+
   function computeIndicators(candles, opts) {
     opts = opts || {};
     var n = candles.length;
@@ -976,7 +1076,8 @@
       rangeExtremes: rangeExtremesCalc(candles, Math.max(0, n - 120), n - 1),
       tradePlan: tradePlanCalc(candles, closes, ema20, macd, atr14),
       coil: coilCalc(candles, intraday),
-      btcDfv: btcDfvCalc(candles, opts.btcDfv)
+      btcDfv: btcDfvCalc(candles, opts.btcDfv),
+      elliott: elliottWaveCalc(candles)
     };
     return s;
   }
@@ -985,6 +1086,7 @@
     computeIndicators: computeIndicators,
     filled: filled,
     rangeExtremesCalc: rangeExtremesCalc,
-    zigzagPivots: zigzagPivots
+    zigzagPivots: zigzagPivots,
+    elliottWaveCalc: elliottWaveCalc
   };
 })(window);

@@ -32,9 +32,12 @@ try {
   check('判讀引擎改以盤面事實輸出（訊號分布、近期高低點區、觸及次數）', /signalMix/.test(lagText) && /近期低點區/.test(lagText) && /近期高點區/.test(lagText) && /觸及/.test(lagText) && /不構成投資建議/.test(lagText));
   check('問到買賣建議時改為拒答並說明可提供的盤面事實', /不提供買賣建議/.test(lagText) && /只呈現技術指標/.test(lagText));
   const ovBlock = (jsText.match(/var OVERLAYS = \[[\s\S]*?\n  \];/) || [''])[0];
-  check('內建指標清單不含買賣訊號型指標（計算邏輯保留供範例腳本）', !/tv_buy_sell_rev|buy_sell_signal|tv_ma_vegas|trade_plan|supertrend_cost|tv_tw_bottom_squeeze/.test(ovBlock) && /tradePlanCalc/.test(indText) && /buySellSignalCalc/.test(indText) && /twBottomSqueezeCalc/.test(indText) && /emaScalperCalc/.test(indText), 'overlayBlock=' + ovBlock.length);
+  check('內建指標清單不含買賣訊號型指標（艾略特波浪為唯一例外，標示為模擬參考）', !/tv_buy_sell_rev|buy_sell_signal|tv_ma_vegas|trade_plan|supertrend_cost|tv_tw_bottom_squeeze/.test(ovBlock) && /id: 'elliott'/.test(ovBlock) && /模擬參考/.test(ovBlock) && /tradePlanCalc/.test(indText) && /buySellSignalCalc/.test(indText) && /twBottomSqueezeCalc/.test(indText) && /emaScalperCalc/.test(indText), 'overlayBlock=' + ovBlock.length);
   const markersBlock = (jsText.match(/function collectMarkers\(\)[\s\S]*?\n  \}/) || [''])[0].replace(/\/\/[^\n]*/g, '');
-  check('圖表標記層只畫客觀型態（不含買賣訊號、停損或目標價）', markersBlock.length > 200 && !/買|賣|GO|停損|目標價/.test(markersBlock), 'markersBlock=' + markersBlock.length);
+  const markerLabels = markersBlock.match(/'[^'\n]*'/g) || [];
+  const adviceLabels = markerLabels.filter(s => /買|賣/.test(s));
+  check('圖表標記層的買賣訊號標籤一律帶「（模擬參考）」，且不出現停損／目標價', markersBlock.length > 200 && adviceLabels.length > 0 && adviceLabels.every(s => s.includes('（模擬參考）')) && !/停損|目標價|GO/.test(markersBlock), 'advice=' + adviceLabels.join('|'));
+  check('艾略特波浪警語存在於指標面板並由狀態切換', labText.includes('僅供學習使用與模擬參考，非投資建議、非建議買賣點。') && /lab-ind-elliott-note/.test(jsText));
   const agentMjsText = readFileSync(join(ROOT, 'agent.mjs'), 'utf8');
   check('雲端 AI 系統提示為事實型且具輸出攔截', /只描述盤面事實/.test(agentMjsText) && /不要判斷多空方向/.test(agentMjsText) && /containsAdvice/.test(agentMjsText) && /ADVICE_PATTERNS/.test(agentMjsText));
   const adviceCases = [['建議買進', true], ['可以考慮賣出', true], ['偏多，信心高', true], ['目前偏多', true], ['收盤在 EMA20 上方，RSI 58', false], ['近期低點區 106.10～106.32，近 60 根 K 線觸及 3 次', false], ['ATR(14) 約 0.33（0.31%）', false]];

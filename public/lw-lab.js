@@ -62,6 +62,9 @@
   // 交易計畫／TW 底部擠壓）已改為公開範例腳本，不再列入內建清單：
   // 軟體不對個別有價證券內建提供買賣訊號、停損或目標價位（法遵）。
   // 計算邏輯保留於 lw-lab-ind.js（公開原始碼），參數與匯入說明見 README。
+  // 例外：艾略特波浪五浪（elliott）依使用者要求保留「第 2 浪」參考訊號與 ABC 回撤價位，
+  // 但每個訊號標籤一律帶「（模擬參考）」，並在指標面板顯示警語
+  // 「僅供學習使用與模擬參考，非投資建議、非建議買賣點。」；仍不提供停損價位。
   var OVERLAYS = [
     { id: 'ema', label: 'EMA 20/60', on: true },
     { id: 'sma', label: 'SMA 20/60' },
@@ -91,7 +94,8 @@
     { id: 'volume_profile', label: '錨定成交量分佈（120 根）' },
     { id: 'range_extremes', label: '區間高低點（可見範圍）' },
     { id: 'tv_coil', label: 'Coil Reclaim（日線天花板／地板）' },
-    { id: 'btc_dfv', label: 'BTC_DFV 動態底部估值（鏈上；轉移價值近似）' }
+    { id: 'btc_dfv', label: 'BTC_DFV 動態底部估值（鏈上；轉移價值近似）' },
+    { id: 'elliott', label: '艾略特波浪五浪（QuantEdge；訊號為模擬參考）' }
   ];
   var SUBS = [
     { id: 'volume', label: '成交量', on: true, stretch: 0.22 },
@@ -570,6 +574,13 @@
         if (ind.breakout.downBreak[i]) add(i, 'aboveBar', 'arrowDown', '#ff5a4d', '▼');
       }
     }
+    // 艾略特波浪「第 2 浪」參考訊號：依使用者要求保留，標籤一律帶「（模擬參考）」並附面板警語。
+    if (state.show.elliott && ind.elliott) {
+      for (i = 0; i < n; i++) {
+        if (ind.elliott.signalBull[i]) add(i, 'belowBar', 'arrowUp', '#00e676', 'W2買點（模擬參考）');
+        else if (ind.elliott.signalBear[i]) add(i, 'aboveBar', 'arrowDown', '#ff5252', 'W2空點（模擬參考）');
+      }
+    }
     out.sort(function (a, b) { return a.time - b.time; });
     return out;
   }
@@ -731,6 +742,7 @@
     var subTitle = $('lab-ind-subs-title'); if (subTitle) subTitle.textContent = '副圖窗格（' + SUBS.length + '）';
     var live = $('lab-live-info'); if (live) { live.className = liveClass(); live.textContent = liveText(); }
     var dfvGroup = $('lab-dfv-group'); if (dfvGroup) dfvGroup.hidden = !state.show.btc_dfv;
+    var elNote = $('lab-ind-elliott-note'); if (elNote) elNote.hidden = !state.show.elliott;
   }
   function buildIndicatorPanel() {
     var over = $('lab-ind-overlays'), subs = $('lab-ind-subs');
@@ -820,6 +832,7 @@
         refreshBtcDfvMessage();
       }
       applyMarkers();
+      try { renderDrawings(); } catch (errEl) { recordSeriesError('elliott', errEl); }
     } else if (isSub) {
       rebuildSubPanes();
     }
@@ -843,6 +856,7 @@
       overlayEntries.forEach(function (g) { g.entries.forEach(function (e) { try { setEntryData(e, state.candles, state.indicators); } catch (err) { recordSeriesError(g.id, err); } }); });
     }
     applyMarkers();
+    try { renderDrawings(); } catch (errEl) { recordSeriesError('elliott', errEl); }
     syncIndicatorChecks();
   }
 
@@ -1970,6 +1984,7 @@
     });
     applyOverlayVisibility();
     applyMarkers();
+    try { renderDrawings(); } catch (errEl) { recordSeriesError('elliott', errEl); }
     chart.applyOptions({ timeScale: { timeVisible: !!INTRADAY[state.interval], secondsVisible: false } });
     var n = list.length, total = n + state.futureTimes.length;
     rangeBusy = true;
@@ -2533,6 +2548,71 @@
     return Math.hypot(px0 - (x1 + t * dx), py0 - (y1 + t * dy));
   }
 
+  // 艾略特波浪疊加層：五浪折線、浪級標籤與 ABC 回撤虛線。
+  // 純顯示用途，不登記畫線命中（draw.hits），因此不會被選取、拖曳或轉成警示。
+  function renderElliottOverlay(plot, w, h, prec) {
+    var ind = state.indicators;
+    if (!state.show.elliott || !ind || !ind.elliott || !ind.elliott.wave) return 0;
+    var wv = ind.elliott.wave;
+    var grp = svgEl('g', { 'class': 'lab-elliott', 'data-dir': wv.dir });
+    plot.appendChild(grp);
+    var strokeCls = 'draw-stroke ' + (wv.dir === 'bull' ? 'draw-elliott-bull' : 'draw-elliott-bear');
+    var count = 0;
+    function num(v) { return Math.round(v * 10) / 10; }
+    function line(x1, y1, x2, y2, cls) { grp.appendChild(svgEl('line', { x1: num(x1), y1: num(y1), x2: num(x2), y2: num(y2), 'class': cls })); count++; }
+    function label(x, y, text, anchor, cls) {
+      grp.appendChild(svgEl('text', { x: num(Math.max(6, Math.min(w - 6, x))), y: num(Math.max(13, Math.min(h - 5, y))), 'text-anchor': anchor, 'class': 'draw-label ' + cls }, text));
+    }
+    var pts = wv.points.map(function (pt) { return { pt: pt, px: drawPointPx(pt) }; });
+    for (var i = 0; i + 1 < pts.length; i++) {
+      if (!pts[i].px || !pts[i + 1].px) continue;
+      line(pts[i].px.x, pts[i].px.y, pts[i + 1].px.x, pts[i + 1].px.y, strokeCls);
+    }
+    pts.forEach(function (o) {
+      if (!o.px) return;
+      var up = o.pt.type === 'high';
+      grp.appendChild(svgEl('circle', { cx: num(o.px.x), cy: num(o.px.y), r: 3, 'class': 'draw-handle draw-elliott-dot' }));
+      label(o.px.x, o.px.y + (up ? -8 : 16), o.pt.label, 'middle', 'draw-elliott-label');
+    });
+    var last = pts[pts.length - 1];
+    if (last && last.px) {
+      var x2 = w;
+      var endTime = drawTimeAt(wv.endIndex + (ind.elliott.forwardBars || 15));
+      if (endTime != null) {
+        try { var cx = chart.timeScale().timeToCoordinate(endTime); if (cx != null && Number.isFinite(cx)) x2 = cx; } catch (e) {}
+      }
+      (wv.fib || []).forEach(function (fib) {
+        var y = S.main.priceToCoordinate(fib.price);
+        if (y == null || !Number.isFinite(y)) return;
+        line(last.px.x, y, x2, y, 'draw-stroke draw-elliott-fib');
+        label(x2, y - 4, 'ABC目標 ' + fib.text + ' ' + fmtNumber(fib.price, prec) + '（模擬參考）', 'end', 'draw-elliott-fib-label');
+      });
+    }
+    return count;
+  }
+
+  // 價格刻度會在可視範圍變更「之後」才重新自動縮放，當下重畫的 SVG 會停在舊座標。
+  // 這裡只重畫艾略特圖層（不碰手動畫線），在範圍變更後補兩次，確保線條貼齊 K 線。
+  var elliottSettleTimers = [], elliottSettlePending = 0;
+  function refreshElliottLayer() {
+    var svg = $('lab-draw-svg'); if (!svg) return;
+    var olds = svg.querySelectorAll('.lab-elliott');
+    Array.prototype.forEach.call(olds, function (n) { if (n.parentNode) n.parentNode.removeChild(n); });
+    var ind = state.indicators;
+    if (!state.show.elliott || !ind || !ind.elliott || !ind.elliott.wave) return;
+    var m = drawMetrics(); if (!m || !state.candles.length) return;
+    var holder = svgEl('g', { 'class': 'lab-elliott-holder', 'clip-path': 'url(#lab-draw-plot-clip)' });
+    svg.insertBefore(holder, svg.firstChild);
+    try { renderElliottOverlay(holder, m.w, m.h, pricePrecision(state.candles[state.candles.length - 1].close)); } catch (err) { recordSeriesError('elliott', err); }
+  }
+  function scheduleElliottSettle() {
+    while (elliottSettleTimers.length) clearTimeout(elliottSettleTimers.pop());
+    elliottSettlePending = 2;
+    [60, 240].forEach(function (ms) {
+      elliottSettleTimers.push(setTimeout(function () { refreshElliottLayer(); elliottSettlePending--; }, ms));
+    });
+  }
+
   // 重畫全部畫線（SVG 圖層覆蓋主圖窗格，依 lightweight-charts 座標換算）
   function renderDrawings() {
     var svg = $('lab-draw-svg'); if (!svg) return;
@@ -2549,6 +2629,8 @@
     svg.appendChild(root);
     var plot = svgEl('g', { 'clip-path': 'url(#lab-draw-plot-clip)' });
     root.appendChild(plot);
+    try { renderElliottOverlay(plot, w, h, prec); } catch (errEl) { recordSeriesError('elliott', errEl); }
+    if (elliottSettlePending === 0) scheduleElliottSettle();
 
     function px(pt) { return drawPointPx(pt); }
     function num(v) { return Math.round(v * 10) / 10; }
@@ -2927,6 +3009,7 @@
     rebuildSubPanes();
     applyOverlayVisibility();
     applyMarkers();
+    try { renderDrawings(); } catch (errEl) { recordSeriesError('elliott', errEl); }
     updateIndicatorUI();
     syncIndicatorChecks();
   }
@@ -3764,6 +3847,17 @@
     setIndicatorPanel: setIndicatorPanel,
     resetIndicators: resetIndicators,
     markers: collectMarkers,
+    elliott: function () {
+      var ind = state.indicators, nodes = document.querySelectorAll('#lab-draw-svg .lab-elliott');
+      return {
+        on: !!state.show.elliott,
+        data: ind ? ind.elliott : null,
+        groups: nodes.length,
+        lines: document.querySelectorAll('#lab-draw-svg .lab-elliott line').length,
+        labels: Array.prototype.map.call(document.querySelectorAll('#lab-draw-svg .lab-elliott text'), function (t) { return t.textContent; }),
+        dir: nodes.length ? nodes[0].getAttribute('data-dir') : null
+      };
+    },
     agentSnapshot: localSnapshot,
     agentPanel: agentPanelState,
     applyAgentPanelWidth: applyAgentPanelWidth,

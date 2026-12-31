@@ -305,6 +305,14 @@
   .draw-stroke { fill: none; stroke: var(--primary); stroke-width: 1.6; }
   .draw-stroke.draw-dim { opacity: .55; stroke-dasharray: 4 3; }
   .draw-stroke.draw-fib { stroke: #f0a63a; stroke-width: 1.3; }
+  .draw-stroke.draw-elliott-bull { stroke: #00e676; stroke-width: 2; }
+  .draw-stroke.draw-elliott-bear { stroke: #ff5252; stroke-width: 2; }
+  .draw-stroke.draw-elliott-fib { stroke: rgba(41, 182, 246, .75); stroke-width: 1.2; stroke-dasharray: 5 4; }
+  .draw-label.draw-elliott-label { fill: #d7e5f5; font-size: 11px; }
+  .draw-label.draw-elliott-fib-label { fill: #29b6f6; font-size: 10.5px; }
+  .draw-handle.draw-elliott-dot { stroke-width: 1.4; }
+  .lab-ind-note { margin-top: 6px; padding: 6px 8px; border: 1px solid rgba(240, 166, 58, .45); border-radius: 8px; background: rgba(240, 166, 58, .08); font-size: 11.5px; line-height: 1.5; color: var(--text); }
+  .lab-ind-note[hidden] { display: none; }
   .lab-draw-mark.sel .draw-stroke { stroke: var(--primary-bright); stroke-width: 2.4; opacity: 1; }
   .lab-draw-mark.draft .draw-stroke { stroke-dasharray: 5 3; opacity: .85; }
   .draw-fill { fill: rgba(82, 229, 255, .08); stroke: var(--primary); stroke-width: 1.4; }
@@ -429,6 +437,7 @@
     <div class="lab-ind-group">
       <div class="lab-ind-title" id="lab-ind-overlays-title">主圖疊加</div>
       <div class="lab-ind-list lab-ind-cols" id="lab-ind-overlays"></div>
+      <div class="lab-ind-note" id="lab-ind-elliott-note" hidden>艾略特波浪的「W2 買點／W2 空點」訊號與「ABC 目標」回撤價位僅供學習使用與模擬參考，非投資建議、非建議買賣點。</div>
     </div>
     <div class="lab-ind-group">
       <div class="lab-ind-title" id="lab-ind-subs-title">副圖窗格</div>
@@ -457,7 +466,7 @@
       </div>
     </div>
     <div class="lab-ind-foot">
-      <span>對齊「智圖・專業看盤室」目錄，內建 51 組指標（29 組主圖疊圖＋22 組副圖窗格）；需外部資料者以 OHLCV 近似（已標註）</span>
+      <span>對齊「智圖・專業看盤室」目錄，內建 52 組指標（30 組主圖疊圖＋22 組副圖窗格）；需外部資料者以 OHLCV 近似（已標註）</span>
       <button type="button" class="lab-btn lab-small" id="lab-ind-reset">重設預設</button>
     </div>
   </div>
