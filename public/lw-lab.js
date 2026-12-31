@@ -1777,12 +1777,32 @@
     replayUpdateUI();
   }
   // ---------- 畫線轉價格警示（3.11.16；3.11.18 支援通道中線與游標判線）----------
-  var ALERTABLE_TOOLS = { horizontal: 'horizontal', hray: 'horizontal', trend: 'trendline', ray: 'ray', extended: 'trendline', parallel: 'trendline', disjoint: 'trendline', flat: 'trendline' };
-  var ALERT_TOOL_LABEL = { horizontal: '水平線', hray: '水平射線', trend: '趨勢線', ray: '射線', extended: '延長線', parallel: '平行通道中線', disjoint: '不相交通道中線', flat: '平頂平底中線' };
+  var ALERTABLE_TOOLS = { horizontal: 'horizontal', hray: 'horizontal', trend: 'trendline', ray: 'ray', extended: 'trendline', parallel: 'trendline', disjoint: 'trendline', flat: 'trendline', fib: 'horizontal', fibExt: 'horizontal' };
+  var ALERT_TOOL_LABEL = { horizontal: '水平線', hray: '水平射線', trend: '趨勢線', ray: '射線', extended: '延長線', parallel: '平行通道中線', disjoint: '不相交通道中線', flat: '平頂平底中線', fib: '斐波回測', fibExt: '斐波擴展' };
+  // 斐波回測／擴展的各比例價（與渲染同一組級距）：0% 在起點價、100% 在終點價，中間依比例內插。
+  function fibLevelPrices(mark) {
+    var s = mark && mark.start ? mark.start : null, e = mark && mark.end ? mark.end : null;
+    if (!s || !e) return [];
+    var p1 = Number(s.price), p2 = Number(e.price);
+    if (!Number.isFinite(p1) || !Number.isFinite(p2)) return [];
+    var lv = mark.tool === 'fibExt' ? FIB_EXT_LEVELS : FIB_LEVELS;
+    var tx = mark.tool === 'fibExt' ? FIB_EXT_LEVEL_TEXT : FIB_LEVEL_TEXT;
+    var rows = [];
+    for (var i = 0; i < lv.length; i++) rows.push({ price: p1 + (p2 - p1) * lv[i], levelText: tx[i] });
+    return rows;
+  }
   // 通道類工具（平行通道／不相交通道／平頂平底）以「中心線」當參考：
   // 兩條邊界線中間那條。第二條邊界是「通過第三點、與基底線平行」的那條線；
   // 平頂平底的第二條邊界則是第三點價格的水平線。
   function alertGeometryOf(mark, kind) {
+    // 斐波的每一條比例線都是水平線：以游標壓到的那一條的價格當參考價（只選取整組不算，避免猜錯比例）。
+    if (mark && (mark.tool === 'fib' || mark.tool === 'fibExt')) {
+      var fseg = draw.alertSeg && draw.alertSeg.markId === mark.id ? draw.alertSeg : null;
+      if (!fseg || !(Number(fseg.price) > 0)) return null;
+      var ft = Number(mark.start && mark.start.time);
+      if (!Number.isFinite(ft) || !(ft > 0)) return null;
+      return { p1: Number(fseg.price), t1: ft, p2: null, t2: null };
+    }
     var s = mark && mark.start ? mark.start : null; if (!s) return null;
     var p1 = Number(s.price), t1 = Number(s.time);
     // 參考價必須大於 0（與伺服器端 cleanDrawingGeometry 的驗證一致），
@@ -1822,6 +1842,10 @@
     var name = ALERT_TOOL_LABEL[tool] || (kind === 'horizontal' ? '水平線' : kind === 'trendline' ? '趨勢線' : '射線');
     var g = alertGeometryOf(mark, kind);
     if (!g) return name;
+    if (tool === 'fib' || tool === 'fibExt') {
+      var lseg = draw.alertSeg && draw.alertSeg.markId === mark.id ? draw.alertSeg : null;
+      return name + (lseg && lseg.levelText ? ' ' + lseg.levelText : '') + ' ' + alertPriceText(g.p1);
+    }
     if (kind === 'horizontal') return name + ' ' + alertPriceText(g.p1);
     return name + ' ' + alertPriceText(g.p1) + ' → ' + alertPriceText(g.p2);
   }
@@ -1842,6 +1866,15 @@
       if (c && b) segs.push({ x1: c.x, y1: c.y, x2: c.x + (b.x - a.x), y2: c.y + (b.y - a.y) });
     } else if (tool === 'flat') {
       if (b) { segs.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y }); if (c) segs.push({ x1: a.x, y1: c.y, x2: b.x, y2: c.y }); }
+    } else if (tool === 'fib' || tool === 'fibExt') {
+      if (b) {
+        var fx1 = Math.min(a.x, b.x), fx2 = Math.max(a.x, b.x);
+        fibLevelPrices(mark).forEach(function (lv) {
+          var fy = S.main.priceToCoordinate(lv.price);
+          if (fy == null || !Number.isFinite(fy)) return;
+          segs.push({ x1: fx1, y1: fy, x2: fx2, y2: fy, price: lv.price, levelText: lv.levelText });
+        });
+      }
     }
     return segs;
   }
@@ -1856,18 +1889,25 @@
     var pt = draw.ctxPoint; if (!pt) return null;
     var m = drawMetrics(); if (!m) return null;
     var cx = pt.x - m.rect.left, cy = pt.y - m.rect.top;
-    var best = null, bestD = 6;
+    var best = null, bestD = 6, bestSeg = null;
     draw.marks.forEach(function (mark) {
       if (!mark || !ALERTABLE_TOOLS[mark.tool] || drawIsHidden(mark.id)) return;
       markSegmentsPx(mark).forEach(function (s) {
         var d = alertPointSegDist(cx, cy, s.x1, s.y1, s.x2, s.y2);
-        if (d < bestD) { bestD = d; best = mark; }
+        if (d < bestD) { bestD = d; best = mark; bestSeg = s; }
       });
     });
+    // 斐波要靠游標判斷壓在哪一條比例線上；每次重算都覆蓋，沒有命中就清掉避免殘留。
+    draw.alertSeg = best && bestSeg && bestSeg.price != null ? { markId: best.id, price: bestSeg.price, levelText: bestSeg.levelText || '' } : null;
     return best;
   }
   function alertableMark() {
-    if (draw.alertTarget) return draw.alertTarget;
+    if (draw.alertTarget) {
+      var tg = draw.alertTarget;
+      // 斐波只認游標壓到的那一條比例線；沒有有效參考價就不列出選單。
+      if ((tg.tool === 'fib' || tg.tool === 'fibExt') && !alertGeometryOf(tg, ALERTABLE_TOOLS[tg.tool])) return null;
+      return tg;
+    }
     if (!draw.selectedId) return null;
     var mark = drawMarkBy(draw.selectedId);
     if (!mark || !ALERTABLE_TOOLS[mark.tool]) return null;
@@ -1887,7 +1927,7 @@
   }
   function createDrawingAlert(op) {
     var mark = alertableMark();
-    if (!mark) { setMsg('請先選取一條水平線／趨勢線／射線（或把游標壓在線上），再設定警示。', 'err'); return; }
+    if (!mark) { setMsg('請先選取一條水平線／趨勢線／射線，或把游標壓在斐波比例線上，再設定警示。', 'err'); return; }
     var kind = ALERTABLE_TOOLS[mark.tool];
     var geometry = alertGeometryOf(mark, kind);
     if (!geometry) { setMsg('這條線無法轉成警示（參考價必須大於 0，且終點時間要晚於起點）。', 'err'); return; }
@@ -2396,7 +2436,7 @@
   var DRAW_NS = 'http://www.w3.org/2000/svg';
   var LS_DRAWINGS = 'lw-lab:drawings-v1:';
   var DRAW_MAX_MARKS = 200;
-  var draw = { key: '', tool: null, draft: [], marks: [], selectedId: null, menuOpen: false, hover: null, hits: [], handles: [], drag: null, clearArmed: false, clearTimer: null };
+  var draw = { key: '', tool: null, draft: [], marks: [], selectedId: null, menuOpen: false, hover: null, hits: [], handles: [], drag: null, clearArmed: false, clearTimer: null, alertTarget: null, alertSeg: null };
 
   function drawToolDef(id) { for (var i = 0; i < DRAW_TOOLS.length; i++) if (DRAW_TOOLS[i].id === id) return DRAW_TOOLS[i]; return null; }
   function drawStoreKey() { return state.market + ':' + state.symbol + ':' + state.interval; }
@@ -2929,7 +2969,7 @@
     if (removed) {
       // 被刪掉的線可能正是選取中／游標下／拖曳中的那條 → 全部收回，避免殘留指向不存在的 id
       if (draw.selectedId && !drawMarkBy(draw.selectedId)) draw.selectedId = null;
-      draw.hover = null; draw.alertTarget = null; draw.drag = null;
+      draw.hover = null; draw.alertTarget = null; draw.alertSeg = null; draw.drag = null;
       drawSave(); drawUpdateUI(); renderDrawings();
     }
     return removed;
@@ -3463,6 +3503,7 @@
     delete treeState.hidden[id];
     if (draw.selectedId === id) draw.selectedId = null;
     if (draw.alertTarget && draw.alertTarget.id === id) draw.alertTarget = null;
+    if (draw.alertSeg && draw.alertSeg.markId === id) draw.alertSeg = null;
     draw.hover = null; draw.drag = null;
     drawSave(); drawUpdateUI(); renderDrawings();
     return 1;

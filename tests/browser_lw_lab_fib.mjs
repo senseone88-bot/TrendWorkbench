@@ -152,6 +152,12 @@ try {
   const dom4 = await ev(FIBDOM);
   check('重新整理後斐波畫線仍從存檔還原', !!m4 && m4.total === 1 && m4.tools[0] === 'fib' && !!dom4 && dom4.lines === 7 && dom4.texts.length === 7, JSON.stringify({ total: m4 && m4.total, tools: m4 && m4.tools, lines: dom4 && dom4.lines }).slice(0, 300));
 
+  // ---- 畫線轉價格警示：共用觀測 ----
+  const rightClick = async (p) => { await moveTo(p); await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'right', buttons: 2, clickCount: 1 }); await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'right', buttons: 0, clickCount: 1 }); await delay(240); };
+  const HOVER_ALERT = "(()=>{ const b=[...document.querySelectorAll('#lab-ctx-menu .lab-ctx-item')].find(function(x){ const l=x.querySelector('.lab-ctx-label'); return l && l.textContent.indexOf('畫線轉價格警示')>=0; }); if(!b) return false; b.dispatchEvent(new MouseEvent('mouseenter',{bubbles:true})); return true; })()";
+  const ALERT = "(()=>{ const m=document.getElementById('lab-ctx-menu'); const s=document.getElementById('lab-ctx-sub'); if(!m||m.hidden) return null; const host=(s&&!s.hidden)?s:m; const items=[...host.querySelectorAll('.lab-ctx-item')]; const pick=function(k){ return items.find(function(b){ const l=b.querySelector('.lab-ctx-label'); return l && l.textContent.indexOf(k)===0; }); }; const up=pick('上穿此線'), dn=pick('下穿此線'); return { host: host.id, up: up ? { text: up.textContent, disabled: up.disabled } : null, dn: dn ? { text: dn.textContent, disabled: dn.disabled } : null }; })()";
+  const levelPoint = (tool, lv) => "(()=>{ const st=__lwLab.drawState(); const m=st.marks.filter(function(x){return x.tool==='" + tool + "';})[0]; if(!m) return null; const p=m.start.price+(m.end.price-m.start.price)*" + lv + "; const ts=__lwLab.chart.timeScale(); const xa=ts.timeToCoordinate(m.start.time), xb=ts.timeToCoordinate(m.end.time); const y=__lwLab.series.main.priceToCoordinate(p); const r=document.getElementById('lab-chart').getBoundingClientRect(); return { x: Math.round(r.left+(xa+xb)/2), y: Math.round(r.top+y), price: p }; })()";
+
   // ---- 斐波擴展 ----
   const extMenu = await ev("(()=>{ const b=document.querySelector('#lab-draw-menu .lab-draw-item[data-tool=\"fibExt\"]'); return b ? { label:b.textContent } : null; })()");
   const extDef = await ev("(()=>{ const d=__lwLab.drawToolDef('fibExt'); return d ? { id:d.id, points:d.points, group:d.group } : null; })()");
@@ -177,11 +183,42 @@ try {
   check('擴展的 0% 對起點價、100% 對終點價、161.8% 為起訖差值的 1.618 倍延伸', !!mE && near(e0, mE.start.price) && near(e100, mE.end.price) && near(e161, expect161), JSON.stringify({ e0: e0, e100: e100, e161: e161, expect161: expect161, start: mE && mE.start, end: mE && mE.end }).slice(0, 400));
   const extBanned = domE ? domE.texts.join(' ').match(/停損|目標價|評級|多空|買進|賣出/g) : null;
   check('擴展標籤只呈現事實數字，不含結論層字樣', !extBanned, JSON.stringify(extBanned));
+  const ptExt = await ev(levelPoint('fibExt', 1.618));
+  await rightClick(ptExt);
+  await ev(HOVER_ALERT);
+  await delay(300);
+  const alE = await ev(ALERT);
+  check('斐波擴展的 161.8% 線也能判線轉價格警示', !!alE && !!alE.up && alE.up.disabled === false && !!alE.dn && alE.dn.disabled === false && alE.up.text.indexOf(EXT_LABEL + ' 161.8% ') >= 0, JSON.stringify(alE).slice(0, 400));
+  await keyEsc();
+  await delay(200);
   const delExt = await ev('__lwLab.drawDeleteById(' + JSON.stringify(mE.id) + ')');
   await delay(250);
   const mE2 = await ev(EXTMARK);
   const domE2 = await ev(EXTDOM);
   check('斐波擴展可在物件樹刪除', delExt === 1 && mE2 === null && domE2 === null, JSON.stringify({ delExt: delExt, mE2: mE2, domE2: domE2 }));
+
+  // ---- 斐波回測轉價格警示 ----
+  const pt50 = await ev(levelPoint('fib', 0.5));
+  await rightClick(pt50);
+  await ev(HOVER_ALERT);
+  await delay(300);
+  const al1 = await ev(ALERT);
+  check('游標壓在斐波 50% 線上按右鍵，選單列出可用的上穿／下穿警示', !!al1 && !!al1.up && al1.up.disabled === false && !!al1.dn && al1.dn.disabled === false, JSON.stringify(al1).slice(0, 400));
+  check('選單標籤標明工具與比例（斐波回測 50% 價位）', !!al1 && !!al1.up && al1.up.text.indexOf(FIB_LABEL + ' 50% ') >= 0 && /[0-9]/.test(al1.up.text), JSON.stringify(al1 && al1.up));
+  const beforeAlerts = (await (await fetch(base + '/api/alerts')).json()).alerts.length;
+  await ev("(()=>{ const s=document.getElementById('lab-ctx-sub'); const host=(s&&!s.hidden)?s:document.getElementById('lab-ctx-menu'); const items=[...host.querySelectorAll('.lab-ctx-item')]; const up=items.find(function(b){ const l=b.querySelector('.lab-ctx-label'); return l && l.textContent.indexOf('上穿此線')===0; }); if(!up||up.disabled) return false; up.click(); return true; })()");
+  await delay(1000);
+  const afterAlerts = await (await fetch(base + '/api/alerts')).json();
+  const made = afterAlerts.alerts.filter(function (a) { return a.kind === 'horizontal'; });
+  check('建立後伺服器端多出一筆水平線警示，參考價等於 50% 線的價格', afterAlerts.alerts.length === beforeAlerts + 1 && made.length >= 1 && near(Number(made[made.length - 1].geometry.p1), pt50.price), JSON.stringify({ before: beforeAlerts, after: afterAlerts.alerts.length, geometry: made.length ? made[made.length - 1].geometry : null, expect: pt50 && pt50.price }).slice(0, 400));
+  const blank = P(0.04, 0.96);
+  await rightClick(blank);
+  await ev(HOVER_ALERT);
+  await delay(300);
+  const al2 = await ev(ALERT);
+  check('游標不在任何比例線上時，警示選項為停用（不猜比例）', !!al2 && !!al2.up && al2.up.disabled === true && !!al2.dn && al2.dn.disabled === true, JSON.stringify(al2).slice(0, 300));
+  await keyEsc();
+  await delay(200);
 
   // ---- 刪除 ----
   await ev('__lwLab.selectDrawing(' + JSON.stringify(m4.id) + ')');
