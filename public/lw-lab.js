@@ -2377,6 +2377,7 @@
     { id: 'hray', label: '水平射線', points: 1, group: 'line', shortcut: 'Alt+J' },
     { id: 'vertical', label: '垂直線', points: 1, group: 'line', shortcut: 'Alt+V' },
     { id: 'cross', label: '橫線', points: 1, group: 'line', shortcut: 'Alt+C' },
+    { id: 'fib', label: '斐波回測', points: 2, group: 'line', shortcut: 'Alt+F' },
     { id: 'parallel', label: '平行通道', points: 3, group: 'channel' },
     { id: 'regress', label: '回歸趨勢', points: 2, group: 'channel' },
     { id: 'flat', label: '平頂/平底', points: 3, group: 'channel' },
@@ -2385,6 +2386,9 @@
     { id: 'measure', label: '區間測量', points: 2, group: 'measure' }
   ];
   var DRAW_GROUPS = [['line', '線條'], ['channel', '通道'], ['measure', '矩形與測量']];
+  // 斐波回測的比例級距：0% 落在波段起點價、100% 落在波段終點價，中間依比例內插。
+  var FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+  var FIB_LEVEL_TEXT = ['0%', '23.6%', '38.2%', '50%', '61.8%', '78.6%', '100%'];
   var DRAW_NS = 'http://www.w3.org/2000/svg';
   var LS_DRAWINGS = 'lw-lab:drawings-v1:';
   var DRAW_MAX_MARKS = 200;
@@ -2574,6 +2578,23 @@
         lineEl(grp, a.x, a.y, b.x, b.y); emitLine(id, a.x, a.y, b.x, b.y);
         var ang = Math.atan2(a.y - b.y, b.x - a.x) * 180 / Math.PI;
         textEl(grp, b.x, b.y - 8, ang.toFixed(1) + '°', 'middle');
+      } else if (tool === 'fib') {
+        // 斐波回測：起點＝波段起點、終點＝波段終點；每條比例線都標出「比例 價位」，
+        // 標籤彼此擠在一起時往旁邊錯開，不省略任何一條。繪製途中（draft）也即時顯示。
+        var fx1 = Math.min(a.x, b.x), fx2 = Math.max(a.x, b.x), lastFy = null, lastFx = null;
+        lineEl(grp, a.x, a.y, b.x, b.y, 'draw-stroke draw-dim');
+        for (var fi = 0; fi < FIB_LEVELS.length; fi++) {
+          var fp = mark.start.price + (mark.end.price - mark.start.price) * FIB_LEVELS[fi];
+          var fy = S.main.priceToCoordinate(fp);
+          if (fy == null || !Number.isFinite(fy)) continue;
+          lineEl(grp, fx1, fy, fx2, fy, 'draw-stroke draw-fib');
+          emitLine(id, fx1, fy, fx2, fy);
+          var fAnchor = 'start', fx = fx2 + 6;
+          if (fx + 120 > w) { fAnchor = 'end'; fx = fx1 - 6; if (fx < 120) { fAnchor = 'start'; fx = fx1 + 6; } }
+          if (lastFy != null && Math.abs(fy - lastFy) < 12) fx = lastFx + (fAnchor === 'end' ? -96 : 96);
+          textEl(grp, fx, fy - 4, FIB_LEVEL_TEXT[fi] + ' ' + fmtP(fp), fAnchor);
+          lastFy = fy; lastFx = fx;
+        }
       } else if (tool === 'box') {
         rectEl(grp, a.x, a.y, b.x - a.x, b.y - a.y, 'draw-fill');
         emitRect(id, Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
@@ -3004,6 +3025,7 @@
   function drawHintText() {
     if (!draw.tool) return '';
     var def = drawToolDef(draw.tool); if (!def) return '';
+    if (def.id === 'fib') return draw.draft.length === 0 ? '點擊圖表設定波段起點（右鍵或 Esc 取消）' : '再點一下設定波段終點（右鍵或 Esc 取消）';
     if (def.points === 1) return '點擊圖表放置' + def.label + '（右鍵或 Esc 取消，Esc 再按退出）';
     if (draw.draft.length === 0) return '點擊圖表設定起點（右鍵或 Esc 取消）';
     return '已放置 ' + draw.draft.length + '/' + def.points + ' 點，再點一下設定下一點（右鍵或 Esc 取消）';
@@ -3081,8 +3103,8 @@
     var t = e.target, tag = t && t.tagName ? t.tagName.toUpperCase() : '';
     var typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!(t && t.isContentEditable);
     if (e.altKey && !e.ctrlKey && !e.metaKey && !typing) {
-      var codeMap = { KeyT: 'trend', KeyH: 'horizontal', KeyJ: 'hray', KeyV: 'vertical', KeyC: 'cross' };
-      var keyMap = { t: 'trend', h: 'horizontal', j: 'hray', v: 'vertical', c: 'cross' };
+      var codeMap = { KeyT: 'trend', KeyH: 'horizontal', KeyJ: 'hray', KeyV: 'vertical', KeyC: 'cross', KeyF: 'fib' };
+      var keyMap = { t: 'trend', h: 'horizontal', j: 'hray', v: 'vertical', c: 'cross', f: 'fib' };
       var tool = codeMap[e.code] || keyMap[String(e.key || '').toLowerCase()];
       if (tool) { e.preventDefault(); setDrawTool(draw.tool === tool ? null : tool); return true; }
     }
@@ -3701,6 +3723,9 @@
     toggleAgentMaximize: toggleAgentMaximize,
     draw: draw,
     drawTool: setDrawTool,
+    drawToolDef: drawToolDef,
+    fibLevels: FIB_LEVELS,
+    fibLevelText: FIB_LEVEL_TEXT,
     drawState: function () { return { key: draw.key, tool: draw.tool, marks: draw.marks.slice(), selectedId: draw.selectedId, draft: draw.draft.slice(), hits: draw.hits.length, handles: draw.handles.length }; },
     drawUndo: drawUndo,
     drawDeleteSelected: drawDeleteSelected,
