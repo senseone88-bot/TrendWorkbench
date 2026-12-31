@@ -45,7 +45,7 @@ try {
   // ---- toolbar ----
   const bar0 = await ev(`(()=>{ const picker=document.getElementById("lab-draw-picker"); const menu=document.getElementById("lab-draw-menu"); picker.click(); const groups=[...menu.querySelectorAll(".lab-draw-group-title")].map(x=>x.textContent); const items=[...menu.querySelectorAll(".lab-draw-item")].map(b=>({tool:b.getAttribute("data-tool"), label:b.querySelector("span").textContent, kbd:b.querySelector("kbd")?.textContent||""})); return {pickerText:picker.innerText.replace(/\\s+/g," ").trim(), expanded:picker.getAttribute("aria-expanded"), menuHidden:menu.hidden, groups, items, exitHidden:document.getElementById("lab-draw-exit").hidden, undoDisabled:document.getElementById("lab-draw-undo").disabled, clearDisabled:document.getElementById("lab-draw-clear").disabled, pickerDisabled:picker.disabled, svg:!!document.getElementById("lab-draw-svg"), layerPointer:getComputedStyle(document.getElementById("lab-draw-layer")).pointerEvents}; })()`);
   console.log('BAR0', JSON.stringify(bar0).slice(0, 900));
-  check('draw toolbar: grouped picker menu with 16 tools matching main interface', bar0 && bar0.groups.join(',')==='線條,通道,矩形與測量' && bar0.items.length===16 && bar0.items.map(i=>i.tool).join(',')==='trend,ray,info,extended,trendAngle,horizontal,hray,vertical,cross,fib,parallel,regress,flat,disjoint,box,measure' && bar0.items.find(i=>i.tool==='trend').label==='趨勢線' && bar0.items.find(i=>i.tool==='trend').kbd==='Alt+T' && bar0.items.find(i=>i.tool==='cross').kbd==='Alt+C' && bar0.items.find(i=>i.tool==='horizontal').kbd==='Alt+H' && bar0.svg && bar0.layerPointer==='none' && bar0.pickerDisabled===false && bar0.expanded==='true' && bar0.exitHidden===true && bar0.undoDisabled===true && bar0.clearDisabled===true, JSON.stringify(bar0).slice(0, 300));
+  check('draw toolbar: grouped picker menu with 17 tools matching main interface', bar0 && bar0.groups.join(',')==='線條,通道,矩形與測量' && bar0.items.length===17 && bar0.items.map(i=>i.tool).join(',')==='trend,ray,info,extended,trendAngle,horizontal,hray,vertical,cross,fib,fibExt,parallel,regress,flat,disjoint,box,measure' && bar0.items.find(i=>i.tool==='trend').label==='趨勢線' && bar0.items.find(i=>i.tool==='trend').kbd==='Alt+T' && bar0.items.find(i=>i.tool==='cross').kbd==='Alt+C' && bar0.items.find(i=>i.tool==='horizontal').kbd==='Alt+H' && bar0.svg && bar0.layerPointer==='none' && bar0.pickerDisabled===false && bar0.expanded==='true' && bar0.exitHidden===true && bar0.undoDisabled===true && bar0.clearDisabled===true, JSON.stringify(bar0).slice(0, 300));
 
   // ---- pick a tool from menu ----
   await ev(`document.querySelector('#lab-draw-menu .lab-draw-item[data-tool="trend"]').click()`);
@@ -72,8 +72,8 @@ try {
   console.log('AFTER_TREND', JSON.stringify(afterTrend));
   check('trend line: two clicks create a saved mark with SVG line and localStorage entry', afterTrend && afterTrend.marks===1 && afterTrend.tool==='trend' && afterTrend.lineCount>=1 && afterTrend.draft===0 && afterTrend.dataTool==='trend' && afterTrend.stored===1 && afterTrend.rawTool==='trend', JSON.stringify(afterTrend));
 
-  // ---- draw all remaining 15 tools ----
-  const tools = [['ray',2],['info',2],['extended',2],['trendAngle',2],['horizontal',1],['hray',1],['vertical',1],['cross',1],['fib',2],['parallel',3],['regress',2],['flat',3],['disjoint',3],['box',2],['measure',2]];
+  // ---- draw all remaining 16 tools ----
+  const tools = [['ray',2],['info',2],['extended',2],['trendAngle',2],['horizontal',1],['hray',1],['vertical',1],['cross',1],['fib',2],['fibExt',2],['parallel',3],['regress',2],['flat',3],['disjoint',3],['box',2],['measure',2]];
   const pts = [p1, p2, p3];
   let allOk = true; const drawn = [];
   for (const [tid, n] of tools) {
@@ -86,7 +86,7 @@ try {
   }
   console.log('DRAWN', JSON.stringify(drawn));
   const total = await ev('__lwLab.drawState().marks.length');
-  check('all 16 tools create marks with SVG shapes (1/2/3-point tools)', allOk && total === 16, 'marks=' + total + ' bad=' + JSON.stringify(drawn.filter(d => !(d.after === d.before + 1 && d.shapes >= 1))));
+  check('all 17 tools create marks with SVG shapes (1/2/3-point tools)', allOk && total === 17, 'marks=' + total + ' bad=' + JSON.stringify(drawn.filter(d => !(d.after === d.before + 1 && d.shapes >= 1))));
 
   const features = await ev(`(()=>{ const svg=document.getElementById("lab-draw-svg"); const mm=(tool)=>{ const g=svg.querySelector('.lab-draw-mark[data-tool="'+tool+'"]'); return g?{lines:g.querySelectorAll("line").length, rects:g.querySelectorAll("rect").length, texts:[...g.querySelectorAll("text")].map(t=>t.textContent)}:null; }; return {horizontal:mm("horizontal"), hray:mm("hray"), vertical:mm("vertical"), cross:mm("cross"), info:mm("info"), angle:mm("trendAngle"), regress:mm("regress"), parallel:mm("parallel"), flat:mm("flat"), disjoint:mm("disjoint"), box:mm("box"), measure:mm("measure"), ray:mm("ray"), extended:mm("extended")}; })()`);
   console.log('FEATURES', JSON.stringify(features).slice(0, 1200));
@@ -102,7 +102,7 @@ try {
   const clearArmed = await ev(`({text:document.getElementById("lab-draw-clear").textContent, marks:__lwLab.drawState().marks.length})`);
   await ev(`document.getElementById("lab-draw-clear").click()`);
   const cleared = await ev(`({text:document.getElementById("lab-draw-clear").textContent, marks:__lwLab.drawState().marks.length, marksEl:document.querySelectorAll("#lab-draw-svg .lab-draw-mark").length, storage:localStorage.getItem("lw-lab:drawings-v1:tw:2330.TW:1d")})`);
-  check('清除全部 needs confirmation then removes all marks + SVG groups', clearArmed && clearArmed.text === '確認清除' && clearArmed.marks === 16 && cleared && cleared.text === '清除全部' && cleared.marks === 0 && cleared.marksEl === 0 && cleared.storage === '{"marks":[]}', JSON.stringify(cleared).slice(0, 200));
+  check('清除全部 needs confirmation then removes all marks + SVG groups', clearArmed && clearArmed.text === '確認清除' && clearArmed.marks === 17 && cleared && cleared.text === '清除全部' && cleared.marks === 0 && cleared.marksEl === 0 && cleared.storage === '{"marks":[]}', JSON.stringify(cleared).slice(0, 200));
 
   // ---- future dates extension + drawing into future ----
   const futureInfo = await ev(`(()=>{ const st=__lwLab.state; const s=__lwLab.snapshot(); return { candles:st.candles.length, futures:(st.futureTimes||[]).length, snapFuture:s.futureBars, lastCandle:st.candles[st.candles.length-1].time, firstFuture:st.futureTimes[0], lastFuture:st.futureTimes[st.futureTimes.length-1] }; })()`);
@@ -216,7 +216,7 @@ try {
   c = await menuItemCenter('lab-ctx-menu', '新增畫線');
   await moveTo(c); await delay(200);
   const sub3 = await ev(`(()=>{ const s=document.getElementById("lab-ctx-sub"); return {hidden:s.hidden, groups:[...s.querySelectorAll(".lab-ctx-subtitle")].map(x=>x.textContent), count:s.querySelectorAll(".lab-ctx-item").length, hasTrend:[...s.querySelectorAll(".lab-ctx-item .lab-ctx-label")].some(x=>x.textContent.indexOf("趨勢線（Alt+T）")>=0)}; })()`);
-  check('新增畫線 submenu groups all 16 drawing tools (with shortcuts)', sub3 && sub3.hidden === false && sub3.groups.join(',') === '線條,通道,矩形與測量' && sub3.count === 16 && sub3.hasTrend === true, JSON.stringify(sub3));
+  check('新增畫線 submenu groups all 17 drawing tools (with shortcuts)', sub3 && sub3.hidden === false && sub3.groups.join(',') === '線條,通道,矩形與測量' && sub3.count === 17 && sub3.hasTrend === true, JSON.stringify(sub3));
   c = await menuItemCenter('lab-ctx-sub', '趨勢線（Alt+T）');
   await clickAt(c);
   await delay(220);

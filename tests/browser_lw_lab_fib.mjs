@@ -18,6 +18,8 @@ const send = (method, params = {}) => new Promise((resolve, reject) => { const i
 let ev, waitEval;
 const FIB_LABEL = '\u6590\u6ce2\u56de\u6e2c';
 const LEVELS = ['0%', '23.6%', '38.2%', '50%', '61.8%', '78.6%', '100%'];
+const EXT_LABEL = '\u6590\u6ce2\u64f4\u5c55';
+const EXT_LEVELS = ['0%', '61.8%', '100%', '127.2%', '161.8%', '261.8%', '423.6%'];
 const num = s => Number(String(s).replace(/[^0-9.\-]/g, ''));
 const near = (a, b) => Math.abs(a - b) <= Math.abs(b) * 1e-4 + 0.01;
 try {
@@ -149,6 +151,37 @@ try {
   const m4 = await ev(MARKS);
   const dom4 = await ev(FIBDOM);
   check('重新整理後斐波畫線仍從存檔還原', !!m4 && m4.total === 1 && m4.tools[0] === 'fib' && !!dom4 && dom4.lines === 7 && dom4.texts.length === 7, JSON.stringify({ total: m4 && m4.total, tools: m4 && m4.tools, lines: dom4 && dom4.lines }).slice(0, 300));
+
+  // ---- 斐波擴展 ----
+  const extMenu = await ev("(()=>{ const b=document.querySelector('#lab-draw-menu .lab-draw-item[data-tool=\"fibExt\"]'); return b ? { label:b.textContent } : null; })()");
+  const extDef = await ev("(()=>{ const d=__lwLab.drawToolDef('fibExt'); return d ? { id:d.id, points:d.points, group:d.group } : null; })()");
+  const extLevels = await ev('__lwLab.fibExtLevels');
+  const extText = await ev('__lwLab.fibExtLevelText');
+  check('畫線選單有「斐波擴展」且工具定義為兩點、線條圖層', !!extMenu && extMenu.label.indexOf(EXT_LABEL) === 0 && !!extDef && extDef.id === 'fibExt' && extDef.points === 2 && extDef.group === 'line', JSON.stringify({ extMenu: extMenu, extDef: extDef }));
+  check('擴展級距為 0 / 61.8 / 100 / 127.2 / 161.8 / 261.8 / 423.6 七級', JSON.stringify(extLevels) === JSON.stringify([0, 0.618, 1, 1.272, 1.618, 2.618, 4.236]) && JSON.stringify(extText) === JSON.stringify(EXT_LEVELS), JSON.stringify({ extLevels: extLevels, extText: extText }));
+  const EXTMARK = "(()=>{ const st=__lwLab.drawState(); const m=st.marks.filter(function(x){return x.tool==='fibExt';})[0]; return m ? { start:m.start, end:m.end, id:m.id, total:st.marks.length } : null; })()";
+  const EXTDOM = "(()=>{ const g=document.querySelector('#lab-draw-svg .lab-draw-mark[data-tool=\"fibExt\"]'); if(!g) return null; return { lines:g.querySelectorAll('line.draw-fib').length, texts:[...g.querySelectorAll('text.draw-label')].map(function(t){return t.textContent;}) }; })()";
+  await ev("__lwLab.drawTool('fibExt')");
+  await delay(200);
+  await clickAt(P(0.30, 0.30));
+  await clickAt(P(0.52, 0.55));
+  await keyEsc();
+  await delay(250);
+  const mE = await ev(EXTMARK);
+  const domE = await ev(EXTDOM);
+  check('斐波擴展畫出 7 條比例線與 7 個標籤', !!mE && !!domE && domE.lines === 7 && domE.texts.length === 7 && domE.texts.every(function (t, i) { return t.indexOf(EXT_LEVELS[i] + ' ') === 0; }), JSON.stringify({ mE: mE, domE: domE }).slice(0, 500));
+  const e0 = domE ? num(domE.texts[0].replace('0% ', '')) : NaN;
+  const e100 = domE ? num(domE.texts[2].replace('100% ', '')) : NaN;
+  const e161 = domE ? num(domE.texts[4].replace('161.8% ', '')) : NaN;
+  const expect161 = mE ? mE.start.price + (mE.end.price - mE.start.price) * 1.618 : NaN;
+  check('擴展的 0% 對起點價、100% 對終點價、161.8% 為起訖差值的 1.618 倍延伸', !!mE && near(e0, mE.start.price) && near(e100, mE.end.price) && near(e161, expect161), JSON.stringify({ e0: e0, e100: e100, e161: e161, expect161: expect161, start: mE && mE.start, end: mE && mE.end }).slice(0, 400));
+  const extBanned = domE ? domE.texts.join(' ').match(/停損|目標價|評級|多空|買進|賣出/g) : null;
+  check('擴展標籤只呈現事實數字，不含結論層字樣', !extBanned, JSON.stringify(extBanned));
+  const delExt = await ev('__lwLab.drawDeleteById(' + JSON.stringify(mE.id) + ')');
+  await delay(250);
+  const mE2 = await ev(EXTMARK);
+  const domE2 = await ev(EXTDOM);
+  check('斐波擴展可在物件樹刪除', delExt === 1 && mE2 === null && domE2 === null, JSON.stringify({ delExt: delExt, mE2: mE2, domE2: domE2 }));
 
   // ---- 刪除 ----
   await ev('__lwLab.selectDrawing(' + JSON.stringify(m4.id) + ')');
