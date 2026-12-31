@@ -259,6 +259,7 @@ git push origin v3.11.7
 
 | 版本 | 附件 | 大小（bytes） | SHA-256 |
 |---|---|---|---|
+| v3.11.53 | `TrendWorkbench-3.11.53-Setup-x64.msi` | 27,017,216 | `8d710ae9daf40a9f70e222e6b3bb7c1f9936e4f7f3e5baf0078ccb2b0206b7da` |
 | v3.11.52 | `TrendWorkbench-3.11.52-Setup-x64.msi` | 27,013,120 | `e894fdd7a7e4f1679bcbc77b1c10a726e79223d8d848e1f44e7777fcc8ba185d` |
 | v3.11.51 | `TrendWorkbench-3.11.51-Setup-x64.msi` | 27,021,312 | `e5c14fec5a39e65bdcc888154ab2c216acfccdf0e0fdcf72bde2a9a836700dc1` |
 | v3.11.50 | `TrendWorkbench-3.11.50-Setup-x64.msi` | 27,013,120 | `8fdb386582da0cf392090b203a58d853a8094fc86fe5b073df4a72bd6606e485` |
