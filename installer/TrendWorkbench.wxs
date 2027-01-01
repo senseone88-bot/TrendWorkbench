@@ -76,6 +76,11 @@
          由 build_installer.ps1 以 ASCII 暫存路徑傳入（WiX 預處理器對中文路徑敏感）。 -->
     <Icon Id="AppIcon" SourceFile="$(AppIconSource)" />
 
+    <!-- 解除安裝清單（「應用程式與功能」／「解除安裝或變更程式」）的項目圖示。
+         沒有 ARPPRODUCTICON 時，Windows Installer 不會在解除安裝登錄項寫入 DisplayIcon，
+         該項目只會顯示 Windows 的預設圖示（桌面與開始功能表捷徑則不受影響）。 -->
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+
     <!-- 開始功能表與桌面捷徑 -->
     <Component Id="StartMenuShortcut" Directory="AppMenuFolder" Guid="{3E7C5B91-0D62-4F85-A3C7-9B14E2D86F30}">
       <Shortcut Id="StartMenuApp"

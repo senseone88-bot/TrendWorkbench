@@ -3,10 +3,11 @@
 // 背景：v3.11.12 之前，MSI 建立的桌面與開始功能表捷徑沒有設定 Icon，
 // IconLocation 是空的（`,0`），Windows 只能顯示預設的 .cmd 圖示，完全看不出是哪個程式。
 //
-// 這支測試守住三件事：
+// 這支測試守住四件事：
 //   1. installer\app.ico 本身是有效的多尺寸 ICO（16／24／32／48／64／128／256）；
 //   2. MSI 定義檔確實把圖示掛到桌面與開始功能表兩個捷徑上；
-//   3. 建置腳本確實把圖示傳進 WiX（缺檔就中止，不會靜默產出無圖示的安裝檔）。
+//   3. MSI 定義檔設定 ARPPRODUCTICON（解除安裝清單的項目圖示，v3.11.53 實測缺漏）；
+//   4. 建置腳本確實把圖示傳進 WiX（缺檔就中止，不會靜默產出無圖示的安裝檔）。
 //
 // 端到端守門（建出來的 MSI 資料庫裡 Icon 表與 Shortcut.Icon_ 的實際綁定）放在
 // .github/workflows/ci.yml 的 installer job，會在建置後直接查 MSI 資料庫確認。
@@ -67,6 +68,14 @@ if (existsSync(iconPath)) {
 check('MSI 定義檔宣告 Icon 元素', /<Icon\b[^>]*Id="AppIcon"[^>]*\/>/.test(wxs));
 check('MSI 定義檔的 Icon 來源為建置腳本傳入的變數',
   /<Icon\b[^>]*SourceFile="\$\(AppIconSource\)"/.test(wxs));
+
+// ---- 2b. 解除安裝清單的項目圖示（ARPPRODUCTICON） --------------------
+// 沒有這個 Property，Windows Installer 不會寫 DisplayIcon，「解除安裝或變更程式」
+// 裡的項目只會顯示預設圖示（v3.11.53 實測：捷徑有圖示、清單項目沒有）。
+check('MSI 定義檔設定 ARPPRODUCTICON 指向 AppIcon',
+  /<Property\s+Id="ARPPRODUCTICON"\s+Value="AppIcon"\s*\/>/.test(wxs));
+check('ARPPRODUCTICON 指向的 Icon Id 確實存在於定義檔',
+  /<Icon\b[^>]*Id="AppIcon"/.test(wxs) && /<Property\s+Id="ARPPRODUCTICON"\s+Value="AppIcon"/.test(wxs));
 
 const shortcuts = [...wxs.matchAll(/<Shortcut\b[\s\S]*?\/>/g)].map((m) => m[0]);
 check('MSI 定義檔有兩個捷徑（開始功能表＋桌面）', shortcuts.length >= 2, 'count=' + shortcuts.length);
